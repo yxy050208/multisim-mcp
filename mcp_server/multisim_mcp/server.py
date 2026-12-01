@@ -2398,6 +2398,12 @@ def _create_schematic_impl(
     if not verify:
         result["verification"] = {"skipped": True, "reason": "verify=False"}
         result["fast_build"] = True
+        # A fast rebuild has no fresh topology evidence. Remove a report from
+        # an earlier verified build so it cannot be mistaken for this output.
+        stale_diff = output_path.with_name(output_path.stem + ".topology-diff.json")
+        if stale_diff.exists():
+            stale_diff.unlink()
+            result["removed_stale_topology_diff"] = str(stale_diff)
         return result
 
     if open_after_build or image_path:
