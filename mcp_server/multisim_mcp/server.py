@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import csv
 import functools
 import json
@@ -1710,6 +1711,31 @@ def snapshot_open_circuit(
     if netlist_path.exists() or snapshot_path.exists():
         raise FileExistsError("snapshot output already exists; choose a new output_dir")
     exported = client.report_netlist(str(netlist_path), probes_flag, fmt)
+    try:
+        return _snapshot_from_export(
+            netlist_path,
+            snapshot_path,
+            probes_flag,
+            fmt,
+            allow_unsupported,
+            exported,
+        )
+    except BaseException:
+        # Remove only the files this call owns so a rejected snapshot can be retried.
+        for created in (netlist_path, snapshot_path):
+            with contextlib.suppress(OSError):
+                created.unlink()
+        raise
+
+
+def _snapshot_from_export(
+    netlist_path: Path,
+    snapshot_path: Path,
+    probes_flag: bool,
+    fmt: int,
+    allow_unsupported: bool,
+    exported: dict[str, Any],
+) -> dict[str, Any]:
     if not netlist_path.is_file():
         raise RuntimeError("Multisim did not produce the requested netlist export")
     try:
