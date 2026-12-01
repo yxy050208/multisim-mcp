@@ -64,7 +64,7 @@ class SnapshotCleanupTest(unittest.TestCase):
                 )
 
             self.assertFalse(stale.exists())
-            self.assertEqual(result["removed_stale_topology_diff"], str(stale))
+            self.assertEqual(Path(result["removed_stale_topology_diff"]).resolve(), stale.resolve())
 
 
 
