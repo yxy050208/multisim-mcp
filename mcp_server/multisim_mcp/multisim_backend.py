@@ -19,7 +19,13 @@ from .eda_backend import (
     SchematicRequest,
     SimulationRequest,
 )
-from .eda_core import Artifact, ArtifactSet, CircuitDesign, _derived_identifier
+from .eda_core import (
+    EDA_SCHEMA_VERSION,
+    Artifact,
+    ArtifactSet,
+    CircuitDesign,
+    _derived_identifier,
+)
 
 
 Executor = Callable[..., Mapping[str, Any]]
@@ -132,6 +138,14 @@ class MultisimBackend:
             supports_editable_schematic=True,
             supports_vendor_models=True,
             supports_batch=True,
+            engine_versions=("14.3",),
+            design_schema_versions=(EDA_SCHEMA_VERSION,),
+            features=(
+                "batch",
+                "editable-schematic",
+                "source-netlist",
+                "vendor-models",
+            ),
             metadata={
                 "adapter_schema_version": 1,
                 # Keep the execution surface explicit. A future NI adapter
@@ -141,6 +155,7 @@ class MultisimBackend:
                 "api_prog_id": "MultisimInterface.MultisimApp",
                 "api_runtime": "isolated-32-bit-com-worker",
                 "api_version_scope": "installed-version-capability-probe",
+                "engine_version_source": "validated-multisim-14.3-template-pack",
                 "authoritative_simulation_path": "command-engine",
                 "schematic_generation_path": "template-xml-ms14-codec",
                 "native_component_placement": False,
