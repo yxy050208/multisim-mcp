@@ -19,6 +19,7 @@ from multisim_mcp.eda_service import EdaApplicationService
 from multisim_mcp.engineering_capabilities import lookup_component_mapping
 from multisim_mcp.kicad_backend import KiCadBackend, resolve_kicad_cli, verify_native_netlist
 from multisim_mcp.kicad_schematic import KiCadProject
+from multisim_mcp.kicad_footprints import PATTERNS
 from multisim_mcp.ngspice_backend import resolve_ngspice_executable
 from multisim_mcp.safety import validate_spice_netlist
 from tests.test_hierarchical_design import ladder
@@ -42,7 +43,25 @@ def request(design, path, **options):
     return SchematicRequest(design, str(path), file_stem=design.design_id, **options)
 
 
+def register_fixture():
+    path = Path(__file__).resolve().parents[2] / "examples/kicad/shift-register-bus.json"
+    return CircuitDesign.from_dict(json.loads(path.read_text(encoding="utf-8")))
+
+
 class KiCadContractTest(unittest.TestCase):
+    def test_register_part_lookup_and_bus_declarations(self):
+        design = register_fixture()
+        for part, package in (("SN74HC595DWR", "DW0016A"), ("SN74HC165DBR", "DB0016A")):
+            mapping = lookup_component_mapping(part, "kicad", "9.0.9")["mappings"][0]
+            self.assertEqual(mapping["footprint"], "MultisimMCP:" + package)
+            self.assertEqual(mapping["pin_numbers"], [str(i) for i in range(1, 17)])
+        for vectors in (["DATA[7..0]"], ["DATA[0..8]"], ["DATA[0..7]", "DATA[1..4]"],
+                        ["data[0..7]"], "DATA[0..7]", ["DATA[0..32]"]):
+            with self.subTest(vectors=vectors), self.assertRaises(ValueError):
+                KiCadProject(replace(design, annotations={"kicad_buses": vectors}), "invalid")
+        typo = replace(design.components[0], model="SN74HC595N")
+        with self.assertRaisesRegex(ValueError, "unlisted"):
+            KiCadProject(replace(design, components=(typo, *design.components[1:])), "invalid")
     def test_offline_generation_is_deterministic_and_preserves_existing_output(self):
         backend = KiCadBackend()
         with TemporaryDirectory() as tmp, patch("multisim_mcp.kicad_backend.resolve_kicad_cli") as cli:
@@ -204,6 +223,47 @@ class KiCadNativeTest(unittest.TestCase):
             self.assertGreater(result.payload["erc_violations"]["error"], 0)
             self.assertFalse(result.payload["native_verified"])
             self.assertTrue((target / "erc.json").is_file())
+
+    def test_native_register_bus_and_package_readback(self):
+        design = register_fixture()
+        with TemporaryDirectory() as tmp:
+            target = Path(tmp) / "project"
+            result = KiCadBackend(self.version).create_schematic(request(design, target))
+            self.assertTrue(result.success, result.to_dict()["payload"])
+            self.assertEqual(result.payload["footprint_pads"], {"DB0016A": 16, "DW0016A": 16})
+            self.assertEqual(result.payload["topology"]["pins"], 52)
+            self.assertEqual(result.payload["erc_violations"], {})
+            doc = ET.parse(target / "netlist.xml")
+            for i, (send, receive) in enumerate(zip((15,1,2,3,4,5,6,7), (11,12,13,14,3,4,5,6))):
+                nodes = doc.findall(f"nets/net[@name='/DATA{i}']/node")
+                self.assertEqual({(x.get("ref"), x.get("pin")) for x in nodes},
+                                 {("U1", str(send)), ("U2", str(receive))})
+            for ref, package, xy in (("U1", "DW0016A", (-4.65, -4.445)), ("U2", "DB0016A", (-3.5, -2.275))):
+                self.assertEqual(doc.findtext(f"components/comp[@ref='{ref}']/footprint"), f"MultisimMCP:{package}")
+                fp = target / "circuit-footprints.pretty" / (package + ".kicad_mod")
+                data = fp.read_text(encoding="utf-8")
+                self.assertIn(f'(pad "1" smd roundrect (at {xy[0]} {xy[1]})', data)
+                self.assertEqual(PATTERNS[package].verify_resaved(fp), 16)
+                fp.write_text(data.replace('(pad "1" smd', '(pad "16" smd'), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    PATTERNS[package].verify_resaved(fp)
+            # A different package with 16 pads must still fail footprint identity.
+            doc.find("components/comp[@ref='U1']/footprint").text = "MultisimMCP:DB0016A"
+            doc.write(target / "changed.xml")
+            self.assertFalse(verify_native_netlist(KiCadProject(design, design.design_id), target / "changed.xml")["matched"])
+
+    def test_native_erc_rejects_wrong_vector_even_with_named_member_wires(self):
+        original = KiCadProject.render_sheet
+
+        def changed(project, scope):
+            return original(project, scope).replace('(label "DATA[0..7]"', '(label "WRONG[0..7]"')
+
+        with TemporaryDirectory() as tmp, patch.object(KiCadProject, "render_sheet", changed):
+            target = Path(tmp) / "broken"
+            result = KiCadBackend(self.version).create_schematic(request(register_fixture(), target, render_image=False))
+            self.assertFalse(result.success)
+            erc = json.loads((target / "erc.json").read_text(encoding="utf-8"))
+            self.assertIn("net_not_bus_member", {v["type"] for s in erc["sheets"] for v in s["violations"]})
 
     @unittest.skipUnless(resolve_ngspice_executable(required=False), "ngspice is not installed")
     def test_native_ladder_spice_satisfies_all_node_voltages(self):

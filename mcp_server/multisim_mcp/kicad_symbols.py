@@ -36,6 +36,7 @@ class Pin:
     name: str
     x: int
     y: int = 0  # library coordinates, positive upwards
+    electrical: str = "passive"
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,7 @@ class Symbol:
     pins: tuple[Pin, ...]
     graphic: str
     datasheet: str = ""
+    package: str = ""
 
     def definition(self, embedded: bool) -> str:
         name = f"{LIBRARY}:{self.name}" if embedded else self.name
@@ -52,14 +54,18 @@ class Symbol:
         for pin in self.pins:
             direction = 0 if pin.x < 0 else 180
             pins.append(
-                f"(pin passive line (at {mm(pin.x)} {mm(pin.y)} {direction}) (length 5.08)"
+                f"(pin {pin.electrical} line (at {mm(pin.x)} {mm(pin.y)} {direction}) (length 5.08)"
                 f" (name {quote(pin.name)} {EFFECTS}) (number {quote(pin.number)} {EFFECTS}))"
             )
+        pin_display = '(pin_names (offset 0.508))' if self.package else '(pin_names (offset 0) hide) (pin_numbers hide)'
+        footprint = f'{LIBRARY}:{self.package}' if self.package else ""
+        ref_y, value_y = (26.67, 24.13) if self.package else (6.35, 3.81)
         return (
-            f'(symbol {quote(name)} (pin_names (offset 0) hide) (pin_numbers hide)'
+            f'(symbol {quote(name)} {pin_display}'
             f' (in_bom yes) (on_board yes)\n'
-            f' (property "Reference" "{self.prefix}" (at 0 6.35 0) {EFFECTS})\n'
-            f' (property "Value" {quote(self.name)} (at 0 3.81 0) {EFFECTS})\n'
+            f' (property "Reference" "{self.prefix}" (at 0 {ref_y} 0) {EFFECTS})\n'
+            f' (property "Value" {quote(self.name)} (at 0 {value_y} 0) {EFFECTS})\n'
+            f' (property "Footprint" {quote(footprint)} (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))\n'
             f' (property "Datasheet" {quote(self.datasheet)} (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))\n'
             f' (symbol "{self.name}_1_1" {self.graphic}\n  ' + "\n  ".join(pins) + "))"
         )
@@ -98,9 +104,44 @@ SYMBOLS = {
 }
 
 
+def _register(name, left, right, package, datasheet):
+    pins = []
+    for x, side in ((-14, left), (14, right)):
+        for row, (number, role, electrical) in enumerate(side):
+            pins.append(Pin(str(number), role, x, 14 - row * 4, electrical))
+    body = f"(rectangle (start -12.7 20.32) (end 12.7 -20.32) {STROKE} {NO_FILL})"
+    return Symbol(name, "U", tuple(sorted(pins, key=lambda p: int(p.number))), body, datasheet, package)
+
+
+ICS = {
+    "SN74HC595DWR": _register("SN74HC595DWR",
+        [(14, "SER", "input"), (11, "SRCLK", "input"), (12, "RCLK", "input"), (10, "~{SRCLR}", "input"),
+         (13, "~{OE}", "input"), (9, "QH'", "output"), (16, "VCC", "power_in"), (8, "GND", "power_in")],
+        [(n, "Q" + letter, "tri_state") for n, letter in zip((15, 1, 2, 3, 4, 5, 6, 7), "ABCDEFGH")],
+        "DW0016A", "https://www.ti.com/lit/ds/symlink/sn74hc595.pdf"),
+    "SN74HC165DBR": _register("SN74HC165DBR",
+        [(n, letter, "input") for n, letter in zip((11, 12, 13, 14, 3, 4, 5, 6), "ABCDEFGH")],
+        [(1, "SH/~{LD}", "input"), (2, "CLK", "input"), (15, "CLK_INH", "input"), (10, "SER", "input"),
+         (9, "QH", "output"), (7, "~{QH}", "output"), (16, "VCC", "power_in"), (8, "GND", "power_in")],
+        "DB0016A", "https://www.ti.com/lit/ds/symlink/sn74hc165.pdf"),
+}
+_DC_SUPPLY = Symbol("DC_SUPPLY", "V", (Pin("1", "+", -6, electrical="power_out"),
+                    Pin("2", "-", 6, electrical="power_out")), SYMBOLS["V"].graphic)
+
+
 def symbol_value(component: CircuitComponent) -> tuple[Symbol, str]:
     kind = component.kind.upper()
     symbol = SYMBOLS.get(kind)
+    if kind == "IC":
+        symbol = ICS.get((component.model or "").upper())
+        if not symbol:
+            raise ValueError(f"{component.refdes}: unlisted KiCad IC model {component.model!r}")
+    if "kicad_power_source" in component.annotations:
+        flag = component.annotations["kicad_power_source"]
+        if kind != "V" or not isinstance(flag, bool):
+            raise ValueError("kicad_power_source requires a boolean on a DC voltage source")
+        if flag:
+            symbol = _DC_SUPPLY
     if symbol is None or len(component.nodes) != len(symbol.pins):
         raise ValueError(f"{component.refdes}: no KiCad symbol for {kind} with {len(component.nodes)} pins")
     if component.parameters:

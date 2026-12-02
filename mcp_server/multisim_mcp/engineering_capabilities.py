@@ -19,6 +19,7 @@ from .circuit_template_registry import list_template_families
 from .component_compat import validate_component_manifest
 from .executable_netlists import COMPILER_SUPPORT_MATRIX
 from .kicad_symbols import LIBRARY as KICAD_LIBRARY, RECORDED_VERSIONS as KICAD_VERSIONS, SYMBOLS as KICAD_SYMBOLS
+from .kicad_symbols import ICS as KICAD_ICS
 from .multisim_compat import parse_multisim_version
 from .tool_profiles import PROFILE_TOOL_NAMES, normalize_tool_profile
 
@@ -262,13 +263,15 @@ def lookup_component_mapping(part_number: str, backend: str, target_version: str
         status = "version-unlisted"
         if version in KICAD_VERSIONS:
             status = "part-unlisted"
-            for symbol in KICAD_SYMBOLS.values():
+            for symbol in (*KICAD_SYMBOLS.values(), *KICAD_ICS.values()):
                 if symbol.datasheet and part.casefold() == symbol.name.casefold():
                     matches.append({
                         "part_number": symbol.name, "native_name": f"{KICAD_LIBRARY}:{symbol.name}",
                         "match_type": "exact-part", "status": "recorded-schematic-pins",
                         "pin_signature": [pin.name for pin in symbol.pins],
                         "pin_numbers": [pin.number for pin in symbol.pins],
+                        **({"footprint": f"{KICAD_LIBRARY}:{symbol.package}",
+                            "pin_types": [pin.electrical for pin in symbol.pins]} if symbol.package else {}),
                         "datasheet": symbol.datasheet, "evidence_source": "docs/KICAD_SCHEMATICS.md",
                         "scope": "Project-local schematic symbol and native pin connectivity",
                     })

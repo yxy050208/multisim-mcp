@@ -38,7 +38,20 @@ Set `engine_version` to an exact installed release to pin execution. The executa
 | `D` with `model="1N4001GP"` | Anode, cathode | A is 2 and K is 1 in the project symbol. The band identifies the cathode. [Vishay datasheet](https://www.vishay.com/docs/88504/1n4001gp.pdf) |
 | `QNPN` with `model="2N3904"` | Collector, base, emitter | C is 3, B is 2 and E is 1 for the documented onsemi package. [onsemi datasheet](https://www.onsemi.com/pdf/datasheet/2n3904-d.pdf) |
 
-Primitive symbols use passive schematic pins. Their ERC result covers schematic connectivity. Footprints, vendor simulation models, pin electrical ratings, buses, arbitrary SPICE text and parameter expressions are outside this export. A device with an unsupported model or parameter produces a diagnostic before publication. `lookup_component_mapping` returns the ordered pin roles, KiCad pin numbers and source links for the two named parts on the recorded versions.
+The analog primitives above use passive pins by default. `lookup_component_mapping` returns ordered pin roles, physical pin numbers and datasheet links for the named parts. The exporter rejects unsupported models and instance parameters before publication.
+
+## Shift registers, vector buses and PCB footprints
+
+Pass the [parallel shift-register example](../examples/kicad/shift-register-bus.json) as the `design` argument. For `kind="IC"` the 16 entries in `nodes` follow physical package pins 1 through 16. The exact manufacturer ordering code selects the symbol and package.
+
+| Model | Function | Project footprint | Pad pitch / row spacing | Copper pad |
+| --- | --- | --- | --- | --- |
+| `SN74HC595DWR` | Serial input, eight three-state parallel outputs | `MultisimMCP:DW0016A`, wide SOIC-16 | 1.27 / 9.30 mm | 2.00 × 0.60 mm [TI pin table and DW land pattern](https://www.ti.com/lit/ds/symlink/sn74hc595.pdf) |
+| `SN74HC165DBR` | Eight parallel inputs, serial output | `MultisimMCP:DB0016A`, SSOP-16 | 0.65 / 7.00 mm | 1.85 × 0.45 mm [TI pin table and DB land pattern](https://www.ti.com/lit/ds/symlink/sn74hc165.pdf) |
+
+Put `"kicad_buses": ["DATA[0..7]"]` in the design's `annotations`. Each member must be an existing, case-matched top-level net. Vector declarations support ascending ranges of 2–32 members and one vector per side of each symbol or sheet instance. KiCad draws member wires, diagonal bus entries and blue bus segments. Facing groups on adjacent symbols are connected directly. An ordinary DC source can declare `"kicad_power_source": true` in its component annotations when it drives both supply rails. The chip symbols declare input, output, three-state and power-input pin types used by ERC.
+
+The project includes `fp-lib-table` and a movable `circuit-footprints.pretty` library. On verified exports, KiCad reads the symbol-to-footprint assignment, resaves the footprint library in a temporary directory and checks pad numbers, coordinates, sizes and copper, paste and mask layers. The BOM includes footprint IDs. Both KiCad 9.0.9 and 10.0.8 verified the example's 52 connected pins, 18 nets and two 16-pad footprints. Replacing the vector name with a mismatched name produced a native ERC bus-membership finding. Register timing simulation, routed-board DRC and manufacturing validation require separate evidence.
 
 Neighboring terminals on a shared horizontal run use wires. Other connections use net labels. Module boundaries use sheet pins and hierarchical labels. Internal nets remain local to their instance. Ground `0` is global. The layout uses up to three items per row and selects A5 or A4 where the contents fit. Larger sheets can use a custom size up to 1200 mm per side. Projects are bounded at 1,000 sheet instances, 10,000 expanded parts and 32 hierarchy levels including the root. [KiCad schematic file format](https://dev-docs.kicad.org/en/file-formats/sexpr-schematic/)
 

@@ -11,6 +11,7 @@ from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
 from .eda_core import CircuitDesign
+from .kicad_footprints import PATTERNS
 from .kicad_symbols import EFFECTS, LIBRARY, mm, quote, symbol_value
 
 
@@ -30,6 +31,7 @@ class Terminal:
     y: int
     side: int                 # -1 on the left, +1 on the right
     column: int
+    owner: str
 
 
 def _at(x: int, y: int, angle: int = 0) -> str:
@@ -70,6 +72,22 @@ class KiCadProject:
         unattached = [node for node in design.nets if node.casefold() not in self.labels[""]]
         if unattached:
             raise ValueError(f"KiCad export requires a terminal for each declared net: {unattached[:8]}")
+        self.bus_by_net = {}
+        vectors = design.annotations.get("kicad_buses", ())
+        if not isinstance(vectors, (tuple, list)):
+            raise ValueError("kicad_buses must be an array of top-level vector labels")
+        for vector in vectors:
+            match = re.fullmatch(r"([A-Za-z][A-Za-z0-9_]{0,31})\[(0|[1-9]\d{0,2})\.\.(0|[1-9]\d{0,2})\]", vector) if isinstance(vector, str) else None
+            if not match:
+                raise ValueError(f"Invalid KiCad vector bus {vector!r}")
+            base, low, high = match[1], int(match[2]), int(match[3])
+            if not 2 <= high - low + 1 <= 32 or base.casefold() in self.labels[""]:
+                raise ValueError(f"Invalid vector width or conflicting scalar name for {vector}")
+            for bit in range(low, high + 1):
+                member = f"{base}{bit}"
+                if self.labels[""].get(member.casefold()) != member or member in self.bus_by_net:
+                    raise ValueError(f"Missing, mis-cased or overlapping bus member {member}")
+                self.bus_by_net[member] = vector
         self.instances: dict[str, list[Instance]] = defaultdict(list)
         self.components: dict[str, dict] = {}
         self.nets: dict[str, set[tuple[str, str]]] = defaultdict(set)
@@ -118,6 +136,8 @@ class KiCadProject:
                 self._reserved.add(ref)
             instance.refs[component.refdes] = ref
             self.components[ref] = {"source": origin, "symbol": symbol.name, "value": value}
+            if symbol.package:
+                self.components[ref]["footprint"] = f"{LIBRARY}:{symbol.package}"
             for pin, net in zip(symbol.pins, nodes):
                 self.nets[net].add((ref, pin.number))
         return instance.page
@@ -130,8 +150,60 @@ class KiCadProject:
               f' (lib (name "{LIBRARY}")(type "KiCad")(uri "${{KIPRJMOD}}/circuit-symbols.kicad_sym")'
               '(options "")(descr "Project schematic symbols")))')
         _file(directory / (self.name + ".kicad_pro"), "{}")
+        packages = {s.package for s in self.symbols.values() if s.package}
+        if packages:
+            library = directory / "circuit-footprints.pretty"
+            library.mkdir()
+            _file(directory / "fp-lib-table", '(fp_lib_table (version 7)\n'
+                  f' (lib (name "{LIBRARY}")(type "KiCad")(uri "${{KIPRJMOD}}/circuit-footprints.pretty")'
+                  '(options "")(descr "Project land patterns")))')
+            for package in sorted(packages):
+                _file(library / f"{package}.kicad_mod", PATTERNS[package].render())
         for scope in self.instances:
             _file(directory / self.files[scope], self.render_sheet(scope))
+
+    def _draw_vector_buses(self, terminals: list[Terminal], wire) -> list[str]:
+        """Break each member wire into its vector and join adjacent facing trunks."""
+        objects = []
+        groups = defaultdict(list)
+        bus_ends = {}
+        for pin in terminals:
+            groups[pin.owner, pin.side].append(pin)
+        for (owner, side), pins in groups.items():
+            vectors = {self.bus_by_net[t.net] for t in pins}
+            if len(vectors) != 1:
+                raise ValueError(f"{owner}: a symbol side can carry one vector bus")
+            vector = vectors.pop()
+            xs = {t.x for t in pins}
+            if len(xs) != 1:
+                raise ValueError(f"{owner}: bus pins require a common horizontal anchor")
+            end_x = xs.pop() + side * (4 + max(len(t.net) for t in pins))
+            bus_x = end_x + side * 2
+            ys = sorted(t.y - 2 for t in pins)
+            for t in pins:
+                wire(t.x, t.y, end_x, t.y)
+                align = "left" if side > 0 else "right"
+                objects.append(f'(label {quote(t.net)} {_at(t.x, t.y, 0 if side > 0 else 180)}'
+                               f' (effects (font (size 1.27 1.27)) (justify {align} bottom))'
+                               f' (uuid {self.uid("bus", owner, "member", side, t.y)}))')
+                objects.append(f'(bus_entry (at {mm(end_x)} {mm(t.y)}) (size {mm(side * 2)} {mm(-2)})'
+                               f' (stroke (width 0) (type default)) (uuid {self.uid("bus", owner, "entry", side, t.y)}))')
+            points = [ys[0] - 3, *ys]
+            for start, stop in zip(points, points[1:]):
+                objects.append(f'(bus (pts (xy {mm(bus_x)} {mm(start)}) (xy {mm(bus_x)} {mm(stop)}))'
+                               f' (stroke (width 0) (type default)) (uuid {self.uid("bus", owner, "bus", side, start)}))')
+            bus_ends[pins[0].column, points[0], side, vector] = bus_x
+        for (column, y, side, vector), bus_x in bus_ends.items():
+            neighbor = bus_ends.get((column + side, y, -side, vector))
+            if neighbor is not None:
+                if side < 0:
+                    continue
+                objects.append(f'(bus (pts (xy {mm(bus_x)} {mm(y)}) (xy {mm(neighbor)} {mm(y)}))'
+                               f' (stroke (width 0) (type default)) (uuid {self.uid("bus-link", bus_x, y)}))')
+            objects.append(f'(label {quote(vector)} {_at(bus_x, y)}'
+                           f' (effects (font (size 1.27 1.27)) (justify left bottom))'
+                           f' (uuid {self.uid("vector", bus_x, y)}))')
+        return objects
 
     def render_sheet(self, scope: str) -> str:
         parts = self.parts[scope]
@@ -141,6 +213,8 @@ class KiCadProject:
         used_symbols = {}
         terminals = []
         width = max(60, 38 + 2 * max(map(len, self.labels[scope].values()), default=0))
+        if not scope and self.bus_by_net:
+            width = max(width, 70 + 2 * max(map(len, self.bus_by_net.values())))
         for part in parts:
             if part.kind.upper() == "X":
                 port_width = max(map(len, self.modules[part.model.casefold()].ports))
@@ -168,7 +242,7 @@ class KiCadProject:
                         pins.append(f"(pin {quote(port)} passive {_at(px, py, 180 if side < 0 else 0)}"
                                     f" (effects (font (size 1.27 1.27)) (justify {align}))"
                                     f" (uuid {self.uid(uid, 'pin', i)}))")
-                        terminals.append(Terminal(net, px, py, side, column))
+                        terminals.append(Terminal(net, px, py, side, column, part.refdes))
                     paths = " ".join(f'(path "{i.path}" (page "{i.children[part.refdes]}"))'
                                      for i in self.instances[scope])
                     objects.append(
@@ -184,6 +258,11 @@ class KiCadProject:
                     symbol, value = symbol_value(part)
                     used_symbols[symbol.name] = symbol
                     y = row_y + 4
+                    field_y = y - 6
+                    if symbol.package:
+                        y = row_y + 20
+                        field_y = row_y - 1
+                        height = max(height, 44)
                     refs = self.instances[scope]
                     paths = " ".join(f'(path "{i.path}" (reference {quote(i.refs[part.refdes])}) (unit 1))'
                                      for i in refs)
@@ -191,15 +270,17 @@ class KiCadProject:
                                     for pin in symbol.pins)
                     datasheet = (f'(property "Datasheet" {quote(symbol.datasheet)} {_at(x, y)}'
                                  ' (effects (font (size 1.27 1.27)) (hide yes)))')
+                    footprint = (f'(property "Footprint" "{LIBRARY}:{symbol.package}" {_at(x, y)}'
+                                 ' (effects (font (size 1.27 1.27)) (hide yes)))') if symbol.package else ""
                     objects.append(
                         f'(symbol (lib_id "{LIBRARY}:{symbol.name}") {_at(x, y)} (unit 1)'
                         f' (in_bom yes) (on_board yes) (uuid {uid})\n'
-                        f' (property "Reference" {quote(refs[0].refs[part.refdes])} {_at(x, y - 6)} {EFFECTS})\n'
-                        f' (property "Value" {quote(value)} {_at(x, y - 4)} {EFFECTS})\n'
-                        f' {datasheet} {pins} (instances (project {quote(self.name)} {paths})))'
+                        f' (property "Reference" {quote(refs[0].refs[part.refdes])} {_at(x, field_y)} {EFFECTS})\n'
+                        f' (property "Value" {quote(value)} {_at(x, field_y + 2)} {EFFECTS})\n'
+                        f' {datasheet} {footprint} {pins} (instances (project {quote(self.name)} {paths})))'
                     )
                     for pin, net in zip(symbol.pins, label_names):
-                        terminals.append(Terminal(net, x + pin.x, y - pin.y, -1 if pin.x < 0 else 1, column))
+                        terminals.append(Terminal(net, x + pin.x, y - pin.y, -1 if pin.x < 0 else 1, column, part.refdes))
             row_y += height
 
         def label(net: str, x: int, y: int, side: int) -> None:
@@ -222,6 +303,10 @@ class KiCadProject:
             objects.append(f"(wire (pts (xy {mm(x)} {mm(y)}) (xy {mm(end_x)} {mm(end_y)}))"
                            f" (stroke (width 0) (type default)) (uuid {self.uid(scope, 'wire', x, y, end_x, end_y)}))")
 
+        if not scope and self.bus_by_net:
+            bus_pins = [t for t in terminals if t.net in self.bus_by_net]
+            objects.extend(self._draw_vector_buses(bus_pins, wire))
+            terminals = [t for t in terminals if t.net not in self.bus_by_net]
         left_pins = {(t.column, t.y, t.net): t for t in terminals if t.side == -1}
         joined = set()
         for terminal in terminals:
