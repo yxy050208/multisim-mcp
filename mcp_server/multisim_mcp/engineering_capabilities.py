@@ -18,6 +18,7 @@ from typing import Any
 from .circuit_template_registry import list_template_families
 from .component_compat import validate_component_manifest
 from .executable_netlists import COMPILER_SUPPORT_MATRIX
+from .kicad_symbols import LIBRARY as KICAD_LIBRARY, RECORDED_VERSIONS as KICAD_VERSIONS, SYMBOLS as KICAD_SYMBOLS
 from .multisim_compat import parse_multisim_version
 from .tool_profiles import PROFILE_TOOL_NAMES, normalize_tool_profile
 
@@ -257,6 +258,20 @@ def lookup_component_mapping(part_number: str, backend: str, target_version: str
         matches.sort(key=lambda item: item["match_type"] != "exact-part")
         if status == "exact-manifest":
             status = "part-unlisted"
+    elif backend == "kicad":
+        status = "version-unlisted"
+        if version in KICAD_VERSIONS:
+            status = "part-unlisted"
+            for symbol in KICAD_SYMBOLS.values():
+                if symbol.datasheet and part.casefold() == symbol.name.casefold():
+                    matches.append({
+                        "part_number": symbol.name, "native_name": f"{KICAD_LIBRARY}:{symbol.name}",
+                        "match_type": "exact-part", "status": "recorded-schematic-pins",
+                        "pin_signature": [pin.name for pin in symbol.pins],
+                        "pin_numbers": [pin.number for pin in symbol.pins],
+                        "datasheet": symbol.datasheet, "evidence_source": "docs/KICAD_SCHEMATICS.md",
+                        "scope": "Project-local schematic symbol and native pin connectivity",
+                    })
     else:
         references = json.loads((_MANIFEST_ROOT / "backend-part-references.json").read_text(encoding="utf-8"))
         records = references.get(backend, [])

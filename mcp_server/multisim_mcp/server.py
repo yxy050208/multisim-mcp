@@ -179,6 +179,7 @@ from multisim_mcp.com_worker_client import (
 from multisim_mcp.multisim_client import Ms14Codec
 from multisim_mcp.multisim_backend import MultisimBackend
 from multisim_mcp.ngspice_backend import NgspiceBackend, cancellable_process_runner
+from multisim_mcp.kicad_backend import KiCadBackend
 from multisim_mcp import component_placement
 from multisim_mcp.backend_selection import (
     EXPERIMENT_BACKEND_ENV,
@@ -1438,6 +1439,21 @@ def lookup_component_mapping(part_number: str, backend: str, target_version: str
     return _lookup_component_mapping(part_number, backend, target_version)
 
 
+@mcp.tool(com_serialized=False)
+def export_kicad_schematic(
+    design: dict[str, Any], output_dir: str, project_name: str = "circuit",
+    verify: bool = True, engine_version: str | None = None, render_pdf: bool | None = None,
+) -> dict[str, Any]:
+    """Export a structured CircuitDesign v1/v2 into a new editable KiCad project directory.
+
+    By default KiCad CLI verifies every pin and sheet, runs ERC and exports a BOM and PDF.
+    Set verify=false for generation only. Use engine_version to require an exact installed release.
+    """
+    request = SchematicRequest(CircuitDesign.from_dict(design), output_dir, file_stem=project_name,
+                               verify=verify, render_image=verify if render_pdf is None else render_pdf)
+    return _eda_application_service(kicad_version=engine_version).create_schematic("kicad", request).to_dict()
+
+
 @mcp.tool()
 def schematic_component_catalog(target_version: str | None = None) -> dict:
     """List native component families available to the schematic generator."""
@@ -2668,12 +2684,13 @@ def _create_schematic_impl(
     return result
 
 
-def _eda_application_service() -> EdaApplicationService:
+def _eda_application_service(*, kicad_version: str | None = None) -> EdaApplicationService:
     """Build the compatibility service without retaining MCP/COM transport state."""
     return EdaApplicationService(
         [
             MultisimBackend(_create_schematic_impl, _run_spice_netlist_impl),
             NgspiceBackend(),
+            KiCadBackend(kicad_version),
         ]
     )
 

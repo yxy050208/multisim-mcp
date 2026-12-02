@@ -15,6 +15,7 @@ Read `backend_selection.selected` for the matching profile and its backend ID. R
 | Multisim 14.3 | The Windows adapter supports the command engine and template-based editable schematics. Native symbol coverage depends on the local 14.3 pack. |
 | Multisim 14.0 | The reviewed 14.0 profile admits v1 validation and command-engine simulation. ReportNetlist and ReportBOM were denied on the tested installation. Editable round-trip and hierarchical simulation are outside this profile. |
 | ngspice | The installed executable supplies its version on explicit version queries. The batch adapter supports v1/v2 designs and OP/DC/AC/transient simulation. |
+| KiCad 9.0.9 and 10.0.8 | Editable flat and hierarchical projects, native XML pin readback, ERC, BOM and PDF. Coverage and a runnable MCP request are in [KiCad schematics](KICAD_SCHEMATICS.md). |
 | Other engine versions | An explicit version requires a matching declaration or a successful version probe. |
 
 See [the native compatibility matrix](COMPATIBILITY.md) for version-specific evidence. The discovery envelope stays at version 1. Extension data lives under `metadata.eda_compatibility`, which older decoders can preserve. Existing third-party backends default to design schema 1 and can optionally implement `capabilities_for_version(version)`.
