@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Final, Mapping
 
+from .command_defaults import DEFAULT_APPROVAL_TTL_SECONDS
 from .design_patch_service import PreparedDesignPatch, prepare_design_patch
 from .eda_core import CircuitDesign, DesignPatch
 
@@ -25,7 +26,6 @@ PATCH_APPROVAL_SCHEMA_VERSION: Final = 1
 PATCH_TRANSACTION_SCHEMA_VERSION: Final = 1
 PATCH_JOURNAL_SCHEMA_VERSION: Final = 1
 PATCH_APPROVAL_STORE_ENV: Final = "MULTISIM_MCP_PATCH_APPROVAL_STORE"
-DEFAULT_APPROVAL_TTL_SECONDS: Final = 900
 MIN_APPROVAL_TTL_SECONDS: Final = 60
 MAX_APPROVAL_TTL_SECONDS: Final = 86_400
 MAX_PATCH_DOCUMENT_BYTES: Final = 8 * 1024 * 1024

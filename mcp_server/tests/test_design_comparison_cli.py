@@ -8,7 +8,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
-from multisim_mcp import cli
+from multisim_mcp import cli, cli_commands
 
 
 class DesignComparisonCliTest(unittest.TestCase):
@@ -34,7 +34,7 @@ class DesignComparisonCliTest(unittest.TestCase):
         }
         stdout = io.StringIO()
         with patch.object(
-            cli, "_run_compare_designs", return_value=result
+            cli_commands, "_run_compare_designs", return_value=result
         ), redirect_stdout(stdout):
             code = cli.main(self._arguments())
         self.assertEqual(code, 0)
@@ -51,7 +51,7 @@ class DesignComparisonCliTest(unittest.TestCase):
         }
         stdout = io.StringIO()
         with patch.object(
-            cli, "_run_compare_designs", return_value=result
+            cli_commands, "_run_compare_designs", return_value=result
         ), redirect_stdout(stdout):
             code = cli.main(self._arguments())
         self.assertEqual(code, 1)
@@ -60,7 +60,7 @@ class DesignComparisonCliTest(unittest.TestCase):
     def test_validation_error_uses_stable_json_envelope(self) -> None:
         stdout = io.StringIO()
         with patch.object(
-            cli, "_run_compare_designs", side_effect=ValueError("bad variants")
+            cli_commands, "_run_compare_designs", side_effect=ValueError("bad variants")
         ), redirect_stdout(stdout), redirect_stderr(io.StringIO()):
             code = cli.main([*self._arguments(), "--json"])
         payload = json.loads(stdout.getvalue())

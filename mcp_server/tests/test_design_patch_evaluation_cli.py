@@ -36,11 +36,11 @@ class DesignPatchEvaluationCliTest(unittest.TestCase):
             output = io.StringIO()
             with (
                 patch(
-                    "multisim_mcp.cli._verified_patch_experiment_service",
+                    "multisim_mcp.cli_commands._verified_patch_experiment_service",
                     return_value=object(),
                 ),
                 patch(
-                    "multisim_mcp.cli.DesignPatchEvaluationService",
+                    "multisim_mcp.cli_commands.DesignPatchEvaluationService",
                     return_value=service,
                 ),
                 contextlib.redirect_stdout(output),

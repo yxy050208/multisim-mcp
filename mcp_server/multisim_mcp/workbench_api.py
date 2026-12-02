@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, urlsplit
 from . import __version__
 from .agent_workflow import build_engineering_task_chain
 from .api_contract import build_capabilities, build_error
+from .command_defaults import DEFAULT_WORKBENCH_API_HOST, DEFAULT_WORKBENCH_API_PORT
 from .job_engine import ExperimentJobManager, default_job_dir
 from .model_provider import ModelMessage, ModelProviderRegistry, ModelRuntimeError
 from .model_engineering import model_plan_engineering_request
@@ -78,8 +79,6 @@ def _relative_project_path(root: str, path: Path) -> str:
 
 
 WORKBENCH_API_SCHEMA_VERSION = 1
-DEFAULT_WORKBENCH_API_HOST = "127.0.0.1"
-DEFAULT_WORKBENCH_API_PORT = 8787
 _MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 _MAX_REQUEST_BYTES = 512 * 1024
 _ALLOWED_LOOPBACK_ORIGIN_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})

@@ -6,7 +6,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
-from multisim_mcp import cli
+from multisim_mcp import cli, cli_commands
 
 
 class CorrectionBenchmarkCliTest(unittest.TestCase):
@@ -42,7 +42,7 @@ class CorrectionBenchmarkCliTest(unittest.TestCase):
             ],
         }
         stdout = io.StringIO()
-        with patch.object(cli, "_run_benchmark_suite", return_value=result), redirect_stdout(
+        with patch.object(cli_commands, "_run_benchmark_suite", return_value=result), redirect_stdout(
             stdout
         ):
             code = cli.main(

@@ -9,7 +9,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from multisim_mcp import cli
+from multisim_mcp import cli, cli_commands
 
 
 class DesignOptimizationCliTest(unittest.TestCase):
@@ -32,7 +32,7 @@ class DesignOptimizationCliTest(unittest.TestCase):
             "best_solution": {"patch_path": "C:/results/best-patch.json"},
         }
         stdout = io.StringIO()
-        with patch.object(cli, "_run_optimize_design", return_value=result), redirect_stdout(stdout):
+        with patch.object(cli_commands, "_run_optimize_design", return_value=result), redirect_stdout(stdout):
             code = cli.main(self._arguments())
         self.assertEqual(code, 0)
         self.assertEqual(
@@ -48,7 +48,7 @@ class DesignOptimizationCliTest(unittest.TestCase):
             "best_solution": None,
         }
         stdout = io.StringIO()
-        with patch.object(cli, "_run_optimize_design", return_value=result), redirect_stdout(stdout):
+        with patch.object(cli_commands, "_run_optimize_design", return_value=result), redirect_stdout(stdout):
             code = cli.main(self._arguments())
         self.assertEqual(code, 1)
         self.assertIn("no_feasible_candidate", stdout.getvalue())
@@ -56,7 +56,7 @@ class DesignOptimizationCliTest(unittest.TestCase):
     def test_validation_error_uses_stable_json_envelope(self) -> None:
         stdout = io.StringIO()
         with patch.object(
-            cli, "_run_optimize_design", side_effect=ValueError("bad spec")
+            cli_commands, "_run_optimize_design", side_effect=ValueError("bad spec")
         ), redirect_stdout(stdout), redirect_stderr(io.StringIO()):
             code = cli.main([*self._arguments(), "--json"])
         payload = json.loads(stdout.getvalue())
@@ -73,17 +73,17 @@ class DesignOptimizationCliTest(unittest.TestCase):
         service = Mock()
         service.run.return_value = {"success": True, "status": "optimized"}
         with patch.object(
-            cli, "read_design_document", return_value=(Path("design.json"), design)
+            cli_commands, "read_design_document", return_value=(Path("design.json"), design)
         ), patch.object(
-            cli,
+            cli_commands,
             "read_optimization_spec",
             return_value=(Path("optimization.json"), raw_spec),
         ) as read_spec, patch.object(
-            cli, "_verified_patch_experiment_service", return_value=object()
+            cli_commands, "_verified_patch_experiment_service", return_value=object()
         ), patch.object(
-            cli, "DesignOptimizationService", return_value=service
+            cli_commands, "DesignOptimizationService", return_value=service
         ):
-            cli._run_optimize_design(args)
+            cli_commands._run_optimize_design(args)
 
         read_spec.assert_called_once_with("optimization.json", design, normalize=False)
         self.assertTrue(service.run.call_args.kwargs["resume"])
