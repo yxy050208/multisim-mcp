@@ -1,32 +1,26 @@
-# EDA Compatibility Contract
+# EDA compatibility
 
-The EDA layer uses a transport-neutral circuit design IR and a capability contract. Backend adapters expose the contract through BackendCapabilities, and callers describe their requirements with BackendCompatibilityRequest.
+Use the MCP tool `runtime_status` with optional `backend_requirements` to query the registered adapters. A request can select a backend, exact engine version, host platform, design schema, operation, analysis, and required features. For example:
 
-## Compatibility dimensions
+```json
+{"backend_requirements":{"operation":"simulate","analysis":"op","required_platform":"linux","design_schema_version":2,"required_features":["hierarchical-simulation"]}}
+```
 
-- design_schema_versions identifies the CircuitDesign schema versions that an adapter can consume.
-- engine_versions identifies exact vendor or simulator versions validated by the adapter.
-- operations and analyses describe executable behavior.
-- platforms identifies supported host platforms.
-- features carries extensible requirements such as editable-schematic, source-netlist, vendor-models, and batch.
+Read `backend_selection.selected` for the matching profile and its backend ID. Rejections include a diagnostic code and requested/supported values per candidate. The service orders matching profiles by backend ID. Capability matching describes adapter support. Runtime readiness is reported separately. Pass the chosen backend explicitly to `run_spice_netlist`. To pin execution, supply `engine_version` as well. The tool checks the installed solver before starting the analysis.
 
-EdaApplicationService.negotiate() evaluates registered adapters in stable backend identifier order. A request succeeds only when every declared requirement is satisfied. BackendCompatibilityError.diagnostics retains per-backend structured rejection codes for API clients and logs.
+## Version profiles
 
-## Current Multisim profile
+| Backend | Evidence and scope |
+| --- | --- |
+| Multisim 14.3 | The Windows adapter supports the command engine and template-based editable schematics. Native symbol coverage depends on the local 14.3 pack. |
+| Multisim 14.0 | The reviewed 14.0 profile admits v1 validation and command-engine simulation. ReportNetlist and ReportBOM were denied on the tested installation. Editable round-trip and hierarchical simulation are outside this profile. |
+| ngspice | The installed executable supplies its version on explicit version queries. The batch adapter supports v1/v2 designs and OP/DC/AC/transient simulation. |
+| Other engine versions | An explicit version requires a matching declaration or a successful version probe. |
 
-The Multisim adapter currently advertises:
+See [the native compatibility matrix](COMPATIBILITY.md) for version-specific evidence. The discovery envelope stays at version 1. Extension data lives under `metadata.eda_compatibility`, which older decoders can preserve. Existing third-party backends default to design schema 1 and can optionally implement `capabilities_for_version(version)`.
 
-- EDA design schema 1
-- validated engine version 14.3
-- Windows host execution
-- validate, schematic, and simulate operations
-- op, dc, ac, and tran analyses
-- batch, editable-schematic, source-netlist, and vendor-models features
+## Hierarchical designs
 
-The version declaration is tied to the validated local Multisim 14.3 template pack. A future adapter can publish additional versions without changing the shared service or IR.
+`run_spice_netlist` and `create_schematic_from_netlist` accept SPICE text or a serialized `CircuitDesign`. The schematic tool applies its existing parser, component mapping, and verification gates to the compiled deck. Schema 1 retains its original JSON representation. Schema 2 describes a structured top level and a nonempty `modules` array. Each module contains a unique name, ordered ports, and scoped components. An instance has kind `X`, an X-prefixed reference, an ordered node list, and the module name in `model`. The compiler emits one SPICE definition per module and preserves internal nodes across repeated instances. Net `0` is global ground. Undefined modules, port-count mismatches, duplicate local names, and recursive dependencies produce errors before solver execution.
 
-## Growth path
-
-The compatibility contract supports adding ngspice, LTspice, KiCad, and other EDA adapters behind the same service boundary. Each adapter owns its native file formats, model loading, simulation execution, and artifact evidence. The shared layer owns design identity, schema negotiation, capability selection, diagnostics, and result validation.
-
-Arbitrary circuit complexity remains an IR and backend responsibility. The IR can preserve structured components, nets, parameters, model references, and source dialects. Each backend must report unsupported topology, device models, analyses, or artifact guarantees through diagnostics before execution. Complex-circuit work should extend the IR and backend validators in small schema-compatible steps.
+The public [hierarchical ladder fixture](../mcp_server/tests/test_hierarchical_design.py) creates a two-level design with two 18-pin banks and 34 two-resistor cells. For a 10 V input, node `n17` is 5 V and node `ni` is `10 * (34-i)/34` volts. The [solver regression](../mcp_server/tests/test_real_ngspice.py) checks all 33 internal junction voltages from the raw file on two Linux distributions. Hierarchical simulation and editable schematic generation have distinct acceptance criteria. Unsupported native symbols, vendor device models, and per-instance parameter overrides require separate adapters or extensions.

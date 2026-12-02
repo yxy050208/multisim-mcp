@@ -81,6 +81,8 @@ class BackendCapabilities:
         ):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"{name} must be a boolean")
+        if isinstance(self.metadata, Mapping) and "eda_compatibility" in self.metadata:
+            raise ValueError("capabilities.metadata.eda_compatibility is reserved")
         raw_engine_versions = self.engine_versions
         if not isinstance(raw_engine_versions, (list, tuple)):
             raise ValueError("engine_versions must be an array")
@@ -93,14 +95,14 @@ class BackendCapabilities:
         raw_design_schema_versions = self.design_schema_versions
         if not isinstance(raw_design_schema_versions, (list, tuple)):
             raise ValueError("design_schema_versions must be an array")
-        design_schema_versions = tuple(dict.fromkeys(raw_design_schema_versions))
         if any(
             isinstance(item, bool)
             or not isinstance(item, int)
             or item <= 0
-            for item in design_schema_versions
+            for item in raw_design_schema_versions
         ):
             raise ValueError("design_schema_versions must contain positive integers")
+        design_schema_versions = tuple(dict.fromkeys(raw_design_schema_versions))
         if not design_schema_versions:
             raise ValueError("design_schema_versions must declare at least one version")
         raw_features = self.features
@@ -131,10 +133,14 @@ class BackendCapabilities:
             "supports_editable_schematic": self.supports_editable_schematic,
             "supports_vendor_models": self.supports_vendor_models,
             "supports_batch": self.supports_batch,
-            "engine_versions": list(self.engine_versions),
-            "design_schema_versions": list(self.design_schema_versions),
-            "features": list(self.features),
-            "metadata": _thaw_json(self.metadata),
+            "metadata": {
+                **_thaw_json(self.metadata),
+                "eda_compatibility": {
+                    "engine_versions": list(self.engine_versions),
+                    "design_schema_versions": list(self.design_schema_versions),
+                    "features": list(self.features),
+                },
+            },
         }
 
     @classmethod
@@ -152,9 +158,6 @@ class BackendCapabilities:
             "supports_editable_schematic",
             "supports_vendor_models",
             "supports_batch",
-            "engine_versions",
-            "design_schema_versions",
-            "features",
             "metadata",
         }
         if value.get("schema_version") != EDA_SCHEMA_VERSION:
@@ -166,22 +169,21 @@ class BackendCapabilities:
             raise ValueError(
                 f"BackendCapabilities contains unknown fields: {sorted(unknown)}"
             )
+        metadata = value.get("metadata", {})
+        if not isinstance(metadata, Mapping):
+            raise ValueError("BackendCapabilities.metadata must be an object")
+        metadata = dict(metadata)
+        extension = metadata.pop("eda_compatibility", {})
+        if not isinstance(extension, Mapping) or set(extension) - {
+            "engine_versions", "design_schema_versions", "features"
+        }:
+            raise ValueError("invalid eda_compatibility extension")
         arrays: dict[str, tuple[Any, ...]] = {}
-        for name in (
-            "operations",
-            "analyses",
-            "platforms",
-            "engine_versions",
-            "design_schema_versions",
-            "features",
-        ):
+        for name in ("operations", "analyses", "platforms"):
             raw = value.get(name, [])
             if not isinstance(raw, (list, tuple)):
                 raise ValueError(f"BackendCapabilities.{name} must be an array")
             arrays[name] = tuple(raw)
-        metadata = value.get("metadata", {})
-        if not isinstance(metadata, Mapping):
-            raise ValueError("BackendCapabilities.metadata must be an object")
         return cls(
             schema_version=value["schema_version"],
             backend_id=value.get("backend_id", ""),
@@ -193,10 +195,9 @@ class BackendCapabilities:
             supports_editable_schematic=value.get("supports_editable_schematic"),
             supports_vendor_models=value.get("supports_vendor_models"),
             supports_batch=value.get("supports_batch"),
-            engine_versions=arrays["engine_versions"],
-            design_schema_versions=arrays["design_schema_versions"]
-            or (EDA_SCHEMA_VERSION,),
-            features=arrays["features"],
+            engine_versions=extension.get("engine_versions", ()),
+            design_schema_versions=extension.get("design_schema_versions", (EDA_SCHEMA_VERSION,)),
+            features=extension.get("features", ()),
             metadata=metadata,
         )
 
@@ -245,9 +246,9 @@ class BackendCompatibilityRequest:
             object.__setattr__(
                 self, "backend_id", _require_identifier(self.backend_id, "backend_id")
             )
-        if self.operation is not None and self.operation not in _OPERATIONS:
+        if self.operation is not None and (not isinstance(self.operation, str) or self.operation not in _OPERATIONS):
             raise ValueError(f"unsupported backend operation: {self.operation!r}")
-        if self.analysis is not None and self.analysis not in _ANALYSES:
+        if self.analysis is not None and (not isinstance(self.analysis, str) or self.analysis not in _ANALYSES):
             raise ValueError(f"unsupported backend analysis: {self.analysis!r}")
         if self.analysis is not None and self.operation != "simulate":
             raise ValueError("analysis requires operation='simulate'")

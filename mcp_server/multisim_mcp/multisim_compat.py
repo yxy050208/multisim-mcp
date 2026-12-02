@@ -38,7 +38,7 @@ def capability_profile(version: str) -> dict[str, Any]:
             "circuit_parameter_readback": known and parsed >= (14, 3, 0),
             "direct_output_requests": known and parsed >= (14, 3, 0),
             "command_engine": known,
-            "roundtrip_netlist": known,
+            "roundtrip_netlist": parsed == (14, 3, 0),
             "native_sweep": known and parsed >= (14, 0, 0),
         },
         "fallbacks": {

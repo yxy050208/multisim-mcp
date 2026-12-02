@@ -152,6 +152,7 @@ from multisim_mcp.simulation_approvals import (
     validate_simulation_plan_approval as validate_approved_simulation_plan,
 )
 from multisim_mcp.eda_backend import (
+    BackendCompatibilityRequest,
     BackendExecution,
     SchematicRequest,
     SimulationRequest,
@@ -159,7 +160,7 @@ from multisim_mcp.eda_backend import (
 from multisim_mcp.eda_core import CircuitComponent, CircuitDesign
 from multisim_mcp.model_provider import ModelProviderRegistry
 from multisim_mcp.provider_config import read_provider_config
-from multisim_mcp.eda_service import EdaApplicationService
+from multisim_mcp.eda_service import BackendCompatibilityError, EdaApplicationService
 from multisim_mcp.experiment_sweep import plan_experiment_sweep as expand_sweep
 from multisim_mcp.experiment_service import (
     ExperimentApplicationService,
@@ -209,7 +210,7 @@ from multisim_mcp.topology_validation import (
     source_port_net_map,
 )
 from multisim_mcp.spice_raw import parse_raw, summarize_columns, write_csv
-from multisim_mcp.spice_adapter import circuit_design_from_spice
+from multisim_mcp.spice_adapter import circuit_design_from_spice, circuit_design_to_spice
 from multisim_mcp.spice_provenance import (
     audit_spice_compatibility as build_spice_compatibility_audit,
 )
@@ -737,7 +738,10 @@ def connect() -> dict:
 
 
 @mcp.tool()
-def runtime_status(target_version: str | None = None) -> dict:
+def runtime_status(
+    target_version: str | None = None,
+    backend_requirements: dict[str, Any] | None = None,
+) -> dict:
     """Check local EDA runtime compatibility without starting Multisim."""
     profile = tool_profile_status(_TOOL_PROFILE)
     contract = build_capabilities(
@@ -768,6 +772,16 @@ def runtime_status(target_version: str | None = None) -> dict:
         capabilities.to_dict()
         for capabilities in eda_service.discover_backends()
     ]
+    if backend_requirements is not None:
+        requirements = BackendCompatibilityRequest.from_dict(backend_requirements)
+        try:
+            selected = eda_service.negotiate(requirements)
+            result["backend_selection"] = {"selected": selected.to_dict(), "diagnostics": {}}
+        except BackendCompatibilityError as exc:
+            result["backend_selection"] = {
+                "selected": None,
+                "diagnostics": {key: [d.to_dict() for d in items] for key, items in exc.diagnostics.items()},
+            }
     result["ngspice_runtime"] = NgspiceBackend().probe_runtime()
     result["experiment_backend"] = {
         "selected": selected_experiment_backend(),
@@ -2184,7 +2198,7 @@ def _run_spice_netlist_impl(
 
 @mcp.tool()
 def run_spice_netlist(
-    netlist: str,
+    netlist: str | dict[str, Any],
     commands: str,
     output_dir: str | None = None,
     timeout: float = 120.0,
@@ -2192,20 +2206,34 @@ def run_spice_netlist(
     unsafe_commands: bool = False,
     overwrite: bool = False,
     backend: str = "multisim",
+    engine_version: str | None = None,
 ) -> dict:
-    """Run SPICE through Multisim or ngspice with safe analysis commands.
+    """Simulate a SPICE string or a serialized CircuitDesign on Multisim or ngspice.
 
     The default path rejects scripting, shell escapes, file commands, and
     arbitrary command sourcing. Unrestricted engine commands require both the
     ``unsafe_commands`` argument and an explicit server-side environment flag.
     """
-    design = circuit_design_from_spice(
-        netlist,
-        title="Standalone SPICE simulation",
-        allow_unsupported=True,
-    )
+    if isinstance(netlist, dict):
+        design = CircuitDesign.from_dict(netlist)
+        netlist = circuit_design_to_spice(design)
+    else:
+        design = circuit_design_from_spice(
+            netlist, title="Standalone SPICE simulation", allow_unsupported=True
+        )
     backend_id = backend.strip().casefold()
-    execution = _eda_application_service().simulate(
+    service = _eda_application_service()
+    if engine_version is not None:
+        required = BackendCompatibilityRequest(
+            backend_id=backend_id, operation="simulate",
+            design_schema_version=design.schema_version, engine_version=engine_version,
+        )
+        service.negotiate(required)
+        if backend_id == "multisim":
+            observed = str(client.connect().get("version", "")).removeprefix("Multisim ").strip()
+            if observed != required.engine_version:
+                raise ValueError(f"installed Multisim version {observed!r} differs from requested {required.engine_version!r}")
+    execution = service.simulate(
         backend_id,
         SimulationRequest(
             design=design,
@@ -3160,7 +3188,7 @@ def optimize_natural_rectifier(text: str, output_dir: str, execute: bool = False
 
 @mcp.tool()
 def create_schematic_from_netlist(
-    netlist: str,
+    netlist: str | dict[str, Any],
     output_ms14: str,
     probe_nets: list[str] | None = None,
     include_experimental_probes: bool = False,
@@ -3210,6 +3238,9 @@ def create_schematic_from_netlist(
     gate: the XML preflight and layout report are retained for repair, but no
     encoded ``.ms14`` file is produced until the layout passes.
     """
+    structured = CircuitDesign.from_dict(netlist) if isinstance(netlist, dict) else None
+    if structured is not None:
+        netlist = circuit_design_to_spice(structured)
     approved_handoff = executable_netlist is not None or netlist_approval is not None
     if approved_handoff:
         if executable_netlist is None or netlist_approval is None:
@@ -3226,10 +3257,8 @@ def create_schematic_from_netlist(
     output_path = Path(output_ms14).expanduser().resolve()
     if output_path.suffix.lower() != ".ms14":
         raise ValueError("output_ms14 must end with .ms14")
-    design = circuit_design_from_spice(
-        netlist,
-        title=output_path.stem,
-    )
+    imported = circuit_design_from_spice(netlist, title=output_path.stem)
+    design = structured if structured is not None else imported
     execution = _eda_application_service().create_schematic(
         "multisim",
         SchematicRequest(

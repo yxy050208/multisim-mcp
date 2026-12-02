@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 
 from .eda_backend import (
     BackendCapabilities,
@@ -14,8 +14,6 @@ from .eda_backend import (
     SimulationRequest,
 )
 from .eda_core import CircuitDesign
-
-
 
 
 class BackendCompatibilityError(ValueError):
@@ -62,61 +60,55 @@ class EdaApplicationService:
             for backend_id in self.backend_ids()
         )
 
-    def compatible_backends(
+    def _profile(self, backend_id: str, request: BackendCompatibilityRequest) -> BackendCapabilities:
+        backend = self._backend(backend_id)
+        by_version = getattr(backend, "capabilities_for_version", None)
+        if request.engine_version is not None and callable(by_version):
+            profile = by_version(request.engine_version)
+            if not isinstance(profile, BackendCapabilities) or profile.backend_id != backend_id:
+                raise RuntimeError("invalid version-specific backend profile")
+            return profile
+        return backend.discover_capabilities()
+
+    def _candidates(
         self, request: BackendCompatibilityRequest
-    ) -> tuple[BackendCapabilities, ...]:
-        """Return all compatible backends in deterministic identifier order."""
-
+    ) -> Iterator[tuple[str, BackendCapabilities | None, tuple[BackendDiagnostic, ...]]]:
         if not isinstance(request, BackendCompatibilityRequest):
             raise ValueError("request must be BackendCompatibilityRequest")
-        backend_ids = (
-            (request.backend_id,)
-            if request.backend_id is not None
-            else self.backend_ids()
-        )
-        compatible: list[BackendCapabilities] = []
-        for backend_id in backend_ids:
-            capabilities = self._backend(backend_id).discover_capabilities()
-            if not self._compatibility_diagnostics(capabilities, request):
-                compatible.append(capabilities)
-        return tuple(compatible)
+        ids = (request.backend_id,) if request.backend_id else self.backend_ids()
+        for backend_id in ids:
+            if backend_id not in self._backends:
+                yield backend_id, None, (BackendDiagnostic(
+                    "error", "backend-unknown", f"Unknown EDA backend {backend_id!r}."
+                ),)
+                continue
+            profile = self._profile(backend_id, request)
+            yield backend_id, profile, self._compatibility_diagnostics(profile, request)
 
-    def check_compatibility(
-        self, backend_id: str, request: BackendCompatibilityRequest
-    ) -> tuple[BackendDiagnostic, ...]:
-        """Return structured incompatibility diagnostics for one backend."""
+    def compatible_backends(self, request: BackendCompatibilityRequest) -> tuple[BackendCapabilities, ...]:
+        return tuple(profile for _, profile, issues in self._candidates(request) if profile is not None and not issues)
 
+    def check_compatibility(self, backend_id: str, request: BackendCompatibilityRequest) -> tuple[BackendDiagnostic, ...]:
         if not isinstance(request, BackendCompatibilityRequest):
             raise ValueError("request must be BackendCompatibilityRequest")
-        capabilities = self._backend(backend_id).discover_capabilities()
-        return self._compatibility_diagnostics(capabilities, request)
+        if request.backend_id is not None and request.backend_id != backend_id:
+            return (BackendDiagnostic("error", "backend-id-mismatch", "Requested backend differs from candidate."),)
+        return self._compatibility_diagnostics(self._profile(backend_id, request), request)
 
-    def negotiate(
-        self, request: BackendCompatibilityRequest
-    ) -> BackendCapabilities:
-        """Select the first compatible backend by stable backend identifier order."""
-
-        if not isinstance(request, BackendCompatibilityRequest):
-            raise ValueError("request must be BackendCompatibilityRequest")
-        backend_ids = (
-            (request.backend_id,)
-            if request.backend_id is not None
-            else self.backend_ids()
-        )
-        failures: dict[str, tuple[BackendDiagnostic, ...]] = {}
-        for backend_id in backend_ids:
-            capabilities = self._backend(backend_id).discover_capabilities()
-            diagnostics = self._compatibility_diagnostics(capabilities, request)
-            if not diagnostics:
-                return capabilities
-            failures[backend_id] = diagnostics
+    def negotiate(self, request: BackendCompatibilityRequest) -> BackendCapabilities:
+        """Select the first matching profile in stable identifier order."""
+        failures = {}
+        for backend_id, profile, issues in self._candidates(request):
+            if profile is not None and not issues:
+                return profile
+            failures[backend_id] = issues
         raise BackendCompatibilityError(failures)
 
     def validate_design(
         self, backend_id: str, design: CircuitDesign
     ) -> tuple[BackendDiagnostic, ...]:
         backend = self._backend(backend_id)
-        self._require_operation(backend, "validate")
+        self._require_operation(backend, "validate", design)
         diagnostics = backend.validate_design(design)
         if any(not isinstance(item, BackendDiagnostic) for item in diagnostics):
             raise RuntimeError("backend returned invalid diagnostics")
@@ -126,7 +118,7 @@ class EdaApplicationService:
         self, backend_id: str, request: SchematicRequest
     ) -> BackendExecution:
         backend = self._backend(backend_id)
-        self._require_operation(backend, "schematic")
+        self._require_operation(backend, "schematic", request.design)
         result = backend.create_schematic(request)
         self._validate_execution(backend_id, "schematic", request.design, result)
         return result
@@ -135,7 +127,7 @@ class EdaApplicationService:
         self, backend_id: str, request: SimulationRequest
     ) -> BackendExecution:
         backend = self._backend(backend_id)
-        self._require_operation(backend, "simulate")
+        self._require_operation(backend, "simulate", request.design)
         result = backend.simulate(request)
         self._validate_execution(backend_id, "simulate", request.design, result)
         return result
@@ -230,6 +222,7 @@ class EdaApplicationService:
                 )
         if (
             request.required_platform is not None
+            and "any" not in capabilities.platforms
             and request.required_platform not in capabilities.platforms
         ):
             diagnostics.append(
@@ -268,8 +261,11 @@ class EdaApplicationService:
         return tuple(diagnostics)
 
     @staticmethod
-    def _require_operation(backend: EdaBackend, operation: str) -> None:
-        if operation not in backend.discover_capabilities().operations:
+    def _require_operation(backend: EdaBackend, operation: str, design: CircuitDesign) -> None:
+        profile = backend.discover_capabilities()
+        if design.schema_version not in profile.design_schema_versions:
+            raise ValueError(f"backend {backend.backend_id!r} does not support design schema {design.schema_version}")
+        if operation not in profile.operations:
             raise ValueError(
                 f"backend {backend.backend_id!r} does not support {operation!r}"
             )

@@ -342,6 +342,9 @@ def _component_to_spice(component: CircuitComponent) -> str:
                 "HDR1X4",
             ]
         )
+    if kind == "X":
+        nodes = [_token(node, f"{refdes}.node") for node in component.nodes]
+        return " ".join([refdes, *nodes, "mcp_module_" + _require_model(component)])
     if kind == "OPAMP5" or kind.startswith("XSUB"):
         if not 2 <= len(component.nodes) <= 16:
             raise ValueError(f"{refdes} subcircuit requires 2 to 16 nodes")
@@ -469,13 +472,34 @@ def circuit_design_to_spice(
     if prefer_source and design.source_netlist is not None:
         validate_spice_netlist(design.source_netlist)
         return design.source_netlist
-    component_lines = [
-        _component_to_spice(component) for component in design.components
-    ]
+    def render_scope(components: tuple[CircuitComponent, ...]) -> list[str]:
+        records = []
+        for component in components:
+            record = _component_to_spice(component)
+            if design.schema_version == 2:
+                ref = record.split(maxsplit=1)[0].upper()
+                if ref != component.refdes.upper():
+                    raise ValueError(f"{component.refdes}: ambiguous compiled reference {ref}")
+                kind = component.kind.upper()
+                if len(kind) == 1 and ref[0] != kind:
+                    raise ValueError(f"{ref}: reference conflicts with component kind {component.kind}")
+            records.append(record)
+        return records
+
+    component_lines = render_scope(design.components)
     if not component_lines:
         raise ValueError("structured CircuitDesign contains no compilable components")
+    if design.schema_version == 1 and any(c.kind.upper() == "X" for c in design.components):
+        raise ValueError("structured module instances require design schema_version 2")
+    definitions = []
+    for module in design.modules:
+        name = "mcp_module_" + module.name
+        definitions.append(" ".join([".subckt", name, *module.ports]))
+        definitions.extend(render_scope(module.components))
+        definitions.append(f".ends {name}")
     lines = [
         *_parameter_lines(design),
+        *definitions,
         *_referenced_inline_definitions(design),
         *component_lines,
     ]

@@ -324,7 +324,7 @@ def _declared_dialect(
     return "spice-family", "not-declared"
 
 
-def _solver_version(backend_id: str, solver_output: str | None) -> tuple[str | None, str]:
+def parse_solver_version(backend_id: str, solver_output: str | None) -> tuple[str | None, str]:
     if solver_output is None:
         return None, "not-captured"
     if not isinstance(solver_output, str) or len(solver_output) > 262_144:
@@ -384,7 +384,7 @@ def audit_spice_compatibility(
         records, normalized_backend, diagnostics
     )
     dialect, dialect_source = _declared_dialect(netlist, declared_dialect)
-    solver_version, solver_status = _solver_version(normalized_backend, solver_output)
+    solver_version, solver_status = parse_solver_version(normalized_backend, solver_output)
     if normalized_backend not in {"multisim", "ngspice"}:
         _diagnostic(
             diagnostics,

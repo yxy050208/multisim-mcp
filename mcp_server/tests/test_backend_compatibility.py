@@ -31,11 +31,23 @@ class BackendCompatibilityTest(unittest.TestCase):
 
         self.assertEqual(decoded.to_dict(), encoded)
         self.assertEqual(decoded.engine_versions, ("14.3",))
-        self.assertEqual(decoded.design_schema_versions, (1,))
+        self.assertEqual(decoded.design_schema_versions, (1, 2))
         self.assertEqual(
             decoded.features,
-            ("batch", "editable-schematic", "source-netlist", "vendor-models"),
+            ("batch", "editable-schematic", "source-netlist", "hierarchical-simulation", "vendor-models"),
         )
+
+    def test_v1_capability_envelope_and_strict_extension(self):
+        encoded = self._service().discover_backends()[0].to_dict()
+        metadata = encoded["metadata"]
+        extension = metadata.pop("eda_compatibility")
+        self.assertNotIn("features", encoded)
+        legacy = BackendCapabilities.from_dict(encoded)
+        self.assertEqual(legacy.design_schema_versions, (1,))
+        for invalid in ([], [1, True], [[1]]):
+            metadata["eda_compatibility"] = dict(extension, design_schema_versions=invalid)
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                BackendCapabilities.from_dict(encoded)
 
     def test_request_round_trip_and_deterministic_negotiation(self) -> None:
         request = BackendCompatibilityRequest(
