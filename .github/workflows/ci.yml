@@ -223,10 +223,15 @@ jobs:
       - name: Install KiCad and verify native connectivity and ERC
         run: |
           sudo add-apt-repository --yes "ppa:kicad/kicad-${KICAD_SERIES}-releases"
-          sudo apt-get install --yes --no-install-recommends kicad ngspice xvfb xauth
+          sudo apt-get install --yes --no-install-recommends kicad ngspice iverilog xvfb xauth
           python -m pip install ./mcp_server
           xvfb-run -a python -c 'import os; from multisim_mcp.kicad_backend import resolve_kicad_cli; assert resolve_kicad_cli()[1].startswith(os.environ["KICAD_SERIES"] + ".")'
           xvfb-run -a python -m unittest discover -s mcp_server/tests -t mcp_server -p test_kicad_backend.py -v
+      - name: Check the routed shift-register board and simulate its native netlist
+        working-directory: examples/kicad/shift-register-board
+        run: |
+          xvfb-run -a python verify_board.py "$RUNNER_TEMP/register-board"
+          python simulate.py "$RUNNER_TEMP/register-board/netlist.xml" "$RUNNER_TEMP/register-timing"
 
   linux-ngspice:
     strategy:
