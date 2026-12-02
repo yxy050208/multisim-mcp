@@ -8,10 +8,8 @@ without Multisim, COM, or the MCP runtime.  The generated XML is encoded to
 from __future__ import annotations
 
 import copy
-import html
 import itertools
 import math
-import os
 import re
 import uuid
 import xml.etree.ElementTree as ET
@@ -20,9 +18,6 @@ from pathlib import Path
 from typing import Any
 
 from multisim_mcp.layout_validation import validate_schematic_geometry
-from multisim_mcp.orthogonal_routing import route_pins, junction_point, pin_escape
-
-from multisim_mcp.component_adapters import expand_component_adapters
 from multisim_mcp.multisim_catalog import (
     COMPONENT_DEFINITIONS,
     CORE_TEMPLATE_KINDS,
@@ -35,21 +30,29 @@ from multisim_mcp.multisim_catalog import (
     ComponentDefinition,
     component_template_files,
 )
+from multisim_mcp.multisim_templates import (
+    TEMPLATE_DIR,
+    TEMPLATE_ONLY_ENV,
+    TEMPLATE_PACK_ENV,
+    load_template as _load_template,
+    template_search_paths,
+)
 from multisim_mcp.native_xml import parse_native_xml, write_native_xml
+from multisim_mcp.orthogonal_routing import junction_point, pin_escape, route_pins
+from multisim_mcp.simulation_netlist import (
+    generator_settings,
+    parse_virtual_instrument_parameters,
+    prepare_simulation_netlist,
+)
 from multisim_mcp.spice_parser import (
     ComponentSpec,
     ParsedNetlist,
     SubcircuitDefinition,
-    logical_netlist_lines,
     normalize_net,
     parse_netlist,
     parse_spice_value,
 )
 
-
-TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
-TEMPLATE_PACK_ENV = "MULTISIM_MCP_TEMPLATE_DIR"
-TEMPLATE_ONLY_ENV = "MULTISIM_MCP_TEMPLATE_ONLY"
 
 ID_ATTRS = frozenset(
     {
@@ -81,84 +84,6 @@ class IdAllocator:
         return "{" + str(uuid.uuid4()).upper() + "}"
 
 
-# Carrier families whose netlist X-lines the command engine cannot resolve by
-# name. prepare_simulation_netlist renders each such instance from the
-# carrier's own extracted templates (see _render_carrier_instance) so native
-# database parts simulate — and produce verifiable waveforms — like any other
-# device. Families without an extracted carrier fall back to the engine's own
-# error, which names the part instead of silently dropping it.
-_CARRIER_RENDER_ALIASES: dict[str, str] = {
-    alias: kind
-    for kind in ("TIMER8", "DFF8", "CD4017")
-    for alias in NATIVE_MODEL_ALIASES.get(kind, ())
-}
-
-
-def _validate_template(name: str, root: ET.Element) -> None:
-    """Fail loudly on a structurally broken template instead of losing parts.
-
-    Two failure modes were hit in practice and both are silent killers:
-
-    1. The extracted SWB pack stored the bare ``<CiComponent>``/``<CiPort>``
-       without the surrounding ``<Item>`` wrapper every other pack uses, so
-       ``element_item.find("./CiComponent")`` returned None and the build died
-       with ``AttributeError: 'NoneType' object has no attribute 'set'``.
-    2. ``sym_swb.xml`` lost its closing ``</Item>``, which only showed up as
-       ``ParseError: no element found``.
-    """
-    if root.tag != "Item":
-        raise ValueError(
-            f"Template {name} is not wrapped in <Item> (root is <{root.tag}>). "
-            "Multisim element/port/symbol templates must be "
-            "<Item Class=\"...\"><CiComponent|CiPort .../></Item>."
-        )
-    inner = list(root)
-    if not inner:
-        raise ValueError(f"Template {name} has an empty <Item> wrapper.")
-
-
-def _normalize_inline_model_cards(root: ET.Element, name: str) -> None:
-    """Put template-embedded ``.model``/``.subckt`` cards on their own line.
-
-    NI's template convention embeds per-instance model cards inside the SPICE
-    template string separated by a NEWLINE (``r%p ... \\n.model r%p r(...)``).
-    A card glued onto the device line with spaces parses fine in the MCP
-    command engine but Multisim's own "Check SPICE Netlist" reads the glued
-    ``SW(...)``/``r(...)`` as a function call on the instance card:
-
-        Error: RefDes 's4', element 'ss4': Expected ')' in function sw
-        Error: RefDes 's4', element 'ss4': Unexpected ')' found in function ''
-        Error: RefDes 's4', element 'ss4': Due to errors, the component 'ss4'
-                                           will be omitted from the simulation
-
-    Hit on the v7 boards: swb_element.xml carried ``s%p ... smdl%p .model
-    smdl%p SW(...)`` on one line.  Repair it here so any pack (current or
-    regenerated) yields GUI-checkable schematics.
-    """
-    pattern = re.compile(r"(?<=\S)[ \t]+(\.(?:model|subckt)\b)")
-    for template in root.iter("CiaSpiceTmpltExprt"):
-        text = template.get("String")
-        if text and pattern.search(text):
-            template.set("String", pattern.sub(r"\n\1", text))
-
-
-def _load_template(name: str) -> ET.Element:
-    for root in template_search_paths():
-        path = root / name
-        if path.is_file():
-            parsed = parse_native_xml(path).getroot()
-            if name.startswith(("sym_", "swb_", "mnmos", "sw_")):
-                _validate_template(name, parsed)
-            _normalize_inline_model_cards(parsed, name)
-            return parsed
-    searched = ", ".join(str(path / name) for path in template_search_paths())
-    raise FileNotFoundError(
-        "Missing local schematic template. Generate a component pack with "
-        "tools/bootstrap_local_component_pack.py and set "
-        f"{TEMPLATE_PACK_ENV}. Searched: {searched}"
-    )
-
-
 class _BuildTemplates:
     """Own parsed XML for one build. Each placed object receives its own tree."""
 
@@ -169,20 +94,6 @@ class _BuildTemplates:
         if name not in self._originals:
             self._originals[name] = _load_template(name)
         return copy.deepcopy(self._originals[name])
-
-
-def template_search_paths() -> list[Path]:
-    """Return the trusted server-side local-pack overlay and package fallback."""
-    paths: list[Path] = []
-    override = os.environ.get(TEMPLATE_PACK_ENV)
-    if override:
-        paths.append(Path(override).expanduser().resolve())
-    local_only = os.environ.get(TEMPLATE_ONLY_ENV, "").strip().lower() in {
-        "1", "true", "yes", "on"
-    }
-    if not (override and local_only):
-        paths.append(TEMPLATE_DIR)
-    return paths
 
 
 def _deepcopy(element: ET.Element) -> ET.Element:
@@ -196,489 +107,6 @@ def _clear(element: ET.Element) -> None:
 
 def _asc(value: str) -> str:
     return f"&ASC{value}"
-
-
-def _split_expression_arguments(value: str) -> list[str]:
-    """Split a function-style expression at top-level commas."""
-    arguments: list[str] = []
-    start = 0
-    depth = 0
-    for index, character in enumerate(value):
-        if character == "(":
-            depth += 1
-        elif character == ")":
-            depth -= 1
-            if depth < 0:
-                raise ValueError("unbalanced expression parentheses")
-        elif character == "," and depth == 0:
-            arguments.append(value[start:index].strip())
-            start = index + 1
-    if depth != 0:
-        raise ValueError("unbalanced expression parentheses")
-    arguments.append(value[start:].strip())
-    return arguments
-
-
-def _rewrite_ngspice_conditionals(text: str) -> str:
-    """Rewrite legacy ``if(condition,yes,no)`` expressions to ngspice ternaries."""
-
-    def rewrite(value: str) -> str:
-        rendered: list[str] = []
-        index = 0
-        while index < len(value):
-            candidate = value[index : index + 3].casefold()
-            previous = value[index - 1] if index else ""
-            if candidate == "if(" and not (
-                previous.isalnum() or previous in "_."
-            ):
-                open_index = index + 2
-                depth = 1
-                close_index = open_index + 1
-                while close_index < len(value) and depth:
-                    if value[close_index] == "(":
-                        depth += 1
-                    elif value[close_index] == ")":
-                        depth -= 1
-                    close_index += 1
-                if depth:
-                    raise ValueError("unbalanced conditional expression")
-                arguments = _split_expression_arguments(
-                    value[open_index + 1 : close_index - 1]
-                )
-                if len(arguments) != 3 or any(not argument for argument in arguments):
-                    raise ValueError(
-                        "ngspice conditional expressions require three arguments"
-                    )
-                condition, when_true, when_false = (
-                    rewrite(argument) for argument in arguments
-                )
-                rendered.append(
-                    f"({condition} ? {when_true} : {when_false})"
-                )
-                index = close_index
-                continue
-            rendered.append(value[index])
-            index += 1
-        return "".join(rendered)
-
-    lines: list[str] = []
-    for line in text.splitlines():
-        stripped = line.lstrip()
-        if stripped.startswith(("*", ";", "#")):
-            lines.append(line)
-        else:
-            lines.append(rewrite(line))
-    return "\n".join(lines)
-
-
-def _conditional_expression(
-    condition: str,
-    when_true: str,
-    when_false: str,
-    *,
-    ngspice_compatible: bool,
-) -> str:
-    if ngspice_compatible:
-        return f"({condition} ? {when_true} : {when_false})"
-    return f"if({condition},{when_true},{when_false})"
-
-
-_GROUND_ALIAS = re.compile(
-    r"(?<![A-Za-z0-9_])(?:gnd|ground)(?![A-Za-z0-9_])", re.IGNORECASE
-)
-
-
-def _canonicalize_ground_aliases(lines: Sequence[str]) -> list[str]:
-    """Map common ground aliases to SPICE node ``0`` for execution decks.
-
-    Multisim's command engine is stricter than the schematic importer: it
-    accepts a ground element in the generated diagram, but the sourced SPICE
-    deck must expose node ``0``. Keep subcircuit declarations and model
-    definitions untouched so an intentional local port/model named ``gnd`` is
-    not rewritten. The source netlist remains unchanged; this only affects the
-    backend execution copy and its audit evidence.
-    """
-    rendered: list[str] = []
-    subcircuit_depth = 0
-    for line in lines:
-        stripped = line.lstrip()
-        lowered = stripped.casefold()
-        if lowered.startswith(".subckt"):
-            subcircuit_depth += 1
-            rendered.append(line)
-            continue
-        if lowered.startswith(".ends"):
-            subcircuit_depth = max(0, subcircuit_depth - 1)
-            rendered.append(line)
-            continue
-        if (
-            not stripped
-            or stripped.startswith(("*", ";", "#"))
-            or lowered.startswith((".model", ".func"))
-            or subcircuit_depth
-        ):
-            rendered.append(line)
-            continue
-        rendered.append(_GROUND_ALIAS.sub("0", line))
-    return rendered
-
-
-def _model_body(kind: str) -> tuple[str, str]:
-    """Return ``(model_name, body)`` from a carrier's model template.
-
-    The body is a ``.subckt`` (analog macros such as TIMER8) or a ``.MODEL``
-    (XSPICE digital carriers such as DFF8) stored in a CiaCString/CiaCollString
-    slot of the extracted model template, with HTML entities from the XML.
-    """
-    model_item = _load_template(kind.lower() + "_model.xml")
-    for node in model_item.iter():
-        value = (node.get("String") or node.get("Value") or "")
-        stripped = value.removeprefix("&ASC").lstrip()
-        if re.match(r"\.subckt\b", stripped, re.I) or re.match(
-            r"\.model\b", stripped, re.I
-        ):
-            body = html.unescape(stripped).strip()
-            parts = body.split()
-            if len(parts) < 2:
-                raise ValueError(
-                    f"{kind} model template has an unnamed {parts[0] if parts else 'empty'} definition"
-                )
-            return parts[1], body
-    raise ValueError(f"{kind} model template contains no .subckt or .MODEL body")
-
-
-def _render_carrier_instance(
-    kind: str, refdes: str, nodes: list[str], embeds: dict[str, str]
-) -> tuple[str, tuple[str, str] | None]:
-    """Render one carrier instance line against its extracted templates.
-
-    Returns ``(instance_line, embed)`` where ``embed`` is an optional
-    ``(model_name, body)`` pair the caller must emit once per model name, or
-    ``None`` when the template carries its model inline (per-instance subckt).
-    Raises when the templates do not match the declared terminals, so a pack
-    defect surfaces instead of silently emitting a mis-wired instance.
-    """
-    definition = COMPONENT_DEFINITIONS[kind]
-    element_item = _load_template(definition.element_template)
-    template = element_item.find("./CiComponent//CiaSpiceTmpltExprt")
-    if template is None:
-        raise ValueError(f"{kind} element template has no SPICE template")
-    raw = (template.get("String") or "").removeprefix("&ASC")
-
-    stem = re.sub(r"[^A-Za-z0-9_]", "_", refdes) or "inst"
-    distinct_names: list[str] = []
-    # Carrier pin names may carry the active-low tilde (~1PR, ~1Q), which is
-    # part of the token: %t~1PR names the pin, and the conditional form
-    # (%t1D?%t:d%t;1D) falls back to an internal d<pin> node when unconnected.
-    for name in re.findall(r"%t([~A-Za-z0-9_][A-Za-z0-9_]*)", raw):
-        if name not in distinct_names:
-            distinct_names.append(name)
-    if len(distinct_names) != len(nodes):
-        raise ValueError(
-            f"{kind} template declares {len(distinct_names)} terminals "
-            f"({', '.join(distinct_names)}) but the instance provides {len(nodes)}"
-        )
-    mapping = dict(zip(distinct_names, nodes))
-
-    def sub_conditional(match: re.Match[str]) -> str:
-        return mapping[match.group(1)]
-
-    def sub_plain(match: re.Match[str]) -> str:
-        name = match.group(1)
-        if name not in mapping:
-            raise ValueError(
-                f"{kind} template references unknown terminal {name!r}"
-            )
-        return mapping[name]
-
-    out = re.sub(
-        r"%t([~A-Za-z0-9_][A-Za-z0-9_]*)\?%t:d%t;\1", sub_conditional, raw
-    )
-    out = re.sub(r"%t([~A-Za-z0-9_][A-Za-z0-9_]*)", sub_plain, out)
-    out = out.replace("%p", stem)
-
-    if "%m" not in out:
-        # Inline-model style (e.g. the rated 555 carries instance + .subckt in
-        # one string, with the subckt name parametrized by %p).
-        return out, None
-
-    model_name, body = _model_body(kind)
-    out = out.replace("%m", model_name)
-    return out, (model_name, body)
-
-
-def prepare_simulation_netlist(
-    text: str, *, ngspice_compatible: bool = False
-) -> str:
-    """Translate schematic A-device shorthand into executable XSPICE.
-
-    Multisim's historical expression dialect uses ``if(condition,yes,no)``;
-    ngspice's behavioral-source parser uses the equivalent C-style ternary
-    expression. Keep the Multisim spelling as the default and opt into the
-    ngspice form only from the ngspice backend.
-    """
-    text = expand_component_adapters(text)
-    if ngspice_compatible:
-        text = _rewrite_ngspice_conditionals(text)
-    logical_lines = _canonicalize_ground_aliases(logical_netlist_lines(text))
-    existing_models: set[str] = set()
-    for line in logical_lines:
-        parts = line.split()
-        if len(parts) >= 2 and parts[0].lower() == ".model":
-            existing_models.add(parts[1].upper())
-
-    rendered: list[str] = []
-    required_models: dict[str, str] = {}
-    # Native-carrier model bodies (.subckt/.MODEL) referenced by rendered
-    # carrier instances, emitted once per model name at .end.
-    carrier_embeds: dict[str, str] = {}
-    for line in logical_lines:
-        parts = line.split()
-        if (
-            len(parts) >= 5
-            and not line.startswith(("*", ";"))
-            and parts[0][0].upper() == "X"
-            and re.fullmatch(r"XFG[A-Za-z0-9_.-]*", parts[0], re.IGNORECASE)
-            and parts[4].upper() in {"FGEN", "FUNCTION_GENERATOR", "XFG"}
-        ):
-            values = _parse_virtual_instrument_parameters(parts[5:])
-            positive, common, negative = parts[1:4]
-            settings = _generator_settings(values)
-            frequency = settings["frequency"]
-            amplitude = settings["amplitude"]
-            offset = settings["offset"]
-            wave = settings["wave"]
-            phase = f"2*pi*{frequency:g}*time"
-            if wave == "SINE":
-                expression = f"{offset:g}+{amplitude:g}*sin({phase})"
-            elif wave == "SQUARE":
-                period = 1.0 / frequency
-                pulse_width = period * settings["duty"] / 100.0
-                rise = settings["rise"]
-                low = offset - amplitude
-                high = offset + amplitude
-                stem = re.sub(r"[^A-Za-z0-9_]", "_", parts[0])
-                rendered.extend(
-                    (
-                        f"V__{stem}_P {positive} {common} "
-                        f"PULSE({low:g} {high:g} 0 {rise:g} {rise:g} {pulse_width:g} {period:g})",
-                        f"V__{stem}_N {negative} {common} "
-                        f"PULSE({-low:g} {-high:g} 0 {rise:g} {rise:g} {pulse_width:g} {period:g})",
-                    )
-                )
-                continue
-            elif wave == "TRIANGLE":
-                expression = (
-                    f"{offset:g}+{amplitude:g}*(2/pi)*asin(sin({phase}))"
-                )
-            else:
-                raise ValueError(
-                    f"{parts[0]} WAVE must be SINE, SQUARE, or TRIANGLE"
-                )
-            stem = re.sub(r"[^A-Za-z0-9_]", "_", parts[0])
-            rendered.extend(
-                (
-                    f"B__{stem}_P {positive} {common} V={{{expression}}}",
-                    f"B__{stem}_N {negative} {common} V={{-({expression})}}",
-                )
-            )
-            continue
-        if (
-            len(parts) >= 3
-            and not line.startswith(("*", ";"))
-            and parts[0][0].upper() == "X"
-            and parts[-1].upper() in _CARRIER_RENDER_ALIASES
-        ):
-            # Native carriers (TIMER8/DFF8/CD4017) are real Multisim database
-            # macros the command engine cannot resolve by name: an unrendered
-            # X-line makes the engine drop the instance, so a generated design
-            # simulates as if the part were absent. Render the carrier's own
-            # SPICE template instead: named tokens (%tGND ...) become the
-            # netlist nodes in terminal order, conditional tokens
-            # (%t1D?%t:d%t;1D) resolve to the connected net, %p becomes the
-            # instance stem, and the referenced model body (.subckt or .MODEL)
-            # is embedded once per model name.
-            kind = _CARRIER_RENDER_ALIASES[parts[-1].upper()]
-            nodes = parts[1:-1]
-            try:
-                instance, embed = _render_carrier_instance(
-                    kind, parts[0], nodes, carrier_embeds
-                )
-            except (FileNotFoundError, ValueError):
-                # Leave the line for the engine so the failure names the part,
-                # instead of silently emitting a different circuit.
-                rendered.append(line)
-                continue
-            if embed is not None:
-                carrier_embeds.setdefault(embed[0], embed[1])
-            rendered.append(instance)
-            continue
-        if (
-            len(parts) == 8
-            and not line.startswith(("*", ";"))
-            and parts[0][0].upper() == "X"
-            and re.fullmatch(r"XSC[A-Za-z0-9_.-]*", parts[0], re.IGNORECASE)
-            and parts[-1].upper() in {"OSC", "OSCILLOSCOPE", "XSC"}
-        ):
-            # Virtual instruments load the observed nodes in the editable
-            # Multisim design but are not electrical SPICE devices.
-            continue
-        if len(parts) >= 4 and not line.startswith(("*", ";")) and parts[0][0].upper() == "A":
-            alias = parts[-1].upper()
-            kind = DIGITAL_MODEL_KINDS.get(alias)
-            expected_ports = (
-                len(COMPONENT_DEFINITIONS[kind].port_templates) if kind else 0
-            )
-            nodes = parts[1:-1]
-            if kind and len(nodes) == expected_ports:
-                if kind in {
-                    "DNOT4", "DAND5", "DOR5", "DNAND5", "DNOR5", "DXOR5", "DXNOR5"
-                }:
-                    if kind == "DNOT4":
-                        input_a, output, high, low = nodes
-                        condition = f"V({input_a})>((V({high})+V({low}))/2)"
-                        expression = _conditional_expression(
-                            condition,
-                            f"V({low})",
-                            f"V({high})",
-                            ngspice_compatible=ngspice_compatible,
-                        )
-                    else:
-                        input_a, input_b, output, high, low = nodes
-                        threshold = f"((V({high})+V({low}))/2)"
-                        a_high = f"V({input_a})>{threshold}"
-                        b_high = f"V({input_b})>{threshold}"
-                        high_value = f"V({high})"
-                        low_value = f"V({low})"
-                        if kind == "DAND5":
-                            expression = _conditional_expression(
-                                a_high,
-                                _conditional_expression(
-                                    b_high,
-                                    high_value,
-                                    low_value,
-                                    ngspice_compatible=ngspice_compatible,
-                                ),
-                                low_value,
-                                ngspice_compatible=ngspice_compatible,
-                            )
-                        elif kind == "DNAND5":
-                            expression = _conditional_expression(
-                                a_high,
-                                _conditional_expression(
-                                    b_high,
-                                    low_value,
-                                    high_value,
-                                    ngspice_compatible=ngspice_compatible,
-                                ),
-                                high_value,
-                                ngspice_compatible=ngspice_compatible,
-                            )
-                        elif kind == "DOR5":
-                            expression = _conditional_expression(
-                                a_high,
-                                high_value,
-                                _conditional_expression(
-                                    b_high,
-                                    high_value,
-                                    low_value,
-                                    ngspice_compatible=ngspice_compatible,
-                                ),
-                                ngspice_compatible=ngspice_compatible,
-                            )
-                        elif kind == "DNOR5":
-                            expression = _conditional_expression(
-                                a_high,
-                                low_value,
-                                _conditional_expression(
-                                    b_high,
-                                    low_value,
-                                    high_value,
-                                    ngspice_compatible=ngspice_compatible,
-                                ),
-                                ngspice_compatible=ngspice_compatible,
-                            )
-                        elif kind == "DXOR5":
-                            expression = _conditional_expression(
-                                a_high,
-                                _conditional_expression(
-                                    b_high,
-                                    low_value,
-                                    high_value,
-                                    ngspice_compatible=ngspice_compatible,
-                                ),
-                                _conditional_expression(
-                                    b_high,
-                                    high_value,
-                                    low_value,
-                                    ngspice_compatible=ngspice_compatible,
-                                ),
-                                ngspice_compatible=ngspice_compatible,
-                            )
-                        else:
-                            expression = _conditional_expression(
-                                a_high,
-                                _conditional_expression(
-                                    b_high,
-                                    high_value,
-                                    low_value,
-                                    ngspice_compatible=ngspice_compatible,
-                                ),
-                                _conditional_expression(
-                                    b_high,
-                                    low_value,
-                                    high_value,
-                                    ngspice_compatible=ngspice_compatible,
-                                ),
-                                ngspice_compatible=ngspice_compatible,
-                            )
-                    line = f"B__{parts[0]} {output} {low} V={{{expression}}}"
-                elif kind == "DJK7":
-                    j, k, clk, set_node, reset, q, qbar = nodes
-                    stem = re.sub(r"[^A-Za-z0-9_]", "_", parts[0])
-                    digital_inputs = [
-                        f"d_{stem}_j", f"d_{stem}_k", f"d_{stem}_clk",
-                        f"d_{stem}_set", f"d_{stem}_reset",
-                    ]
-                    digital_outputs = [f"d_{stem}_q", f"d_{stem}_qbar"]
-                    line = "\n".join(
-                        (
-                            f"A__{stem}_ADC [{j} {k} {clk} {set_node} {reset}] "
-                            f"[{' '.join(digital_inputs)}] MCP_ADC",
-                            f"{parts[0]} {' '.join(digital_inputs + digital_outputs)} {alias}",
-                            f"A__{stem}_DAC [{' '.join(digital_outputs)}] [{q} {qbar}] MCP_DAC",
-                        )
-                    )
-                    if "MCP_ADC" not in existing_models:
-                        required_models["MCP_ADC"] = (
-                            "adc_bridge (in_low=2.5 in_high=2.5)"
-                        )
-                    if "MCP_DAC" not in existing_models:
-                        required_models["MCP_DAC"] = (
-                            "dac_bridge (out_low=0 out_high=5 out_undef=2.5)"
-                        )
-                if kind == "DJK7" and alias not in existing_models:
-                    required_models[alias] = DIGITAL_CODE_MODELS[alias]
-        if line.lower().startswith(".end") and not line.lower().startswith(".ends"):
-            rendered.extend(
-                f".model {name} {definition}"
-                for name, definition in sorted(required_models.items())
-            )
-            required_models.clear()
-            for name, body in sorted(carrier_embeds.items()):
-                rendered.append(f"* multisim-mcp: carrier model {name}")
-                rendered.append(body)
-            carrier_embeds.clear()
-        rendered.append(line)
-    if required_models:
-        rendered.extend(
-            f".model {name} {definition}"
-            for name, definition in sorted(required_models.items())
-        )
-    for name, body in sorted(carrier_embeds.items()):
-        rendered.append(f"* multisim-mcp: carrier model {name}")
-        rendered.append(body)
-    return "\n".join(rendered).rstrip() + "\n"
 
 
 def _find_main_diagram(root: ET.Element) -> tuple[ET.Element, ET.Element, ET.Element, ET.Element]:
@@ -2551,54 +1979,6 @@ def _add_probes(
     return probes
 
 
-def _parse_virtual_instrument_parameters(parameters: list[str]) -> dict[str, str]:
-    values: dict[str, str] = {}
-    allowed = {"WAVE", "FREQ", "AMPLITUDE", "OFFSET", "DUTY", "RISE"}
-    for parameter in parameters:
-        if "=" not in parameter:
-            raise ValueError(
-                f"Virtual instrument parameter must use NAME=VALUE: {parameter!r}"
-            )
-        key, value = parameter.split("=", 1)
-        key = key.upper()
-        if key not in allowed or not value:
-            raise ValueError(f"Unsupported virtual instrument parameter: {parameter!r}")
-        values[key] = value
-    return values
-
-
-def _instrument_number(values: dict[str, str], key: str, default: str) -> float:
-    number, _ = parse_spice_value(values.get(key, default))
-    return number
-
-
-def _generator_settings(values: dict[str, str]) -> dict[str, Any]:
-    wave = values.get("WAVE", "SINE").upper()
-    if wave not in {"SINE", "SQUARE", "TRIANGLE"}:
-        raise ValueError("WAVE must be SINE, SQUARE, or TRIANGLE")
-    frequency = _instrument_number(values, "FREQ", "100")
-    amplitude = _instrument_number(values, "AMPLITUDE", "1")
-    offset = _instrument_number(values, "OFFSET", "0")
-    duty = _instrument_number(values, "DUTY", "50")
-    rise = _instrument_number(values, "RISE", "10n")
-    if frequency <= 0:
-        raise ValueError("FREQ must be greater than zero")
-    if amplitude < 0:
-        raise ValueError("AMPLITUDE must not be negative")
-    if not 0 < duty < 100:
-        raise ValueError("DUTY must be between 0 and 100")
-    if rise <= 0:
-        raise ValueError("RISE must be greater than zero")
-    return {
-        "wave": wave,
-        "frequency": frequency,
-        "amplitude": amplitude,
-        "offset": offset,
-        "duty": duty,
-        "rise": rise,
-    }
-
-
 def _add_virtual_instrument_state(
     root: ET.Element,
     spec: ComponentSpec,
@@ -2616,8 +1996,8 @@ def _add_virtual_instrument_state(
         circuit_name = circuit_name[4:]
     state.set("CompLongName", _asc(f"{spec.refdes}#1/{circuit_name}:"))
     if spec.kind == "XFG3":
-        values = _parse_virtual_instrument_parameters(spec.parameters)
-        settings_values = _generator_settings(values)
+        values = parse_virtual_instrument_parameters(spec.parameters)
+        settings_values = generator_settings(values)
         wave = settings_values["wave"]
         wave_modes = {"SINE": "0", "SQUARE": "1", "TRIANGLE": "2"}
         if wave not in wave_modes:

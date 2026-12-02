@@ -38,12 +38,12 @@ class PackageDataTest(unittest.TestCase):
         from pathlib import Path
         from tempfile import TemporaryDirectory
         from unittest.mock import patch
-        from multisim_mcp import schematic_builder
+        from multisim_mcp import multisim_templates
         from multisim_mcp.spice_adapter import circuit_design_to_spice
         from tests.test_hierarchical_design import ladder
 
         with TemporaryDirectory() as tmp, patch.object(
-            schematic_builder, "parse_native_xml", wraps=schematic_builder.parse_native_xml
+            multisim_templates, "parse_native_xml", wraps=multisim_templates.parse_native_xml
         ) as read_xml:
             build = build_schematic(circuit_design_to_spice(ladder()), Path(tmp) / "bank.xml",
                                     probe_nets=[], critical_nets=["N17", "GND"])

@@ -9,12 +9,14 @@ referenced model body once per model name.
 
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from multisim_mcp.schematic_builder import prepare_simulation_netlist
+from multisim_mcp import multisim_templates
+from multisim_mcp.simulation_netlist import prepare_simulation_netlist
 
 TIMER_ELEMENT = (
     "<Item CiID='1' Class='CiComponent'><CiComponent Class='CiComponent'>"
@@ -57,9 +59,12 @@ class CarrierRenderingTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         _write_pack(Path(self._tmp.name))
-        patcher = patch(
-            "multisim_mcp.schematic_builder.template_search_paths",
-            return_value=[Path(self._tmp.name)],
+        patcher = patch.dict(
+            os.environ,
+            {
+                multisim_templates.TEMPLATE_PACK_ENV: self._tmp.name,
+                multisim_templates.TEMPLATE_ONLY_ENV: "1",
+            },
         )
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -78,14 +83,22 @@ class CarrierRenderingTest(unittest.TestCase):
         self.assertNotIn(" TIMER8\n", out)
 
     def test_two_instances_share_one_embedded_subckt(self) -> None:
-        out = prepare_simulation_netlist(
-            "XU1 a b c d e f g h TIMER8\n"
-            "XU2 h g f e d c b a TIMER8\n"
-            ".end\n"
+        netlist = "XU1 a b c d e f g h TIMER8\nXU2 h g f e d c b a TIMER8\n.end\n"
+        with patch.object(
+            multisim_templates, "load_template", wraps=multisim_templates.load_template
+        ) as read:
+            out = prepare_simulation_netlist(netlist)
+        self.assertEqual(
+            [call.args[0] for call in read.call_args_list],
+            ["timer8_element.xml", "timer8_model.xml"],
         )
         self.assertEqual(out.count(".subckt LM555__TIMER__1"), 1)
         self.assertIn("xXU1 a b c d e f g h LM555__TIMER__1", out)
         self.assertIn("xXU2 h g f e d c b a LM555__TIMER__1", out)
+
+        model = Path(self._tmp.name) / "timer8_model.xml"
+        model.write_text(TIMER_MODEL.replace("LM555__TIMER__1", "TIMER_REV2"), encoding="utf-8")
+        self.assertIn(".subckt TIMER_REV2", prepare_simulation_netlist(netlist))
 
     def test_conditional_tokens_resolve_to_connected_nets(self) -> None:
         out = prepare_simulation_netlist(

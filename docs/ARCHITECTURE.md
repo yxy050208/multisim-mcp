@@ -8,8 +8,9 @@ A design enters as a constrained SPICE netlist or a structured `CircuitDesign`. 
 | --- | --- |
 | `spice_parser.py`, `spice_adapter.py` | Parse the supported SPICE dialect, including continuation lines and subcircuits. The adapter imports and exports the shared design representation. Both can be imported without loading the XML renderer. |
 | `eda_core.py`, `eda_backend.py`, `eda_service.py` | Represent designs, patches and artifacts. Describe backend capabilities and choose an adapter for the requested operation. |
-| `multisim_catalog.py`, `schematic_builder.py` | Describe native families, templates and pin maps. Build Multisim XML from the user's local component pack. Each build parses a template once and clones the XML before changing IDs, connectivity or geometry. |
-| `multisim_backend.py`, `ngspice_backend.py`, `kicad_backend.py` | Execute the supported validation, simulation or schematic export for one backend. Simulation deck preparation still resides in `schematic_builder.py` and is the next planned extraction. |
+| `simulation_netlist.py` | Prepare the execution deck for the Multisim command engine or ngspice. Standard SPICE, hierarchy, function generators and supported logic gates work with an empty template directory. A native carrier reference loads its optional XML adapter on demand. |
+| `multisim_catalog.py`, `multisim_templates.py`, `schematic_builder.py` | Describe native families and pin maps, read the user's local templates, and build editable Multisim XML. The schematic builder clones templates before changing IDs, connectivity or geometry. The deck compiler reuses read-only carrier templates within one preparation. |
+| `multisim_backend.py`, `ngspice_backend.py`, `kicad_backend.py` | Execute the supported validation, simulation or schematic export for one backend. ngspice imports the deck compiler directly. The original `schematic_builder.prepare_simulation_netlist` import remains available. |
 | `cli.py`, `server.py`, `workbench_api.py` | Expose commands, MCP operations and the optional local HTTP API. |
 
 ## Native Multisim execution
