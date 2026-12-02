@@ -10,6 +10,25 @@ from multisim_mcp.spice_adapter import (
 
 
 class SpiceAdapterTest(unittest.TestCase):
+    def test_spice_import_works_without_the_multisim_renderer(self) -> None:
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        import multisim_mcp
+
+        # A fresh interpreter also exercises the installed wheel in package CI.
+        program = r"""
+import sys
+from multisim_mcp.spice_adapter import circuit_design_from_spice
+
+design = circuit_design_from_spice("V1 in 0 5\nR1 in out\n+ 2k\nR2 out 0 1k\n.end")
+assert design.components[1].value == "2k"
+assert "multisim_mcp.schematic_builder" not in sys.modules
+"""
+        package_root = Path(multisim_mcp.__file__).resolve().parent.parent
+        subprocess.run([sys.executable, "-c", program], cwd=package_root, check=True, timeout=20)
+
     def test_import_preserves_authoritative_source_and_structured_evidence(self) -> None:
         netlist = """\
 .param GAIN=2

@@ -1,7 +1,7 @@
 """Structural gates and explicitly approximate bias screening for one NPN stage."""
 from __future__ import annotations
 import math
-from .schematic_builder import parse_netlist
+from .spice_parser import parse_netlist
 from .preferred_values import parse_spice_scalar
 
 

@@ -14,16 +14,42 @@ from multisim_mcp.schematic_builder import (
 )
 
 
+class BuildTemplateTest(unittest.TestCase):
+    def test_builds_reread_the_pack_and_return_independent_elements(self):
+        import os
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        from multisim_mcp.schematic_builder import _BuildTemplates
+
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {TEMPLATE_PACK_ENV: tmp}):
+            path = Path(tmp) / "example.xml"
+            path.write_text('<Item><Pin id="first"/></Item>', encoding="utf-8")
+            first_build = _BuildTemplates()
+            first_build.clone(path.name).find("Pin").set("id", "placed")
+            path.write_text('<Item><Pin id="second"/></Item>', encoding="utf-8")
+            self.assertEqual(first_build.clone(path.name).find("Pin").get("id"), "first")
+            self.assertEqual(_BuildTemplates().clone(path.name).find("Pin").get("id"), "second")
+
+
 class PackageDataTest(unittest.TestCase):
     def test_folded_hierarchical_string_has_no_crossings_or_fallbacks(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from multisim_mcp import schematic_builder
         from multisim_mcp.spice_adapter import circuit_design_to_spice
         from tests.test_hierarchical_design import ladder
 
-        with TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp, patch.object(
+            schematic_builder, "parse_native_xml", wraps=schematic_builder.parse_native_xml
+        ) as read_xml:
             build = build_schematic(circuit_design_to_spice(ladder()), Path(tmp) / "bank.xml",
                                     probe_nets=[], critical_nets=["N17", "GND"])
+        parsed_paths = [call.args[0] for call in read_xml.call_args_list]
+        self.assertTrue(parsed_paths)
+        self.assertCountEqual(parsed_paths, set(parsed_paths))
         self.assertEqual(build["layout_profile"], "folded_resistor_string")
         self.assertEqual(build["wire_fallbacks"], [])
         geometry = build["layout_validation"]

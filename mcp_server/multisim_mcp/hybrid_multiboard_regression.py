@@ -480,7 +480,7 @@ class Adc4Dac4MultiboardRegressionCase:
     @staticmethod
     def _adapter_components(kind: str, *, prefix: str, analog: str, data_nodes: tuple[str, ...]) -> list[dict[str, Any]]:
         """Expand the reviewed portable adapter and assign stable refdes names."""
-        from .schematic_builder import parse_netlist
+        from .spice_parser import parse_netlist
 
         if kind == "ADC4":
             text = f"XADAPTER {analog} {' '.join(data_nodes)} high 0 @ADC4\n.end\n"
