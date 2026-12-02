@@ -9,45 +9,11 @@ An unofficial local MCP server that lets an AI agent generate editable NI
 Multisim circuits from constrained SPICE input, run experiments, export data,
 and create reproducible reports.
 
-> The `release/v1.3.1` branch is completing the stable-release gates. PyPI, MCP Registry,
-> GitHub, and npm metadata will be verified independently after publication. This project is not affiliated
-> with or endorsed by NI. A
-> locally installed and licensed Multisim 14+ environment is required. The
-> COM runs in an isolated 32-bit Python worker; the MCP frontend may use either
-> 32-bit or 64-bit Python.
+MCP Core **1.3.1** is available on GitHub, PyPI and the official MCP Registry. The DeepSeek Harness plugin is distributed separately through npm. [Release](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.1) · [PyPI](https://pypi.org/project/multisim-mcp/1.3.1/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.1) · [npm](https://www.npmjs.com/package/multisim-mcp-dsh-plugin/v/1.3.1) · [1.3.1 release notes](docs/RELEASE_NOTES_v1.3.1.md)
 
-> **Current `main` status (2026-10-09):** the source branch has completed native
-> Multisim 14.3 acceptance for the two-board digital regression, covering
-> `split_logic_load`, `split_mixed_logic`, HDR1X4 pin checks, cross-board
-> interfaces, a remote 1 kΩ load, and DC/TRAN/AC. This remains source-candidate
-> functionality; see the [regression evidence](docs/MULTIBOARD_DIGITAL_REGRESSION.md).
-> The historical `v1.2.0` and `v1.3.0` releases remain available while the `v1.3.1` publication is prepared.
+The current source supports native Multisim 14.3 schematic round trips, hierarchical ngspice simulation, and editable schematics in KiCad 9.0.9 and 10.0.8. The SN74HC595/165 example includes a routed board, native DRC and digital timing checks. The full MCP profile exposes 125 tools. [Documentation index](docs/README.md) · [Compatibility by operation](docs/EDA_COMPATIBILITY.md) · [Board and timing example](examples/kicad/shift-register-board/README.md) · [Development roadmap](docs/ROADMAP_TO_2.0.md)
 
-> `v1.2.0` is the **frontend-free MCP Core release**. It contains the
-> Python MCP server, CLI, EDA core, model/DeepSeek adapters, tests, documentation,
-> and optional loopback bridge APIs. It deliberately excludes the independently
-> developed React Workbench. GitHub, PyPI, and the MCP Registry all publish
-> `v1.2.0`.
-
-The completed development phases and release gates are recorded in the
-[1.0 roadmap](docs/ROADMAP_TO_1.0.md).
-
-[PyPI package](https://pypi.org/project/multisim-mcp/) ·
-[Official MCP Registry entry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.yxy050208%2Fmultisim-mcp) ·
-[`1.3.1` release notes](docs/RELEASE_NOTES_v1.3.1.md)
-
-The `v1.2.0` release exposes 78 tools, 20 resource templates, and five
-bilingual prompts. It adds approval-gated design planning, diagnosis and patch
-evaluation, global optimization, autonomous correction, Multisim/ngspice
-differential validation, and recoverable jobs. See the
-[release notes](docs/RELEASE_NOTES_v1.2.0.md).
-
-The current source exposes 125 tools in its `full` profile. Use `lookup_component_mapping` for versioned part evidence and `export_kicad_schematic` to generate and verify an editable KiCad project from a structured design. [KiCad schematics](docs/KICAD_SCHEMATICS.md)
-The public package and registry publication remain separate release steps.
-
-The release branch has passed the local public-artifact and target compatibility checks.
-The final Windows/Linux CI run and the PyPI, MCP Registry, and npm publication checks
-remain required before calling `1.3.1` publicly released.
+Native Multisim operations require a licensed local installation. An isolated 32-bit Python worker owns COM. The MCP frontend can run on 32-bit or 64-bit Python. Generate the local component pack from your own installation before building a Multisim schematic. [Setup and asset policy](#public-release-asset-policy)
 
 ## End-to-end workflow
 
@@ -180,7 +146,7 @@ See the [publishing guide](docs/PUBLISHING.md) and
 The simplest compatible deployment still installs into 32-bit Python:
 
 ```powershell
-C:\path\to\python32\python.exe -m pip install "multisim-mcp==1.1.0"
+C:\path\to\python32\python.exe -m pip install "multisim-mcp==1.3.1"
 C:\path\to\python32\Scripts\multisim-mcp.exe
 ```
 
@@ -209,7 +175,7 @@ npm install --global electronics-workbench-decoder@0.2.0
 .\run_server.ps1
 ```
 
-Version `v1.1.0` includes diagnostic and configuration commands.
+Use the following commands for installation diagnostics and client configuration.
 By default, they do not start Multisim or modify an existing client
 configuration:
 
@@ -285,9 +251,9 @@ Repository maintainers can validate the pinned local Harness contract with
 `python tools/check_deepseek_harness_compat.py --json`.
 The independently installable bundle under
 [`integrations/deepseek-harness`](integrations/deepseek-harness) is published as
-[`multisim-mcp-dsh-plugin@1.1.0`](https://www.npmjs.com/package/multisim-mcp-dsh-plugin).
+[`multisim-mcp-dsh-plugin@1.3.1`](https://www.npmjs.com/package/multisim-mcp-dsh-plugin).
 Install the pinned release with
-`dsh plugin --profile web add multisim-mcp-dsh-plugin@1.1.0`. Maintainers should
+`dsh plugin --profile web add multisim-mcp-dsh-plugin@1.3.1`. Maintainers should
 follow the [npm release guide](docs/DEEPSEEK_HARNESS_NPM_RELEASE.md) for
 post-publication Trusted Publishing and later OIDC-staged updates.
 
@@ -318,10 +284,7 @@ See [SECURITY.md](SECURITY.md).
 Alpha users should read the [1.0 migration guide](docs/MIGRATION_TO_1.0.md).
 Durable-job and artifact recovery procedures are documented in
 [the recovery guide](docs/RECOVERY.md).
-The diagnosis, optimization, multi-EDA, and visual-workbench direction is
-documented in the [2.0 roadmap](docs/ROADMAP_TO_2.0.md). The first transport-
-neutral [EDA core and backend boundary](docs/EDA_CORE.md) and limited-SPICE
-adapter are now available. Schematic generation and standalone SPICE simulation
+The 1.x record covers diagnosis, optimization and workstation design decisions. The shared EDA core and constrained SPICE adapter implement the transport-neutral design interface. [1.x history](docs/ROADMAP_1_X_HISTORY.md) · [EDA core](docs/EDA_CORE.md) Schematic generation and standalone SPICE simulation
 plus synchronous, verified, and durable-worker complete experiments are routed
 through application services while existing MCP signatures and persisted-job
 formats remain compatible. Experiment staging, reporting, atomic publication,

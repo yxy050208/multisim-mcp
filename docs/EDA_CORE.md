@@ -16,7 +16,7 @@
 - `ArtifactSet` / `Artifact`：记录产物种类、位置、媒体类型、大小和 SHA-256；
 - `CircuitComponent` / `ModelReference`：保存结构化元件和可追踪模型引用。
 
-持久化顶层对象使用 `schema_version: 1`，拒绝未知字段、非有限数值、重复参考编号、
+持久化对象保留 v1 格式。`CircuitDesign` 另支持含模块、端口和实例的 v2 层次设计。验证器拒绝未知字段、非有限数值、重复参考编号、
 缺失网络和不一致的产物归属。对象内部的参数与元数据会被冻结，`to_dict()` 输出
 普通 JSON 数据，`from_dict()` 执行严格往返验证。
 
