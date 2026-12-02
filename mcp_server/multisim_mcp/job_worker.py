@@ -8,23 +8,10 @@ import sys
 import threading
 import time
 import traceback
-import uuid
 from pathlib import Path
 from typing import Any
 
-
-def _atomic_json(path: Path, value: object) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    try:
-        with temporary.open("w", encoding="utf-8", newline="\n") as handle:
-            json.dump(value, handle, ensure_ascii=False, indent=2, sort_keys=True)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
+from multisim_mcp.job_engine import _atomic_json, _pid_alive
 
 
 def main() -> int:
@@ -41,8 +28,6 @@ def main() -> int:
     heartbeat_state: dict[str, Any] = {"at": 0.0, "stage": None, "progress": None}
 
     if parent_pid > 0:
-        from multisim_mcp.job_engine import _pid_alive
-
         def watch_parent() -> None:
             while True:
                 time.sleep(0.5)
