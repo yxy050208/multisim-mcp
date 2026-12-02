@@ -20,6 +20,26 @@ from multisim_mcp.tool_profiles import PROFILE_TOOL_NAMES, TOOL_PROFILE_ENV
 
 
 class McpStdioSmokeTest(unittest.IsolatedAsyncioTestCase):
+    async def test_exports_editable_kicad_project_over_stdio(self):
+        from tests.test_hierarchical_design import ladder
+
+        environment = get_default_environment()
+        environment["PYTHONPATH"] = os.pathsep.join(p for p in sys.path if p)
+        environment[TOOL_PROFILE_ENV] = "core"
+        params = StdioServerParameters(command=sys.executable, args=["-m", "multisim_mcp.server"], env=environment)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "project"
+            async with Client(stdio_client(params), mode="2026-07-28") as session:
+                response = await session.call_tool("export_kicad_schematic", {
+                    "design": ladder().to_dict(), "output_dir": str(path), "verify": False,
+                })
+            self.assertFalse(response.is_error)
+            output = response.structured_content
+            self.assertTrue(output["success"])
+            self.assertFalse(output["payload"]["native_verified"])
+            self.assertTrue(Path(output["payload"]["project"]).is_file())
+            self.assertEqual(len(list(path.glob("*.kicad_sch"))), 3)
+
     async def test_composed_analog_preview_is_callable_over_stdio(self) -> None:
         package_root = Path(multisim_mcp.__file__).resolve().parent.parent
         environment = get_default_environment()
@@ -79,7 +99,9 @@ class McpStdioSmokeTest(unittest.IsolatedAsyncioTestCase):
                 mode
             )
             self.assertEqual(protocol, expected_protocol)
-            self.assertEqual(len(names), 123)
+            self.assertEqual(len(names), 125)
+            self.assertIn("lookup_component_mapping", names)
+            self.assertIn("export_kicad_schematic", names)
             self.assertEqual(len(prompts), 5)
             self.assertEqual(len(resources), 20)
 

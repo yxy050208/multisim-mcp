@@ -40,6 +40,15 @@ def validate_component_manifest(manifest: Mapping[str, Any]) -> dict[str, Any]:
             raise ValueError("supported_versions entries must be non-empty strings")
         if "verified" in item and not isinstance(item["verified"], bool):
             raise ValueError("verified must be a boolean when provided")
+        for field in ("part_number", "section"):
+            if field in item and (not isinstance(item[field], str) or not item[field].strip()):
+                raise ValueError(f"{field} must be a non-empty string when provided")
+        if "substitutes_for" in item:
+            substitutes = item["substitutes_for"]
+            if not item.get("part_number") or not isinstance(substitutes, list) or not all(
+                isinstance(part, str) and part.strip() for part in substitutes
+            ):
+                raise ValueError("substitutes_for requires a part_number and a list of part numbers")
         normalized.append(dict(item))
     return {"schema_version": 1, "multisim_version": str(manifest.get("multisim_version", "")), "components": normalized}
 
@@ -252,6 +261,7 @@ def build_component_mapping_matrix(
                 "verified": item.get("verified") is True,
                 "status": "native-verified" if item.get("verified") is True else "native-unverified",
                 "template": item.get("template"),
+                **{key: item[key] for key in ("part_number", "section", "substitutes_for", "evidence") if key in item},
             })
         content = path.read_bytes()
         entries.append({

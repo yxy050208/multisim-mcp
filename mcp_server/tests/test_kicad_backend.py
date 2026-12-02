@@ -1,0 +1,233 @@
+"""Pin-level contracts for native editable KiCad projects."""
+
+from dataclasses import replace
+from concurrent.futures import ThreadPoolExecutor
+import csv
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+from xml.etree import ElementTree as ET
+
+from multisim_mcp.eda_backend import BackendCompatibilityRequest, SchematicRequest
+from multisim_mcp.eda_core import CircuitComponent, CircuitDesign, CircuitModule
+from multisim_mcp.eda_service import EdaApplicationService
+from multisim_mcp.engineering_capabilities import lookup_component_mapping
+from multisim_mcp.kicad_backend import KiCadBackend, resolve_kicad_cli, verify_native_netlist
+from multisim_mcp.kicad_schematic import KiCadProject
+from multisim_mcp.ngspice_backend import resolve_ngspice_executable
+from multisim_mcp.safety import validate_spice_netlist
+from tests.test_hierarchical_design import ladder
+
+
+def analog_fixture():
+    c = CircuitComponent
+    return CircuitDesign("analog", "Collector, base and emitter on distinct nets", (
+        c("V1", "V", ("vin", "0"), model="DC 10"),
+        c("I1", "I", ("out", "0"), value="1m"),
+        c("R1", "R", ("vin", "base"), value="10k"),
+        c("C1", "C", ("base", "0"), value="1u"),
+        c("L1", "L", ("vin", "collector"), value="1m"),
+        c("Q1", "QNPN", ("collector", "base", "0"), model="2N3904"),
+        c("D1", "D", ("out", "collector"), model="1N4001GP"),
+        c("R2", "R", ("base", "out"), value="1k"),
+    ))
+
+
+def request(design, path, **options):
+    return SchematicRequest(design, str(path), file_stem=design.design_id, **options)
+
+
+class KiCadContractTest(unittest.TestCase):
+    def test_offline_generation_is_deterministic_and_preserves_existing_output(self):
+        backend = KiCadBackend()
+        with TemporaryDirectory() as tmp, patch("multisim_mcp.kicad_backend.resolve_kicad_cli") as cli:
+            target = Path(tmp) / "first"
+            design = ladder()
+            options = {"verify": False, "render_image": False}
+            first = backend.create_schematic(request(design, target, **options))
+            second = backend.create_schematic(request(design, Path(tmp) / "second", **options))
+            self.assertTrue(first.success)
+            self.assertFalse(first.payload["native_verified"])
+            self.assertEqual(first.payload["sheet_files"], 3)
+            self.assertEqual([a.sha256 for a in first.artifacts.artifacts], [a.sha256 for a in second.artifacts.artifacts])
+            self.assertEqual(len(list(target.glob("*.kicad_sch"))), 3)
+            for artifact in first.artifacts.artifacts:
+                self.assertEqual(hashlib.sha256(Path(artifact.location).read_bytes()).hexdigest(), artifact.sha256)
+            with self.assertRaises(FileExistsError):
+                backend.create_schematic(request(design, target, **options))
+            self.assertFalse((target / "netlist.xml").exists())
+            cli.assert_not_called()
+
+    def test_incomplete_design_and_unavailable_versions_leave_no_project(self):
+        backend = KiCadBackend()
+        good = analog_fixture()
+        for design in (replace(good, parameters={"temp": 85}), replace(good, source_netlist="R1 a b 1k"),
+                       replace(good, components=(replace(good.components[6], model="1N4007"),)),
+                       replace(good, components=(replace(good.components[2], parameters={"tc": 1}),)),
+                       replace(good, components=(replace(good.components[0], model="SIN(0 1 1k)"),)),
+                       replace(good, nets=(), components=(replace(good.components[0], nodes=("a/b", "0")),)),
+                       replace(good, nets=(), components=(CircuitComponent("U1", "OPAMP5", ("a", "b", "out")),))):
+            with self.subTest(design=design), TemporaryDirectory() as tmp:
+                self.assertEqual(backend.validate_design(design)[0].severity, "error")
+                target = Path(tmp) / "partial"
+                with self.assertRaises(ValueError):
+                    backend.create_schematic(request(design, target, verify=False, render_image=False))
+                self.assertFalse(target.exists())
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MULTISIM_MCP_KICAD_CLI": str(Path(tmp)/"absent")}):
+            with self.assertRaisesRegex(FileNotFoundError, "9.0.9"):
+                KiCadBackend("9.0.9").create_schematic(request(good, Path(tmp) / "partial"))
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+            self.assertEqual(EdaApplicationService([backend]).compatible_backends(
+                BackendCompatibilityRequest(backend_id="kicad", engine_version="11.0.0")), ())
+        for name in ("../circuit", "CON", "a.b"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                KiCadProject(good, name)
+
+    def test_repeated_modules_have_local_nets_and_ordered_physical_pins(self):
+        project = KiCadProject(ladder(), "ladder")
+        internal = {net: pins for net, pins in project.nets.items() if net.endswith("/middle")}
+        self.assertEqual(len(internal), 34)
+        self.assertEqual(len(set.union(*internal.values())), 68)
+        self.assertEqual(set(project.components[r]["source"] for r, _ in internal["/XB/X0/middle"]),
+                         {"/XB/X0/R1", "/XB/X0/R2"})
+        for part, roles, pins in (("2N3904", ["C", "B", "E"], ["3", "2", "1"]),
+                                 ("1N4001GP", ["A", "K"], ["2", "1"])):
+            for version in ("9.0.9", "10.0.8"):
+                record = lookup_component_mapping(part, "kicad", version)["mappings"][0]
+                self.assertEqual((record["pin_signature"], record["pin_numbers"]), (roles, pins))
+                self.assertEqual(record["status"], "recorded-schematic-pins")
+            self.assertEqual(lookup_component_mapping(part, "kicad", "9.0.8")["status"], "version-unlisted")
+
+    def test_readback_detects_wrong_pins_scope_and_duplicate_components_without_a_cli(self):
+        project = KiCadProject(CircuitDesign("one", "BJT", (analog_fixture().components[5],)), "one")
+        xml = ('<export><design><sheet name="/"/></design><components><comp ref="Q1"><value>2N3904</value>'
+               '<libsource lib="MultisimMCP" part="2N3904"/><sheetpath names="/"/></comp></components><nets>'
+               '<net name="collector"><node ref="Q1" pin="3"/></net><net name="base"><node ref="Q1" pin="2"/></net>'
+               '<net name="0"><node ref="Q1" pin="1"/></net></nets></export>')
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "netlist.xml"
+            path.write_text(xml)
+            self.assertTrue(verify_native_netlist(project, path)["matched"])
+            for before, after in (('pin="3"', 'pin="2"'), ('name="base"', 'name="collector"'),
+                                  ('names="/"', 'names="/fake/"'), ('>2N3904<', '>2N3906<'),
+                                  ('</components>', '<comp ref="Q1"/></components>'),
+                                  ('<sheet name="/"/>', ''), ('<node ref="Q1" pin="1"/>', '')):
+                with self.subTest(change=after):
+                    path.write_text(xml.replace(before, after))
+                    self.assertFalse(verify_native_netlist(project, path)["matched"])
+            path.write_text("<export/>")
+            with self.assertRaisesRegex(ValueError, "complete XML"):
+                verify_native_netlist(project, path)
+
+    def test_kicad_spice_title_only_accepts_first_line_metadata(self):
+        validate_spice_netlist(".title KiCad schematic\nR1 in 0 1k\n.end")
+        for text in ("R1 in 0 1k\n.title late", ".title", ".title bad|title", ".title ok\n.unknown"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                validate_spice_netlist(text)
+
+    def test_native_process_failure_does_not_publish_partial_sheets(self):
+        with TemporaryDirectory() as tmp:
+            target = Path(tmp) / "project"
+            with patch("multisim_mcp.kicad_backend.resolve_kicad_cli", return_value=(Path("test-cli"), "9.0.9")), \
+                 patch("multisim_mcp.kicad_backend.subprocess.run",
+                       return_value=subprocess.CompletedProcess([], 4, "", "native export failed")):
+                with self.assertRaisesRegex(RuntimeError, "native export failed"):
+                    KiCadBackend().create_schematic(request(analog_fixture(), target))
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_concurrent_exports_publish_one_complete_project(self):
+        backend = KiCadBackend()
+        with TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=2) as workers:
+            target = Path(tmp) / "project"
+            req = request(ladder(), target, verify=False, render_image=False)
+            outcomes = [workers.submit(backend.create_schematic, req) for _ in range(2)]
+            completed = [job.result() for job in outcomes if job.exception() is None]
+            self.assertEqual(len(completed), 1)
+            self.assertIsInstance(next(job.exception() for job in outcomes if job.exception()), OSError)
+            self.assertEqual({p.name for p in target.iterdir()}, {a.name for a in completed[0].artifacts.artifacts})
+
+
+class KiCadNativeTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            _, cls.version = resolve_kicad_cli()
+        except FileNotFoundError as exc:
+            raise unittest.SkipTest(str(exc)) from exc
+
+    def test_native_netlist_erc_bom_and_sheet_scopes(self):
+        for design, counts in ((analog_fixture(), (1, 8, 5, 17)), (ladder(), (37, 69, 69, 138))):
+            with self.subTest(design=design.design_id), TemporaryDirectory() as tmp:
+                target = Path(tmp) / "project"
+                result = KiCadBackend(self.version).create_schematic(request(design, target))
+                report = result.to_dict()["payload"]
+                self.assertTrue(result.success, report)
+                self.assertTrue(report["native_verified"])
+                self.assertEqual(report["erc_violations"], {})
+                self.assertEqual(tuple(report["topology"][k] for k in ("sheet_instances", "components", "nets", "pins")), counts)
+                self.assertTrue((target / "schematic.pdf").read_bytes().startswith(b"%PDF"))
+                with (target / "bom.csv").open(encoding="utf-8-sig", newline="") as bom:
+                    self.assertEqual(len(list(csv.DictReader(bom))), counts[1])
+                xml = ET.parse(target / "netlist.xml")
+                pins = {n.get("name"): {(p.get("ref"), p.get("pin")) for p in n.findall("node")}
+                        for n in xml.findall("nets/net")}
+                if design.schema_version == 1:
+                    for name, endpoint in (("collector", ("Q1", "3")), ("base", ("Q1", "2")),
+                                           ("0", ("Q1", "1")), ("out", ("D1", "2")), ("collector", ("D1", "1"))):
+                        self.assertIn(endpoint, pins[name])
+                else:
+                    origins = json.loads((target / "verification.json").read_text(encoding="utf-8"))["source_components"]
+                    expected = {(f"/{bank}/X{i}/R1", "2", f"/{bank}/X{i}/R2", "1")
+                                for bank in ("XA", "XB") for i in range(17)}
+                    observed = set()
+                    for net, endpoints in pins.items():
+                        if net.endswith("/middle"):
+                            pair = sorted((origins[ref]["source"], pin) for ref, pin in endpoints)
+                            observed.add((*pair[0], *pair[1]))
+                    self.assertEqual(observed, expected)
+
+    def test_dangling_hierarchical_port_keeps_erc_diagnostics(self):
+        c = CircuitComponent
+        cell = CircuitModule("cell", ("a", "unused"), (c("R1", "R", ("a", "0"), value="1k"),))
+        design = CircuitDesign("open", "Unused port", schema_version=2, modules=(cell,), components=(
+            c("V1", "V", ("vin", "0"), value="10"), c("X1", "X", ("vin", "0"), model="cell")))
+        with TemporaryDirectory() as tmp:
+            target = Path(tmp) / "open"
+            result = KiCadBackend(self.version).create_schematic(request(design, target, render_image=False))
+            self.assertFalse(result.success)
+            self.assertTrue(result.payload["topology"]["matched"])
+            self.assertGreater(result.payload["erc_violations"]["error"], 0)
+            self.assertFalse(result.payload["native_verified"])
+            self.assertTrue((target / "erc.json").is_file())
+
+    @unittest.skipUnless(resolve_ngspice_executable(required=False), "ngspice is not installed")
+    def test_native_ladder_spice_satisfies_all_node_voltages(self):
+        from multisim_mcp import server
+        from multisim_mcp.spice_raw import parse_raw
+
+        with TemporaryDirectory() as tmp:
+            project = Path(tmp) / "project"
+            deck = Path(tmp) / "ladder.cir"
+            KiCadBackend().create_schematic(request(ladder(), project, verify=False, render_image=False))
+            executable, _ = resolve_kicad_cli(self.version)
+            subprocess.run([str(executable), "sch", "export", "netlist", "--format", "spice", "-o", str(deck),
+                            str(project / "ladder.kicad_sch")], capture_output=True, check=True, timeout=60,
+                           env={**os.environ, "KICAD_CONFIG_HOME": str(Path(tmp) / "config")})
+            run = server.run_spice_netlist(deck.read_text(encoding="utf-8"), "op",
+                                          output_dir=str(Path(tmp) / "op"), backend="ngspice")
+            self.assertTrue(run["success"], run)
+            raw = parse_raw(run["raw"])
+            result = dict(zip(map(str.casefold, raw["columns"]), raw["rows"][0]))
+            expected = {"vin": 10.0, **{f"n{i}": 10 * (34 - i) / 34 for i in range(1, 34)}}
+            for bank, offset in (("xa", 0), ("xb", 17)):
+                for i in range(17):
+                    expected[f"/{bank}/x{i}/middle"] = 10 * (67 - 2 * (offset + i)) / 68
+            self.assertEqual({k for k in result if k.startswith("v(")}, {f"v({n})" for n in expected})
+            for name, voltage in expected.items():
+                self.assertAlmostEqual(result[f"v({name})"], voltage, delta=1e-8, msg=name)
+            self.assertAlmostEqual(result["i(v1)"], -10/68000, delta=1e-10)

@@ -289,9 +289,9 @@ AI client / Visual Workbench
 
 ## 阶段 E：KiCad 与工程输出
 
-- [ ] 生成结构清晰的 KiCad 原理图；
+- [x] 用结构化 `CircuitDesign` 生成可编辑的单页和可复用分层原理图。KiCad 9.0.9 和 10.0.8 均已回读 37 个图页实例、69 个器件的阶梯网络。[验收记录](KICAD_SCHEMATICS.md)
 - [ ] 符号、封装和引脚映射具有来源记录；
-- [ ] 运行 ERC，导出 BOM、网表和预览；
+- [x] 通过 KiCad CLI 运行 ERC，导出 BOM、XML 网表和 PDF 预览，并核对原始设计的每个引脚。
 - [ ] 生成受约束的初始 PCB 工程；
 - [ ] 将 DRC、热、成本和可制造性约束纳入后续优化。
 

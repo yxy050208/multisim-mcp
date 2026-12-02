@@ -349,6 +349,7 @@ class SchematicRequest:
     # refdes -> "vertical" | "vertical-flip" | "horizontal-flip" | "native".
     # The builder rotates the symbol and its pins together, so wiring follows.
     component_orientations: dict[str, str] | None = None
+    critical_nets: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.design, CircuitDesign):
@@ -377,6 +378,11 @@ class SchematicRequest:
             "probe_nets",
             tuple(_require_text(net, "probe net", maximum=255) for net in self.probe_nets),
         )
+        if not isinstance(self.critical_nets, (tuple, list)):
+            raise ValueError("critical_nets must be a sequence of net names")
+        object.__setattr__(self, "critical_nets", tuple(
+            _require_text(net, "critical net", maximum=255) for net in self.critical_nets
+        ))
         for name in (
             "render_image",
             "open_after_build",

@@ -18,6 +18,7 @@ from typing import Any
 from .circuit_template_registry import list_template_families
 from .component_compat import validate_component_manifest
 from .executable_netlists import COMPILER_SUPPORT_MATRIX
+from .kicad_symbols import LIBRARY as KICAD_LIBRARY, RECORDED_VERSIONS as KICAD_VERSIONS, SYMBOLS as KICAD_SYMBOLS
 from .multisim_compat import parse_multisim_version
 from .tool_profiles import PROFILE_TOOL_NAMES, normalize_tool_profile
 
@@ -220,6 +221,7 @@ def component_mapping_capabilities(target_version: str | None = None) -> dict[st
                     "status": "recorded-native-verified" if item.get("verified") is True else "unverified",
                     "evidence": item.get("evidence"),
                     "manifest": path.name,
+                    **{key: item[key] for key in ("part_number", "section", "substitutes_for") if key in item},
                 })
     exact = [item for item in manifests if item["version"] == target]
     return {
@@ -230,6 +232,62 @@ def component_mapping_capabilities(target_version: str | None = None) -> dict[st
         "components": selected,
         "current_machine_verified": False,
         "scope": "Recorded per-component mappings only; templates, model licenses and native behavior must be checked at execution.",
+    }
+
+
+def lookup_component_mapping(part_number: str, backend: str, target_version: str) -> dict[str, Any]:
+    """Look up a physical part, preserving exact-version identity and evidence scope."""
+    part = part_number.strip()
+    backend = backend.strip().casefold()
+    version = target_version.strip()
+    if not part or not backend or not version:
+        raise ValueError("part_number, backend and target_version must be non-empty")
+    matches: list[dict[str, Any]] = []
+    if backend == "multisim":
+        catalog = component_mapping_capabilities(version)
+        version = catalog["target_version"]
+        status = catalog["status"]
+        for record in catalog["components"]:
+            if part.casefold() == str(record.get("part_number", "")).casefold():
+                relation = "exact-part"
+            elif part.casefold() in {name.casefold() for name in record.get("substitutes_for", [])}:
+                relation = "functional-substitute"
+            else:
+                continue
+            matches.append({**record, "match_type": relation})
+        matches.sort(key=lambda item: item["match_type"] != "exact-part")
+        if status == "exact-manifest":
+            status = "part-unlisted"
+    elif backend == "kicad":
+        status = "version-unlisted"
+        if version in KICAD_VERSIONS:
+            status = "part-unlisted"
+            for symbol in KICAD_SYMBOLS.values():
+                if symbol.datasheet and part.casefold() == symbol.name.casefold():
+                    matches.append({
+                        "part_number": symbol.name, "native_name": f"{KICAD_LIBRARY}:{symbol.name}",
+                        "match_type": "exact-part", "status": "recorded-schematic-pins",
+                        "pin_signature": [pin.name for pin in symbol.pins],
+                        "pin_numbers": [pin.number for pin in symbol.pins],
+                        "datasheet": symbol.datasheet, "evidence_source": "docs/KICAD_SCHEMATICS.md",
+                        "scope": "Project-local schematic symbol and native pin connectivity",
+                    })
+    else:
+        references = json.loads((_MANIFEST_ROOT / "backend-part-references.json").read_text(encoding="utf-8"))
+        records = references.get(backend, [])
+        version_records = [record for record in records if version in record["supported_versions"]]
+        status = "backend-unavailable" if backend not in references else "version-unlisted"
+        if version_records:
+            status = "part-unlisted"
+        for record in version_records:
+            if part.casefold() == record["part_number"].casefold():
+                entry = dict(record)
+                entry["evidence_source"] = entry.pop("evidence_sources")[version]
+                matches.append({**entry, "match_type": "behavioral-reference", "status": "recorded-reference-tested"})
+    return {
+        "part_number": part, "backend": backend, "target_version": version,
+        "status": "matched" if matches else status, "mappings": matches,
+        "current_machine_verified": False,
     }
 
 

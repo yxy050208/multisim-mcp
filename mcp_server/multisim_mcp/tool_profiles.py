@@ -78,6 +78,8 @@ ALL_TOOL_NAMES = frozenset(
         "list_experiment_jobs",
         "cancel_experiment_job",
         "retry_experiment_job",
+        "lookup_component_mapping",
+        "export_kicad_schematic",
         "schematic_component_catalog",
         "disconnect",
         "open_circuit",
@@ -144,6 +146,8 @@ _CIRCUIT_CORE = frozenset(
     {
         "component_adapter_catalog",
         "build_behavioral_reference",
+        "lookup_component_mapping",
+        "export_kicad_schematic",
         "schematic_component_catalog",
         "audit_spice_compatibility",
         "open_circuit",
@@ -270,6 +274,8 @@ _OPTIMIZATION_WORKFLOW = frozenset(
     {
         "optimize_natural_rectifier",
         "component_adapter_catalog",
+        "lookup_component_mapping",
+        "export_kicad_schematic",
         "schematic_component_catalog",
         "open_circuit",
         "circuit_info",

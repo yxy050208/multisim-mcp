@@ -55,12 +55,49 @@
     {
       "logical_family": "lm324aj-section-a",
       "native_name": "LM324AJ",
+      "part_number": "LM324AJ",
+      "section": "A",
       "model_source": "licensed-local-LM158_4",
       "pin_signature": ["1IN+", "1IN-", "VS+", "VS-", "1OUT"],
       "supported_versions": ["14.3"],
       "template": "lm324aj_element.xml",
       "verified": true,
       "evidence": "docs/THESIS_PLUGIN_ACCEPTANCE_20260909.md; two separate section-A packages, native OP/AC/TRAN and model hashes; sampled scope only"
+    },
+    {
+      "logical_family": "rectifier-diode-1n4001gp",
+      "native_name": "D",
+      "part_number": "1N4001GP",
+      "model_source": "licensed-local-template",
+      "pin_signature": ["A", "K"],
+      "supported_versions": ["14.3"],
+      "template": "d_element.xml",
+      "verified": true,
+      "evidence": "docs/RECTIFIER_NATIVE_ACCEPTANCE.md; bridge OP/TRAN, saved model identity and pin readback."
+    },
+    {
+      "logical_family": "npn-2n3904",
+      "native_name": "QNPN",
+      "part_number": "2N3904",
+      "model_source": "licensed-local-template",
+      "pin_signature": ["C", "B", "E"],
+      "supported_versions": ["14.3"],
+      "template": "qnpn_element.xml",
+      "verified": true,
+      "evidence": "docs/COMMON_EMITTER_NATIVE_ACCEPTANCE.md; common-emitter OP/AC/TRAN, saved model fingerprint and C/B/E readback."
+    },
+    {
+      "logical_family": "7474n-section-a",
+      "native_name": "DFF8",
+      "part_number": "7474N",
+      "substitutes_for": ["74LS74N", "74LS74D"],
+      "section": "A",
+      "model_source": "licensed-local-7474N",
+      "pin_signature": ["D", "~PR", "~CLR", "CLK", "Q", "~Q", "GND", "VCC"],
+      "supported_versions": ["14.3"],
+      "template": "dff8_element.xml",
+      "verified": false,
+      "evidence": "docs/NATIVE_COMPONENT_PROBING.md; native A section opened and enumerated. The raw export omitted Q and ~Q. Output timing and the second section are unverified."
     },
     {
       "logical_family": "vendor-opamp5-virtual",

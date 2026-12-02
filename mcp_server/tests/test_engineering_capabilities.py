@@ -18,12 +18,40 @@ from multisim_mcp.engineering_capabilities import (
     build_engineering_capabilities,
     component_mapping_capabilities,
     engineering_runtime_readiness,
+    lookup_component_mapping,
 )
 from multisim_mcp.executable_netlists import COMPILER_SUPPORT_MATRIX
 from multisim_mcp.tool_profiles import ALL_TOOL_NAMES, tool_profile_status
 
 
 class EngineeringCapabilitiesTest(unittest.TestCase):
+    def test_part_identity_section_pins_and_evidence_follow_the_backend_version(self):
+        exact = lookup_component_mapping(" 2n3904 ", "Multisim", "14.3")["mappings"][0]
+        self.assertEqual((exact["match_type"], exact["pin_signature"]), ("exact-part", ["C", "B", "E"]))
+        self.assertIn("COMMON_EMITTER_NATIVE_ACCEPTANCE", exact["evidence"])
+        for requested, relation in (("7474N", "exact-part"), ("74LS74D", "functional-substitute")):
+            scoped = lookup_component_mapping(requested, "multisim", "14.3")["mappings"][0]
+            self.assertEqual((scoped["part_number"], scoped["section"], scoped["match_type"]),
+                             ("7474N", "A", relation))
+            self.assertEqual(scoped["status"], "unverified")
+        for version in ("36", "42", "47"):
+            reference = lookup_component_mapping("7474N", "ngspice", version)["mappings"][0]
+            self.assertEqual(reference["match_type"], "behavioral-reference")
+            self.assertEqual(reference["entrypoint"], "run_behavioral_reference")
+            self.assertIn("~PR", reference["pin_signature"])
+            self.assertIn("SET", reference["reference_pin_signature"])
+            self.assertTrue(reference["evidence_source"])
+        for part, backend, version, status in (
+            ("1N4001GP", "multisim", "14.3.1", "manifest-unavailable"),
+            ("1N4007", "multisim", "14.3", "part-unlisted"),
+            ("7474N", "ngspice", "41", "version-unlisted"),
+            ("LM324AJ", "ngspice", "42", "part-unlisted"),
+            ("7474N", "unknown", "42", "backend-unavailable"),
+        ):
+            with self.subTest(part=part, backend=backend, version=version):
+                result = lookup_component_mapping(part, backend, version)
+                self.assertEqual((result["status"], result["mappings"]), (status, []))
+
     def test_legacy_labels_do_not_hide_workflows_or_certify_families(self) -> None:
         payload = build_engineering_capabilities(target_version="14.3")
         families = {item["id"]: item for item in payload["families"]}

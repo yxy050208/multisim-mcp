@@ -145,6 +145,9 @@ def validate_spice_netlist(netlist: str) -> None:
             continue
 
         directive = line.split(maxsplit=1)[0].lower()
+        # KiCad writes a human-readable title as the first physical line of its SPICE export.
+        if line_number == 1 and directive == ".title" and re.fullmatch(r"\.title[ \t]+[\w .(),-]{1,255}", line, re.I):
+            continue
         if directive not in _SAFE_NETLIST_DIRECTIVES:
             raise ValueError(
                 f"Netlist directive {directive!r} is not allowed on the safe MCP "

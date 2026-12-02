@@ -6,6 +6,31 @@ from multisim_mcp.layout_validation import validate_schematic_geometry
 
 
 class LayoutValidationTest(unittest.TestCase):
+    def test_readability_attributes_contacts_lengths_and_group_boundaries(self):
+        result = validate_schematic_geometry(
+            [], {"out": [[(0, 5), (20, 5), (20, 15)]],
+                 "clock": [[(4, 0), (4, 10)]], "tap": [[(8, 5), (8, 15)]]},
+            net_groups={"out": ["XA", "XB"], "tap": ["XA"], "unused": ["XB"]},
+            critical_nets=["out", "unused", "typo"],
+        )
+        self.assertEqual(result["status"], "pass")
+        report = result["readability"]
+        self.assertEqual(report["cross_group_net_count"], 1)
+        out, unused, unknown = report["critical_nets"]
+        self.assertEqual((out["groups"], out["longest_wire"], out["crossings"], out["touches"]),
+                         (["XA", "XB"], 30, 1, 1))
+        self.assertEqual((unused["status"], unknown["status"]), ("no-routed-wire", "unknown-net"))
+        self.assertEqual(report["longest_cross_group_nets"][0]["net"], "out")
+        self.assertEqual(report["most_crossed_nets"][0]["net"], "out")
+
+    def test_bad_sibling_path_preserves_report_for_valid_wire(self):
+        result = validate_schematic_geometry(
+            [], {"out": [[(0, 0), (10, 0)], []]}, pin_points={"out": [(0, 0), (10, 0)]},
+            critical_nets=["out"],
+        )
+        self.assertEqual(result["status"], "fail")
+        self.assertEqual(result["readability"]["critical_nets"][0]["length"], 10)
+
     def test_reports_overlapping_components(self) -> None:
         result = validate_schematic_geometry(
             [{"refdes": "R1", "x": 0, "y": 0}, {"refdes": "R2", "x": 50, "y": 0}],
