@@ -11,7 +11,8 @@ A design enters as a constrained SPICE netlist or a structured `CircuitDesign`. 
 | `simulation_netlist.py` | Prepare the execution deck for the Multisim command engine or ngspice. Standard SPICE, hierarchy, function generators and supported logic gates work with an empty template directory. A native carrier reference loads its optional XML adapter on demand. |
 | `multisim_catalog.py`, `multisim_templates.py`, `schematic_builder.py` | Describe native families and pin maps, read the user's local templates, and build editable Multisim XML. The schematic builder clones templates before changing IDs, connectivity or geometry. The deck compiler reuses read-only carrier templates within one preparation. |
 | `multisim_backend.py`, `ngspice_backend.py`, `kicad_backend.py` | Execute the supported validation, simulation or schematic export for one backend. ngspice imports the deck compiler directly. The original `schematic_builder.prepare_simulation_netlist` import remains available. |
-| `cli.py`, `server.py`, `workbench_api.py` | Expose commands, MCP operations and the optional local HTTP API. |
+| `cli.py`, `cli_doctor.py`, `cli_capabilities.py` | Preserve the public CLI and client configuration. Each discovery command owns its arguments, output and exit codes. The root imports the remaining handlers in `cli_commands.py` when a workflow command is selected. |
+| `server.py`, `workbench_api.py` | Expose MCP operations and the optional local HTTP API. |
 
 ## Native Multisim execution
 

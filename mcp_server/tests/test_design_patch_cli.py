@@ -279,7 +279,7 @@ class PatchTransactionCliTest(unittest.TestCase):
 
             output = io.StringIO()
             with patch(
-                "multisim_mcp.cli._verified_patch_experiment_service",
+                "multisim_mcp.cli_commands._verified_patch_experiment_service",
                 return_value=self._verified_service("pass"),
             ), redirect_stdout(output):
                 applied_code = main(

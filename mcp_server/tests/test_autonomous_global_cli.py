@@ -6,7 +6,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
-from multisim_mcp import cli
+from multisim_mcp import cli, cli_commands
 
 
 class AutonomousGlobalCliTest(unittest.TestCase):
@@ -19,7 +19,7 @@ class AutonomousGlobalCliTest(unittest.TestCase):
         }
         stdout = io.StringIO()
         with patch.object(
-            cli, "_run_global_optimize_design", return_value=result
+            cli_commands, "_run_global_optimize_design", return_value=result
         ), redirect_stdout(stdout):
             code = cli.main(
                 [
@@ -47,7 +47,7 @@ class AutonomousGlobalCliTest(unittest.TestCase):
         }
         stdout = io.StringIO()
         with patch.object(
-            cli, "_run_autonomous_correct_design", return_value=result
+            cli_commands, "_run_autonomous_correct_design", return_value=result
         ), redirect_stdout(stdout):
             code = cli.main(
                 [
@@ -66,7 +66,7 @@ class AutonomousGlobalCliTest(unittest.TestCase):
     def test_global_validation_error_uses_stable_json(self) -> None:
         stdout = io.StringIO()
         with patch.object(
-            cli, "_run_global_optimize_design", side_effect=ValueError("bad domain")
+            cli_commands, "_run_global_optimize_design", side_effect=ValueError("bad domain")
         ), redirect_stdout(stdout), redirect_stderr(io.StringIO()):
             code = cli.main(
                 [

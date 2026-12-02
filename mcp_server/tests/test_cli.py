@@ -10,19 +10,21 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+from multisim_mcp import __version__
 from multisim_mcp.cli import (
     LOCAL_PACK_SCHEMA_VERSION,
     REQUIRED_TEMPLATES,
-    _local_pack_status,
-    _pack_generator_status,
-    _read_spice_design,
-    _release_tuple,
     _write_config,
     collect_doctor_report,
     main,
     render_client_config,
 )
-from multisim_mcp import __version__
+from multisim_mcp.cli_commands import _read_spice_design
+from multisim_mcp.cli_doctor import (
+    _local_pack_status,
+    _pack_generator_status,
+    _release_tuple,
+)
 from multisim_mcp.model_provider import (
     ModelMessage,
     ModelProviderError,
@@ -153,7 +155,7 @@ class DoctorTest(unittest.TestCase):
             _write_all_component_templates(root)
             with (
                 patch(
-                    "multisim_mcp.cli._worker_runtime_diagnostics",
+                    "multisim_mcp.cli_doctor._worker_runtime_diagnostics",
                     return_value=runtime,
                 ),
                 patch(
@@ -161,7 +163,7 @@ class DoctorTest(unittest.TestCase):
                     return_value=[root],
                 ),
                 patch(
-                    "multisim_mcp.cli._com_registration",
+                    "multisim_mcp.cli_doctor._com_registration",
                     return_value={
                         "registered": True,
                         "status": "registered",
@@ -169,7 +171,7 @@ class DoctorTest(unittest.TestCase):
                     },
                 ),
                 patch(
-                    "multisim_mcp.cli._codec_diagnostics",
+                    "multisim_mcp.cli_doctor._codec_diagnostics",
                     return_value={
                         "ready": True,
                         "tools": {
@@ -203,7 +205,7 @@ class DoctorTest(unittest.TestCase):
         }
         with (
             patch(
-                "multisim_mcp.cli._worker_runtime_diagnostics",
+                "multisim_mcp.cli_doctor._worker_runtime_diagnostics",
                 return_value=runtime,
             ),
             patch(
@@ -211,7 +213,7 @@ class DoctorTest(unittest.TestCase):
                 return_value=[root],
             ),
             patch(
-                "multisim_mcp.cli._com_registration",
+                "multisim_mcp.cli_doctor._com_registration",
                 return_value={
                     "registered": True,
                     "status": "registered",
@@ -219,7 +221,7 @@ class DoctorTest(unittest.TestCase):
                 },
             ),
             patch(
-                "multisim_mcp.cli._codec_diagnostics",
+                "multisim_mcp.cli_doctor._codec_diagnostics",
                 return_value={
                     "ready": True,
                     "tools": {
@@ -292,7 +294,7 @@ class DoctorTest(unittest.TestCase):
         output = io.StringIO()
         with (
             patch(
-                "multisim_mcp.cli.collect_doctor_report", return_value=report
+                "multisim_mcp.cli_doctor.collect_doctor_report", return_value=report
             ) as collect,
             redirect_stdout(output),
         ):
@@ -309,7 +311,7 @@ class DoctorTest(unittest.TestCase):
         }
         output = io.StringIO()
         with (
-            patch("multisim_mcp.cli.collect_doctor_report", return_value=report),
+            patch("multisim_mcp.cli_doctor.collect_doctor_report", return_value=report),
             redirect_stdout(output),
         ):
             exit_code = main(["--json", "doctor"])
@@ -324,7 +326,7 @@ class DoctorTest(unittest.TestCase):
             "full_workflow_ready": False,
         }
         with (
-            patch("multisim_mcp.cli.collect_doctor_report", return_value=report),
+            patch("multisim_mcp.cli_doctor.collect_doctor_report", return_value=report),
             redirect_stdout(io.StringIO()),
         ):
             exit_code = main(["doctor", "--json", "--strict"])
@@ -635,7 +637,7 @@ class ProviderConfigureCliTest(unittest.TestCase):
         output = io.StringIO()
         with (
             patch(
-                "multisim_mcp.cli.probe_provider_config", return_value=[probe]
+                "multisim_mcp.cli_commands.probe_provider_config", return_value=[probe]
             ),
             redirect_stdout(output),
         ):
@@ -701,9 +703,9 @@ class ModelCliTest(unittest.TestCase):
             prompt.write_text("Analyze the divider.", encoding="utf-8")
             output = io.StringIO()
             with (
-                patch("multisim_mcp.cli.read_provider_config", return_value={}),
+                patch("multisim_mcp.cli_commands.read_provider_config", return_value={}),
                 patch(
-                    "multisim_mcp.cli.ModelProviderRegistry.from_config",
+                    "multisim_mcp.cli_commands.ModelProviderRegistry.from_config",
                     return_value=Registry(),
                 ),
                 redirect_stdout(output),
@@ -754,9 +756,9 @@ class ModelCliTest(unittest.TestCase):
         registry = Registry()
         output = io.StringIO()
         with (
-            patch("multisim_mcp.cli.read_provider_config", return_value={}),
+            patch("multisim_mcp.cli_commands.read_provider_config", return_value={}),
             patch(
-                "multisim_mcp.cli.ModelProviderRegistry.from_config",
+                "multisim_mcp.cli_commands.ModelProviderRegistry.from_config",
                 return_value=registry,
             ),
             patch("sys.stdin", io.StringIO("Hello from stdin")),
@@ -774,9 +776,9 @@ class ModelCliTest(unittest.TestCase):
 
         output = io.StringIO()
         with (
-            patch("multisim_mcp.cli.read_provider_config", return_value={}),
+            patch("multisim_mcp.cli_commands.read_provider_config", return_value={}),
             patch(
-                "multisim_mcp.cli.ModelProviderRegistry.from_config",
+                "multisim_mcp.cli_commands.ModelProviderRegistry.from_config",
                 return_value=Registry(),
             ),
             patch("sys.stdin", io.StringIO("hello")),
@@ -798,9 +800,9 @@ class ModelCliTest(unittest.TestCase):
 
         output = io.StringIO()
         with (
-            patch("multisim_mcp.cli.read_provider_config", return_value={}),
+            patch("multisim_mcp.cli_commands.read_provider_config", return_value={}),
             patch(
-                "multisim_mcp.cli.ModelProviderRegistry.from_config",
+                "multisim_mcp.cli_commands.ModelProviderRegistry.from_config",
                 return_value=Registry(),
             ),
             patch("sys.stdin", io.StringIO("hello")),
@@ -889,12 +891,12 @@ class ModelCliTest(unittest.TestCase):
             prompt_path.write_text("Check the topology.", encoding="utf-8")
             output = io.StringIO()
             with (
-                patch("multisim_mcp.cli.read_provider_config", return_value={}),
+                patch("multisim_mcp.cli_commands.read_provider_config", return_value={}),
                 patch(
-                    "multisim_mcp.cli.ModelProviderRegistry.from_config",
+                    "multisim_mcp.cli_commands.ModelProviderRegistry.from_config",
                     return_value="registry",
                 ),
-                patch("multisim_mcp.cli.BoundedToolLoop", Loop),
+                patch("multisim_mcp.cli_commands.BoundedToolLoop", Loop),
                 redirect_stdout(output),
             ):
                 exit_code = main(
@@ -954,7 +956,7 @@ class ModelCliTest(unittest.TestCase):
             audit.write_text("keep", encoding="utf-8")
             output = io.StringIO()
             with (
-                patch("multisim_mcp.cli.read_provider_config") as read_config,
+                patch("multisim_mcp.cli_commands.read_provider_config") as read_config,
                 redirect_stdout(output),
             ):
                 exit_code = main(
@@ -1071,22 +1073,22 @@ class ModelCliTest(unittest.TestCase):
             output = io.StringIO()
             with (
                 patch(
-                    "multisim_mcp.cli.register_experiment",
+                    "multisim_mcp.cli_commands.register_experiment",
                     return_value={
                         "experiment_id": "exp-0123456789abcdef01234567",
                         "output_dir": private_experiment_path,
                     },
                 ),
                 patch(
-                    "multisim_mcp.cli.summarize_experiment",
+                    "multisim_mcp.cli_commands.summarize_experiment",
                     return_value=evidence_summary,
                 ),
-                patch("multisim_mcp.cli.read_provider_config", return_value={}),
+                patch("multisim_mcp.cli_commands.read_provider_config", return_value={}),
                 patch(
-                    "multisim_mcp.cli.ModelProviderRegistry.from_config",
+                    "multisim_mcp.cli_commands.ModelProviderRegistry.from_config",
                     return_value="registry",
                 ),
-                patch("multisim_mcp.cli.BoundedToolLoop", Loop),
+                patch("multisim_mcp.cli_commands.BoundedToolLoop", Loop),
                 redirect_stdout(output),
             ):
                 exit_code = main(
@@ -1213,12 +1215,12 @@ class ModelCliTest(unittest.TestCase):
             prompt_path.write_text("Propose a safer standard value.", encoding="utf-8")
             output = io.StringIO()
             with (
-                patch("multisim_mcp.cli.read_provider_config", return_value={}),
+                patch("multisim_mcp.cli_commands.read_provider_config", return_value={}),
                 patch(
-                    "multisim_mcp.cli.ModelProviderRegistry.from_config",
+                    "multisim_mcp.cli_commands.ModelProviderRegistry.from_config",
                     return_value="registry",
                 ),
-                patch("multisim_mcp.cli.BoundedToolLoop", Loop),
+                patch("multisim_mcp.cli_commands.BoundedToolLoop", Loop),
                 redirect_stdout(output),
             ):
                 exit_code = main(
@@ -1284,12 +1286,12 @@ class ModelCliTest(unittest.TestCase):
             prompt.write_text("inspect", encoding="utf-8")
             output = io.StringIO()
             with (
-                patch("multisim_mcp.cli.read_provider_config", return_value={}),
+                patch("multisim_mcp.cli_commands.read_provider_config", return_value={}),
                 patch(
-                    "multisim_mcp.cli.ModelProviderRegistry.from_config",
+                    "multisim_mcp.cli_commands.ModelProviderRegistry.from_config",
                     return_value="registry",
                 ),
-                patch("multisim_mcp.cli.BoundedToolLoop", Loop),
+                patch("multisim_mcp.cli_commands.BoundedToolLoop", Loop),
                 redirect_stdout(output),
             ):
                 exit_code = main(
@@ -1323,7 +1325,7 @@ class ModelCliTest(unittest.TestCase):
             output = io.StringIO()
             with (
                 patch("sys.stdin", io.StringIO("inspect")),
-                patch("multisim_mcp.cli.read_provider_config") as read_config,
+                patch("multisim_mcp.cli_commands.read_provider_config") as read_config,
                 redirect_stdout(output),
             ):
                 exit_code = main(
@@ -1355,7 +1357,7 @@ class ModelCliTest(unittest.TestCase):
             output = io.StringIO()
             with (
                 patch("sys.stdin", io.StringIO("inspect")),
-                patch("multisim_mcp.cli.read_provider_config") as read_config,
+                patch("multisim_mcp.cli_commands.read_provider_config") as read_config,
                 redirect_stdout(output),
             ):
                 exit_code = main(
@@ -1400,7 +1402,7 @@ class ProjectInspectionCliTest(unittest.TestCase):
         self.assertEqual(payload["root_manifest"]["entity_id"], "project-cli")
 
     def test_workbench_api_cli_forwards_loopback_configuration(self) -> None:
-        with patch("multisim_mcp.cli.serve_workbench_api") as serve:
+        with patch("multisim_mcp.cli_commands.serve_workbench_api") as serve:
             exit_code = main(
                 [
                     "workbench-api",

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -173,11 +174,27 @@ class EngineeringCapabilitiesTest(unittest.TestCase):
 
 
 class CapabilitiesCliTest(unittest.TestCase):
+    def test_default_json_and_profile_precedence(self) -> None:
+        with patch.dict(os.environ, {"MULTISIM_MCP_TOOL_PROFILE": "core"}):
+            for argv, profile in (
+                (["capabilities"], "core"),
+                (["--json", "capabilities"], "core"),
+                (["capabilities", "--profile", "optimization", "--json"], "optimization"),
+            ):
+                with self.subTest(argv=argv):
+                    stdout = io.StringIO()
+                    with redirect_stdout(stdout):
+                        self.assertEqual(main(argv), 0)
+                    expected = build_capabilities(
+                        server_version=__version__, tool_profile=tool_profile_status(profile),
+                    )
+                    self.assertEqual(stdout.getvalue(), json.dumps(expected, ensure_ascii=True, indent=2) + "\n")
+
     def test_cli_reuses_shared_contract_without_backend_or_model_probe(self) -> None:
         stdout = io.StringIO()
         with (
             redirect_stdout(stdout),
-            patch("multisim_mcp.cli.collect_doctor_report", side_effect=AssertionError("no runtime probe")),
+            patch("multisim_mcp.cli_doctor.collect_doctor_report", side_effect=AssertionError("no runtime probe")),
             patch("multisim_mcp.com_worker_client.MultisimWorkerProcess._start_locked", side_effect=AssertionError("no worker")),
         ):
             code = main(["capabilities", "--profile", "experiment", "--target-version", "14.3", "--json"])
