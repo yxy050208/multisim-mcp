@@ -51,6 +51,9 @@ def validate_schematic_geometry(
     component_height: float = 108.0,
     clearance: float = 12.0,
     max_crossings_per_wire: float = 2.0,
+    critical_nets: Sequence[str] = (),
+    net_groups: Mapping[str, Sequence[str]] | None = None,
+    component_groups: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Return bounded, JSON-safe geometry findings.
 
@@ -103,7 +106,9 @@ def validate_schematic_geometry(
 
     pin_points = pin_points or {}
     probe_points = probe_points or {}
+    valid_paths = {}
     for net, paths in wires.items():
+        valid_paths[net] = []
         for path in paths:
             try:
                 path_length = len(path)
@@ -131,7 +136,10 @@ def validate_schematic_geometry(
             if any(start == end for start, end in zip(normalized_path, normalized_path[1:])):
                 findings.append({"severity": "error", "code": "degenerate-wire", "net": str(net)})
                 continue
-            path = normalized_path
+            valid_paths[net].append(normalized_path)
+
+    for net, paths in valid_paths.items():
+        for path in paths:
             expected = pin_points.get(str(net), ())
             if expected:
                 # A multi-drop net may terminate at a junction, so only flag
@@ -219,7 +227,7 @@ def validate_schematic_geometry(
     # against pin endpoints alone rejects valid midpoint probes and misses
     # genuinely floating probe symbols.
     for net, points in probe_points.items():
-        paths = wires.get(str(net), ())
+        paths = valid_paths.get(str(net), ())
         for raw_point in points:
             try:
                 if len(raw_point) != 2:
@@ -233,16 +241,9 @@ def validate_schematic_geometry(
                 continue
             on_wire = False
             for path in paths:
-                try:
-                    normalized_path = [
-                        (float(item[0]), float(item[1]))
-                        for item in path
-                    ]
-                except (TypeError, ValueError, IndexError):
-                    continue
                 if any(
                     _point_on_segment(point, start, end)
-                    for start, end in zip(normalized_path, normalized_path[1:])
+                    for start, end in zip(path, path[1:])
                 ):
                     on_wire = True
                     break
@@ -255,19 +256,24 @@ def validate_schematic_geometry(
                 })
 
     segments: list[tuple[str, tuple[float, float], tuple[float, float]]] = []
-    for net, paths in wires.items():
+    net_groups = net_groups or {}
+    known_nets = set(valid_paths) | set(pin_points) | set(net_groups)
+    metrics = {}
+    for net in sorted(known_nets):
+        paths = valid_paths.get(net, ())
+        lengths = []
         for path in paths:
-            try:
-                normalized_path = [(float(point[0]), float(point[1])) for point in path]
-            except (TypeError, ValueError, IndexError):
-                continue
-            if any(not math.isfinite(x) or not math.isfinite(y) for x, y in normalized_path):
-                continue
+            lengths.append(sum(math.dist(start, end) for start, end in zip(path, path[1:])))
             segments.extend(
                 (str(net), start, end)
-                for start, end in zip(normalized_path, normalized_path[1:])
+                for start, end in zip(path, path[1:])
                 if start[0] == end[0] or start[1] == end[1]
             )
+        metrics[net] = {
+            "net": net, "wire_count": len(paths), "groups": sorted(set(net_groups.get(net, ()))),
+            "length": round(sum(lengths), 3), "longest_wire": round(max(lengths, default=0.0), 3),
+            "crossings": 0, "touches": 0,
+        }
     crossing_count = 0
     for index, (net, a, b) in enumerate(segments):
         for other, c, d in segments[index+1:]:
@@ -278,6 +284,9 @@ def validate_schematic_geometry(
                 findings.append({"severity": "error", "code": "different-nets-overlap", "nets": [net, other]})
             elif relation:
                 crossing_count += 1
+                field = "touches" if relation == "touch" else "crossings"
+                metrics[net][field] += 1
+                metrics[other][field] += 1
 
     wire_count = sum(len(paths) for paths in wires.values())
     crossings_per_wire = crossing_count / wire_count if wire_count else 0.0
@@ -291,6 +300,32 @@ def validate_schematic_geometry(
             "limit": float(max_crossings_per_wire),
         })
 
+    longest = sorted((item for item in metrics.values() if item["wire_count"]),
+                     key=lambda item: (-item["longest_wire"], item["net"]))
+    cross_group = [item for item in longest if len(item["groups"]) > 1]
+    blocks = {}
+    if component_groups is not None:
+        for box in placements:
+            if "width" not in box:
+                continue
+            group = component_groups.get(box["refdes"], "(top)")
+            left, top = box["x"], box["y"]
+            right, bottom = left + box["width"], top + box["height"]
+            block = blocks.setdefault(group, {"component_count": 0, "bounds": [left, top, right, bottom]})
+            x0, y0, x1, y1 = block["bounds"]
+            block["bounds"] = [min(x0, left), min(y0, top), max(x1, right), max(y1, bottom)]
+            block["component_count"] += 1
+    most_crossed = sorted(
+        (item for item in longest if item["crossings"] or item["touches"]),
+        key=lambda item: (-item["crossings"] - item["touches"], item["net"]),
+    )
+    critical = []
+    for name in dict.fromkeys(critical_nets):
+        item = metrics.get(name)
+        if item is None:
+            critical.append({"net": name, "status": "unknown-net"})
+        else:
+            critical.append({**item, "status": "routed" if item["wire_count"] else "no-routed-wire"})
     return {
         "schema_version": 1,
         "status": "fail" if any(item["severity"] == "error" for item in findings) else "pass",
@@ -299,6 +334,13 @@ def validate_schematic_geometry(
         "different_net_crossings": crossing_count,
         "crossings_per_wire": round(crossings_per_wire, 3),
         "crossings_limit_per_wire": float(max_crossings_per_wire),
+        "readability": {
+            "length_unit": "sheet-coordinate", "group_scope": "top-level-subcircuit-instance",
+            "groups": dict(sorted(blocks.items())),
+            "longest_nets": longest[:10], "cross_group_net_count": len(cross_group),
+            "longest_cross_group_nets": cross_group[:10], "most_crossed_nets": most_crossed[:10],
+            "critical_nets": critical,
+        },
         "findings": findings,
     }
 

@@ -220,6 +220,7 @@ def component_mapping_capabilities(target_version: str | None = None) -> dict[st
                     "status": "recorded-native-verified" if item.get("verified") is True else "unverified",
                     "evidence": item.get("evidence"),
                     "manifest": path.name,
+                    **{key: item[key] for key in ("part_number", "section", "substitutes_for") if key in item},
                 })
     exact = [item for item in manifests if item["version"] == target]
     return {
@@ -230,6 +231,48 @@ def component_mapping_capabilities(target_version: str | None = None) -> dict[st
         "components": selected,
         "current_machine_verified": False,
         "scope": "Recorded per-component mappings only; templates, model licenses and native behavior must be checked at execution.",
+    }
+
+
+def lookup_component_mapping(part_number: str, backend: str, target_version: str) -> dict[str, Any]:
+    """Look up a physical part, preserving exact-version identity and evidence scope."""
+    part = part_number.strip()
+    backend = backend.strip().casefold()
+    version = target_version.strip()
+    if not part or not backend or not version:
+        raise ValueError("part_number, backend and target_version must be non-empty")
+    matches: list[dict[str, Any]] = []
+    if backend == "multisim":
+        catalog = component_mapping_capabilities(version)
+        version = catalog["target_version"]
+        status = catalog["status"]
+        for record in catalog["components"]:
+            if part.casefold() == str(record.get("part_number", "")).casefold():
+                relation = "exact-part"
+            elif part.casefold() in {name.casefold() for name in record.get("substitutes_for", [])}:
+                relation = "functional-substitute"
+            else:
+                continue
+            matches.append({**record, "match_type": relation})
+        matches.sort(key=lambda item: item["match_type"] != "exact-part")
+        if status == "exact-manifest":
+            status = "part-unlisted"
+    else:
+        references = json.loads((_MANIFEST_ROOT / "backend-part-references.json").read_text(encoding="utf-8"))
+        records = references.get(backend, [])
+        version_records = [record for record in records if version in record["supported_versions"]]
+        status = "backend-unavailable" if backend not in references else "version-unlisted"
+        if version_records:
+            status = "part-unlisted"
+        for record in version_records:
+            if part.casefold() == record["part_number"].casefold():
+                entry = dict(record)
+                entry["evidence_source"] = entry.pop("evidence_sources")[version]
+                matches.append({**entry, "match_type": "behavioral-reference", "status": "recorded-reference-tested"})
+    return {
+        "part_number": part, "backend": backend, "target_version": version,
+        "status": "matched" if matches else status, "mappings": matches,
+        "current_machine_verified": False,
     }
 
 

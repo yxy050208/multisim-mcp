@@ -27,6 +27,7 @@ from multisim_mcp.api_contract import build_capabilities
 from multisim_mcp.engineering_capabilities import (
     component_mapping_capabilities,
     engineering_runtime_readiness,
+    lookup_component_mapping as _lookup_component_mapping,
 )
 from multisim_mcp.experiment_resources import (
     ExperimentResourceIndex,
@@ -1432,6 +1433,12 @@ def retry_experiment_job(job_id: str) -> JobSubmission:
 
 
 @mcp.tool()
+def lookup_component_mapping(part_number: str, backend: str, target_version: str) -> dict:
+    """Look up exact parts, functional substitutes or behavioral references for one EDA version."""
+    return _lookup_component_mapping(part_number, backend, target_version)
+
+
+@mcp.tool()
 def schematic_component_catalog(target_version: str | None = None) -> dict:
     """List native component families available to the schematic generator."""
     mappings = component_mapping_capabilities(target_version)
@@ -2309,6 +2316,7 @@ def _create_schematic_impl(
     verify: bool = True,
     require_layout_pass: bool = False,
     component_orientations: dict[str, str] | None = None,
+    critical_nets: list[str] | None = None,
 ) -> dict:
     validate_spice_netlist(netlist)
     parsed = parse_netlist(netlist)
@@ -2348,6 +2356,7 @@ def _create_schematic_impl(
         component_positions=component_positions,
         min_sheet_size=min_sheet_size,
         component_orientations=component_orientations,
+        **({"critical_nets": critical_nets} if critical_nets else {}),
     )
     # Persist the deterministic geometry preflight next to the editable
     # schematic so later import/repair steps can inspect the exact build.
@@ -3202,6 +3211,7 @@ def create_schematic_from_netlist(
     verify: bool = True,
     require_layout_pass: bool = False,
     component_orientations: dict[str, str] | None = None,
+    critical_nets: list[str] | None = None,
 ) -> dict:
     """Create an editable Multisim schematic from a supported SPICE netlist.
 
@@ -3227,6 +3237,9 @@ def create_schematic_from_netlist(
     what allows a resistor chain to be drawn vertically like a hand-drawn
     schematic instead of the horizontal-only default.  Orientations are applied
     after the topology-profile defaults, so they win.
+
+    ``critical_nets`` names nets to measure in the layout report, even when
+    schematic probes are disabled. The report includes crossings and wire lengths.
 
     When ``executable_netlist`` and ``netlist_approval`` are both supplied,
     the approval is revalidated against the immutable compiled preview before
@@ -3276,6 +3289,7 @@ def create_schematic_from_netlist(
             verify=verify,
             require_layout_pass=require_layout_pass,
             component_orientations=component_orientations,
+            critical_nets=tuple(critical_nets or ()),
         ),
     )
     result = _eda_compatibility_result(execution)

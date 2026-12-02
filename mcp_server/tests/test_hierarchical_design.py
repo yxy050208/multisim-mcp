@@ -54,6 +54,11 @@ class HierarchicalDesignTest(unittest.TestCase):
         self.assertEqual(parsed.unsupported, [])
         flattened = [c.refdes for c in parsed.components]
         self.assertEqual(len(set(flattened)), 69)
+        for instance in ("XA", "XB"):
+            members = [ref for ref, group in parsed.instance_by_refdes.items() if group == instance]
+            self.assertEqual(len(members), 34)
+            self.assertTrue(set(members).issubset(flattened))
+        self.assertNotIn("V1", parsed.instance_by_refdes)
         for name in flattened:
             self.assertNotRegex(name, r"[A-Za-z]0[0-9]+$")
 

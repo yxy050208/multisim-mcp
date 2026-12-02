@@ -1,0 +1,20 @@
+{
+  "ngspice": [
+    {
+      "supported_versions": ["36", "42", "47"],
+      "part_number": "7474N",
+      "native_name": "@DFF",
+      "section": "A",
+      "model_source": "generated-behavioral-reference",
+      "pin_signature": ["D", "~PR", "~CLR", "CLK", "Q", "~Q", "GND", "VCC"],
+      "reference_pin_signature": ["D", "CLK", "SET", "RESET", "Q", "QBAR", "HIGH", "LOW"],
+      "entrypoint": "run_behavioral_reference",
+      "evidence": "Complementary output levels and transitions checked with the active-low control inverters in tests/test_real_ngspice.py. Vendor timing and loading are unverified.",
+      "evidence_sources": {
+        "36": "https://github.com/yxy050208/multisim-mcp/actions/runs/46793312618",
+        "42": "https://github.com/yxy050208/multisim-mcp/actions/runs/46793312618",
+        "47": "docs/EDA_COMPATIBILITY.md#looking-up-a-physical-part"
+      }
+    }
+  ]
+}

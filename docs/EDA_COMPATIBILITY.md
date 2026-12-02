@@ -19,6 +19,43 @@ Read `backend_selection.selected` for the matching profile and its backend ID. R
 
 See [the native compatibility matrix](COMPATIBILITY.md) for version-specific evidence. The discovery envelope stays at version 1. Extension data lives under `metadata.eda_compatibility`, which older decoders can preserve. Existing third-party backends default to design schema 1 and can optionally implement `capabilities_for_version(version)`.
 
+## Looking up a physical part
+
+Call `lookup_component_mapping` with `part_number`, `backend` and `target_version`.
+For example, `{"part_number":"74LS74N","backend":"multisim","target_version":"14.3"}`
+returns the 7474N section A functional substitute with its ordered logical pins and recorded
+open/enumerate evidence. Its native output timing remains unverified. A lookup for 7474N
+on ngspice 36, 42 or 47 returns the opt-in behavioral reference, its input and reference pin
+orders, and the regression record. On Windows with ngspice 47, the 7474N reference
+transient recorded 512 samples over 100 µs. Q started low, its complement started high,
+and each showed one rising and one falling edge. Versions 36 and 42 ran the same
+fixture in [Linux CI](https://github.com/yxy050208/multisim-mcp/actions/runs/46793312618).
+A match describes model identity separately from the
+scope of its evidence. Unknown versions and unlisted parts return empty mappings.
+
+## Reading a generated layout
+
+`create_schematic_from_netlist` accepts optional `critical_nets`, for example
+`["vin", "n17", "0"]`. The adjacent layout-validation JSON reports these nets even with
+probes disabled. It measures polyline length in sheet coordinates and counts foreign-net
+segment crossings and endpoint touches separately. Each interaction appears on both
+involved nets. Rankings show up to ten nets. Group bounds are [left, top, right, bottom]
+over component placement boxes. Expanded devices retain their top-level instance
+membership and other devices belong to `(top)`. A cross-group net has routed wires and
+pins in multiple groups. Reading these metrics has no effect on the geometry gate.
+
+Automatic placement folds an unbranched string of nine or more resistors connected
+between a single ground-referenced voltage source and ground. It follows circuit
+connectivity across hierarchical expansion. Explicit placement or orientation requests
+retain their existing layout behavior.
+
+In the 68-resistor fixture below, the generic grid had 20 foreign-net crossings.
+All 20 involved ground. On the folded drawing there were zero crossings and zero
+fallback wires. The longest individual ground wire decreased from 2994 to 1155
+sheet units. The two top-level instances each contain 34 resistors. On Multisim 14.3
+the saved and reopened drawing passed all 69 component pin checks and the 68-net
+topology comparison.
+
 ## Hierarchical designs
 
 `run_spice_netlist` and `create_schematic_from_netlist` accept SPICE text or a serialized `CircuitDesign`. The schematic tool applies its existing parser, component mapping, and verification gates to the compiled deck. Schema 1 retains its original JSON representation. Schema 2 describes a structured top level and a nonempty `modules` array. Each module contains a unique name, ordered ports, and scoped components. An instance has kind `X`, an X-prefixed reference, an ordered node list, and the module name in `model`. The compiler emits one SPICE definition per module and preserves internal nodes across repeated instances. Net `0` is global ground. Undefined modules, port-count mismatches, duplicate local names, and recursive dependencies produce errors before solver execution.

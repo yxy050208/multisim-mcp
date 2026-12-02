@@ -79,7 +79,8 @@ class McpStdioSmokeTest(unittest.IsolatedAsyncioTestCase):
                 mode
             )
             self.assertEqual(protocol, expected_protocol)
-            self.assertEqual(len(names), 123)
+            self.assertEqual(len(names), 124)
+            self.assertIn("lookup_component_mapping", names)
             self.assertEqual(len(prompts), 5)
             self.assertEqual(len(resources), 20)
 

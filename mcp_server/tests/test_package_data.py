@@ -15,6 +15,25 @@ from multisim_mcp.schematic_builder import (
 
 
 class PackageDataTest(unittest.TestCase):
+    def test_folded_hierarchical_string_has_no_crossings_or_fallbacks(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from multisim_mcp.spice_adapter import circuit_design_to_spice
+        from tests.test_hierarchical_design import ladder
+
+        with TemporaryDirectory() as tmp:
+            build = build_schematic(circuit_design_to_spice(ladder()), Path(tmp) / "bank.xml",
+                                    probe_nets=[], critical_nets=["N17", "GND"])
+        self.assertEqual(build["layout_profile"], "folded_resistor_string")
+        self.assertEqual(build["wire_fallbacks"], [])
+        geometry = build["layout_validation"]
+        self.assertEqual((geometry["status"], geometry["different_net_crossings"]), ("pass", 0))
+        readability = geometry["readability"]
+        midpoint, ground = readability["critical_nets"]
+        self.assertEqual((midpoint["groups"], ground["net"]), (["XA", "XB"], "0"))
+        self.assertEqual(readability["groups"]["XA"]["component_count"], 34)
+        self.assertEqual(readability["cross_group_net_count"], 3)
+
     def setUp(self) -> None:
         if (
             self._testMethodName != "test_local_template_pack_precedes_package_fallback"

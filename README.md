@@ -88,7 +88,7 @@ MCP Registry 和 npm 发布仍是待执行门禁。
 [`需求契约审查`](docs/REQUIREMENT_ENGINEERING.md)。
 开发分支还新增 `bind_requirement_review_to_design`，把契约绑定到已有设计快照并报告
 缺失信号与可优化参数，以及 `snapshot_open_circuit` 的 COM 导入快照入口；已发布的
-`v1.2.0` 仍保持 78 个工具，当前 `1.3.1` 发布分支的 `full` profile 为 123 个工具。
+`v1.2.0` 提供 78 个工具。当前源码的 `full` profile 提供 124 个工具，包括按料号、EDA 后端和版本查询模型依据的 `lookup_component_mapping`。
 
 开发分支已提供 [自然语言 RC/RLC/OPAMP 工程入口](docs/NATURAL_ENGINEERING.md)：从明确的中文/英文需求生成
 可编辑 Multisim 工程，原生仿真并比较 E24 候选，导出带验收状态的报告。当前为有限规则解析，

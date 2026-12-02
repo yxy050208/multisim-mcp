@@ -42,7 +42,7 @@ evaluation, global optimization, autonomous correction, Multisim/ngspice
 differential validation, and recoverable jobs. See the
 [release notes](docs/RELEASE_NOTES_v1.2.0.md).
 
-The `1.3.1` release branch currently exposes 123 tools in its `full` profile.
+The current source exposes 124 tools in its `full` profile, including `lookup_component_mapping` for versioned part evidence.
 The public package and registry publication remain separate release steps.
 
 The release branch has passed the local public-artifact and target compatibility checks.

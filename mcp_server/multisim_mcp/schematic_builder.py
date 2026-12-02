@@ -554,6 +554,7 @@ class ParsedNetlist:
     subcircuits: dict[str, "SubcircuitDefinition"] = field(default_factory=dict)
     expanded_subcircuits: list[dict[str, Any]] = field(default_factory=list)
     subcircuit_expansion_failures: list[dict[str, str]] = field(default_factory=list)
+    instance_by_refdes: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -915,7 +916,7 @@ def _expand_subcircuit_instance(
 
 def _expand_top_level_subcircuits(
     logical_lines: list[str], definitions: dict[str, SubcircuitDefinition]
-) -> tuple[list[str], list[dict[str, Any]], list[dict[str, str]]]:
+) -> tuple[list[str], list[dict[str, Any]], list[dict[str, str]], dict[str, str]]:
     global_parameters: dict[str, str] = {}
     global_nodes: set[str] = set()
     function_names: set[str] = set()
@@ -949,6 +950,7 @@ def _expand_top_level_subcircuits(
 
     rendered: list[str] = []
     expanded_records: list[dict[str, Any]] = []
+    instance_by_refdes: dict[str, str] = {}
     failures: list[dict[str, str]] = []
     in_subcircuit = 0
     for line in logical_lines:
@@ -980,6 +982,8 @@ def _expand_top_level_subcircuits(
                 )
                 if expanded is not None:
                     rendered.extend(expanded)
+                    for device in expanded:
+                        instance_by_refdes[device.split(maxsplit=1)[0]] = parts[0]
                     expanded_records.append(
                         {
                             "refdes": parts[0],
@@ -992,7 +996,7 @@ def _expand_top_level_subcircuits(
                     {"refdes": parts[0], "model": definition.name, "reason": str(error)}
                 )
         rendered.append(stripped)
-    return rendered, expanded_records, failures
+    return rendered, expanded_records, failures, instance_by_refdes
 
 
 def _validate_template(name: str, root: ET.Element) -> None:
@@ -1119,7 +1123,7 @@ def parse_netlist(text: str) -> ParsedNetlist:
     logical_lines = _logical_netlist_lines(text)
     subcircuits, subcircuit_library = _collect_subcircuits(logical_lines)
     parsed.subcircuits = subcircuits
-    parse_lines, expanded_records, expansion_failures = _expand_top_level_subcircuits(
+    parse_lines, expanded_records, expansion_failures, parsed.instance_by_refdes = _expand_top_level_subcircuits(
         logical_lines, subcircuits
     )
     parsed.expanded_subcircuits = expanded_records
@@ -2887,6 +2891,53 @@ def _simple_analog_profile(specs: list[ComponentSpec]) -> dict[str, Any] | None:
                           shunt[0].refdes: (450, 252), "0": (45, 414)}}
 
 
+def _series_resistor_profile(specs: list[ComponentSpec]) -> dict[str, Any] | None:
+    """Fold a long, unbranched resistor string into rows with the return on the left."""
+    sources = [part for part in specs if part.kind == "V"]
+    resistors = [part for part in specs if part.kind == "R"]
+    if len(resistors) < 9 or len(sources) != 1 or any(part.kind not in {"R", "V", "GND"} for part in specs):
+        return None
+    source = sources[0]
+    if source.nodes[1] != "0" or source.nodes[0] == "0":
+        return None
+    neighbors: dict[str, list[ComponentSpec]] = {}
+    for part in resistors:
+        for node in part.nodes:
+            neighbors.setdefault(node, []).append(part)
+    start = source.nodes[0]
+    if any(len(parts) != (1 if node in {start, "0"} else 2) for node, parts in neighbors.items()):
+        return None
+    chain = []
+    previous = None
+    node = start
+    while node != "0":
+        part = next((item for item in neighbors.get(node, ()) if item is not previous), None)
+        if part is None:
+            return None
+        entered_at_first_pin = part.nodes[0] == node
+        chain.append((part.refdes, entered_at_first_pin))
+        node = part.nodes[1] if entered_at_first_pin else part.nodes[0]
+        previous = part
+    if len(chain) != len(resistors):
+        return None
+
+    # Use an even row count so the final resistor is beside the ground return.
+    rows = 2 * math.ceil(len(chain) / 18)
+    columns = math.ceil(len(chain) / rows)
+    positions = {source.refdes: (45, 108), "0": (45, 108 + (rows - 1) * 153 + 27)}
+    orientations = {}
+    for row in range(rows):
+        first = round(row * len(chain) / rows)
+        end = round((row + 1) * len(chain) / rows)
+        right_to_left = bool(row % 2)
+        for index, (refdes, entered_at_first_pin) in enumerate(chain[first:end]):
+            column = columns - 1 - index if right_to_left else index
+            positions[refdes] = (315 + column * 189, 108 + row * 153)
+            if right_to_left == entered_at_first_pin:
+                orientations[refdes] = "horizontal-flip"
+    return {"positions": positions, "orientations": orientations}
+
+
 def _opamp_profile(specs: list[ComponentSpec]) -> dict[str, Any] | None:
     """Planar placement for the bounded five-pin non-inverting OPAMP5 stage."""
     kinds = {item.refdes: item.kind for item in specs}
@@ -4128,6 +4179,7 @@ def build_schematic(
     component_positions: dict[str, Any] | None = None,
     min_sheet_size: tuple[float, float] | None = None,
     component_orientations: dict[str, str] | None = None,
+    critical_nets: list[str] | None = None,
 ) -> dict[str, Any]:
     """Build an editable Multisim XML design from a simple SPICE netlist.
 
@@ -4223,11 +4275,12 @@ def build_schematic(
         for rank, component_index in enumerate(_component_placement_order(specs))
     }
     simple_profile = _simple_analog_profile(specs)
+    series_profile = _series_resistor_profile(specs) if not (component_positions or component_orientations) else None
     opamp_profile = _opamp_profile(specs)
     ce_profile = _common_emitter_profile(specs)
     rectifier_profile = _rectifier_profile(specs)
     digital_profile = None
-    if not any((simple_profile, opamp_profile, ce_profile, rectifier_profile)):
+    if not any((simple_profile, series_profile, opamp_profile, ce_profile, rectifier_profile)):
         digital_profile = _digital_stage_profile(specs)
     node_records: dict[str, dict[str, Any]] = {}
     connections: dict[str, list[dict[str, Any]]] = {}
@@ -4351,6 +4404,8 @@ def build_schematic(
         y = grid_origin_y + (rank // grid_columns) * grid_step_y
         if simple_profile:
             x, y = simple_profile['positions'][spec.refdes]
+        elif series_profile:
+            x, y = series_profile["positions"][spec.refdes]
         elif opamp_profile:
             x, y = opamp_profile['positions'][spec.refdes]
         elif ce_profile:
@@ -4440,6 +4495,8 @@ def build_schematic(
         # topology-profile defaults, and its pins move with the symbol: the
         # router reads geometry from the already-transformed symbol.
         requested_orientation = (component_orientations or {}).get(spec.refdes)
+        if series_profile:
+            requested_orientation = series_profile["orientations"].get(spec.refdes)
         orientation_matrix = (
             _orientation_matrix(str(requested_orientation))
             if requested_orientation is not None
@@ -4949,6 +5006,12 @@ def build_schematic(
     layout_validation = validate_schematic_geometry(
         placement_boxes,
         net_wires,
+        critical_nets=[_normalize_net(name)[0] for name in critical_nets or ()],
+        component_groups=parsed.instance_by_refdes,
+        net_groups={
+            net: sorted({parsed.instance_by_refdes.get(pin["refdes"], "(top)") for pin in pins})
+            for net, pins in connections.items()
+        },
         pin_points=net_pin_points,
         pin_exits={net: [((c['x'],c['y']), pin_escape(c,placement_boxes)) for c in pins]
                    for net,pins in connections.items()},
@@ -4961,7 +5024,7 @@ def build_schematic(
 
     return {
         "xml": str(output_path),
-        "layout_profile": "bridge_rectifier" if rectifier_profile else "common_emitter" if ce_profile else "source_series_shunt" if simple_profile else "digital_signal_chain" if digital_profile else "pin_escape_obstacle_routing",
+        "layout_profile": "folded_resistor_string" if series_profile else "bridge_rectifier" if rectifier_profile else "common_emitter" if ce_profile else "source_series_shunt" if simple_profile else "digital_signal_chain" if digital_profile else "pin_escape_obstacle_routing",
         "geometry": {
             "placements": placements,
             "wires": net_wires,

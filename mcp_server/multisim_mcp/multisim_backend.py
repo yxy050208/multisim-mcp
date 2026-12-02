@@ -238,6 +238,7 @@ class MultisimBackend:
             verify=request.verify,
             require_layout_pass=request.require_layout_pass,
             component_orientations=request.component_orientations,
+            **({"critical_nets": list(request.critical_nets)} if request.critical_nets else {}),
         )
         success = result.get("success") is True
         paths = [ms14, Path(str(ms14) + ".xml")]

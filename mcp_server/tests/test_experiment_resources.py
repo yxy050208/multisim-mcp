@@ -192,6 +192,11 @@ class McpExperimentResourceTest(unittest.IsolatedAsyncioTestCase):
             async with Client(mcp) as client:
                 result = await client.call_tool("runtime_status", {"target_version": "14.3"})
                 catalog = await client.call_tool("schematic_component_catalog", {"target_version": "14.3"})
+                part = await client.call_tool("lookup_component_mapping", {
+                    "part_number": "1N4001GP", "backend": "multisim", "target_version": "14.3",
+                })
+        self.assertFalse(part.is_error)
+        self.assertEqual(json.loads(part.content[0].text)["mappings"][0]["pin_signature"], ["A", "K"])
         self.assertFalse(result.is_error)
         self.assertFalse(catalog.is_error)
         runtime = json.loads(result.content[0].text)
