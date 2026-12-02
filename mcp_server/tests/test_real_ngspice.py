@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import multisim_mcp
 from multisim_mcp import server
 from multisim_mcp.backend_selection import EXPERIMENT_BACKEND_ENV
 from tests.test_hierarchical_design import ladder
@@ -28,6 +31,36 @@ C1 out 0 1u
 
 @unittest.skipUnless(NGSPICE_AVAILABLE, "ngspice is not installed")
 class RealNgspiceTest(unittest.TestCase):
+    def test_template_free_operating_point_in_a_fresh_interpreter(self) -> None:
+        program = r"""
+import sys
+from multisim_mcp.eda_backend import SimulationRequest
+from multisim_mcp.ngspice_backend import NgspiceBackend
+from multisim_mcp.spice_adapter import circuit_design_from_spice
+
+design = circuit_design_from_spice("V1 in GND 5\nR1 in out\n+ 2k\nR2 out GND 3k\n.end")
+execution = NgspiceBackend().simulate(SimulationRequest(
+    design=design, commands="op", output_directory=sys.argv[1],
+))
+assert execution.success, execution.to_dict()
+native_modules = {"schematic_builder", "multisim_templates", "native_xml", "orthogonal_routing"}
+loaded = {name for name in native_modules if "multisim_mcp." + name in sys.modules}
+assert not loaded, loaded
+"""
+        package_root = Path(multisim_mcp.__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as tmp:
+            pack = Path(tmp) / "templates"
+            pack.mkdir()
+            output = Path(tmp) / "results"
+            env = dict(os.environ, MULTISIM_MCP_TEMPLATE_DIR=str(pack), MULTISIM_MCP_TEMPLATE_ONLY="1")
+            subprocess.run(
+                [sys.executable, "-c", program, str(output)],
+                cwd=package_root, env=env, check=True, timeout=45,
+            )
+            raw = parse_raw(str(output / "result.raw"))
+            index = [name.lower() for name in raw["columns"]].index("v(out)")
+            self.assertAlmostEqual(raw["rows"][0][index], 3.0, places=5)
+
     def test_two_level_18_port_ladder_via_public_tools(self) -> None:
         import re
         banner = NgspiceBackend().probe_runtime()["version"]

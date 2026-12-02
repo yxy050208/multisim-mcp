@@ -12,7 +12,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from .schematic_builder import parse_netlist
+from .spice_parser import parse_netlist
 
 
 DIGITAL_OBSERVATION_SCHEMA_VERSION = 1

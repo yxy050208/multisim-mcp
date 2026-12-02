@@ -2,41 +2,23 @@
 
 ## Data flow
 
-1. The agent expresses a circuit as a constrained SPICE netlist.
-2. `schematic_builder.py` converts supported components and nets into deterministic
-   Multisim XML using sanitized package templates.
-3. The pinned `electronics-workbench-decoder` codec encodes XML to `.ms14`.
-4. The MCP frontend sends an allowlisted request to `com_worker.py`; its 32-bit
-   `MultisimClient` opens and verifies the design through the official local COM
-   Automation API.
-5. The same source netlist is submitted to Multisim's command engine using an
-   allowlisted analysis command.
-6. `spice_raw.py` parses raw output and exports CSV/SVG artifacts.
-7. The high-level MCP tool writes a reproducible Markdown report.
-8. `experiment_resources.py` registers the completed directory under an opaque
-   handle and exposes allowlisted artifacts as MCP Resources.
-9. For long runs, `job_engine.py` persists a queue and launches one isolated
-   `job_worker.py` subprocess. Progress is checkpointed atomically; only a
-   complete artifact transaction is registered by the MCP parent.
+A design enters as a constrained SPICE netlist or a structured `CircuitDesign`. Flat designs use schema v1. Schema v2 adds reusable modules, ports and hierarchical instances. Backend selection considers the operation, engine version, platform and declared features. [Shared design objects](EDA_CORE.md) · [Versioned backend profiles](EDA_COMPATIBILITY.md)
 
-The source netlist is the current experiment source of truth. Generated visual
-probes are experimental, so authoritative data does not depend on probe XML.
+| Code in `mcp_server/multisim_mcp/` | Responsibility |
+| --- | --- |
+| `spice_parser.py`, `spice_adapter.py` | Parse the supported SPICE dialect, including continuation lines and subcircuits. The adapter imports and exports the shared design representation. Both can be imported without loading the XML renderer. |
+| `eda_core.py`, `eda_backend.py`, `eda_service.py` | Represent designs, patches and artifacts. Describe backend capabilities and choose an adapter for the requested operation. |
+| `simulation_netlist.py` | Prepare the execution deck for the Multisim command engine or ngspice. Standard SPICE, hierarchy, function generators and supported logic gates work with an empty template directory. A native carrier reference loads its optional XML adapter on demand. |
+| `multisim_catalog.py`, `multisim_templates.py`, `schematic_builder.py` | Describe native families and pin maps, read the user's local templates, and build editable Multisim XML. The schematic builder clones templates before changing IDs, connectivity or geometry. The deck compiler reuses read-only carrier templates within one preparation. |
+| `multisim_backend.py`, `ngspice_backend.py`, `kicad_backend.py` | Execute the supported validation, simulation or schematic export for one backend. ngspice imports the deck compiler directly. The original `schematic_builder.prepare_simulation_netlist` import remains available. |
+| `cli.py`, `server.py`, `workbench_api.py` | Expose commands, MCP operations and the optional local HTTP API. |
 
-## Layers
+## Native Multisim execution
 
-- `server.py`: MCP schemas, safety gates, orchestration, and artifact policy.
-- `experiment_resources.py`: opaque experiment handles, fixed artifact mapping,
-  size limits, hashes, and resource reads.
-- `job_engine.py`: durable state machine, queue, process monitoring, cancellation,
-  leases, and restart recovery.
-- `job_worker.py`: one-experiment subprocess boundary and parent liveness watch.
-- `com_worker_client.py`: lazy process lifecycle, JSON-RPC proxy, timeout,
-  cancellation, crash recovery, and 32-bit runtime selection.
-- `com_worker.py`: stateful, allowlisted 32-bit COM/codec execution loop.
-- `multisim_client.py`: COM and `.ms14` codec adapters.
-- `schematic_builder.py`: deterministic netlist-to-Multisim XML conversion.
-- `spice_raw.py`: dependency-free raw parsing and plotting.
-- `safety.py`: command allowlist and explicit unsafe feature flags.
+1. The builder turns supported components and nets into XML. The pinned `electronics-workbench-decoder` codec encodes it as an editable `.ms14` schematic.
+2. The frontend sends an allowlisted request through `com_worker_client.py`. The 32-bit `com_worker.py` owns `MultisimClient` and opens the project through local COM. On a capable host, native netlist readback verifies the generated connections.
+3. The command engine runs the analysis on the prepared simulation netlist. `spice_raw.py` parses the results for CSV and SVG export. The experiment tool writes a Markdown report.
+4. `experiment_resources.py` registers completed artifacts under an opaque handle. Long runs use the persistent queue in `job_engine.py` and an isolated `job_worker.py` process. The parent publishes artifacts after a complete transaction.
 
 ## MCP 2 and isolated COM ownership
 
@@ -64,7 +46,9 @@ starts a clean worker. A parent-PID watcher prevents orphan COM workers.
 Synchronous compatibility tools use the same isolated COM worker proxy.
 `submit_circuit_experiment` additionally runs the complete workflow in a fresh
 job subprocess. The parent persists
-the specification and public state as atomic JSON, monitors worker heartbeats,
+the specification and public state through the same atomic JSON writer that the
+worker uses for progress and results. A brief Windows file-sharing conflict
+during polling is retried before surfacing a write failure. The parent monitors worker heartbeats
 and terminates only the isolated worker on cancellation, overall timeout,
 heartbeat timeout, or crash. A parent-liveness watcher prevents orphan workers.
 

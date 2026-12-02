@@ -14,7 +14,7 @@ import re
 from typing import Any
 
 from .safety import validate_spice_netlist
-from .schematic_builder import parse_netlist
+from .spice_parser import parse_netlist
 
 
 BEHAVIORAL_REFERENCE_SCHEMA_VERSION = 1

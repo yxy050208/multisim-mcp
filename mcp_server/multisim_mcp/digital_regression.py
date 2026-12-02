@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from .schematic_builder import parse_netlist
+from .spice_parser import parse_netlist
 
 
 @dataclass(frozen=True)

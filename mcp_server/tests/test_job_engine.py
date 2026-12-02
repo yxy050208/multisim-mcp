@@ -9,9 +9,9 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import DEFAULT, patch
 
-from multisim_mcp import job_engine
+from multisim_mcp import job_engine, job_worker
 from multisim_mcp.job_engine import ExperimentJobManager, output_lease
 
 
@@ -135,25 +135,20 @@ def _wait_terminal(manager: ExperimentJobManager, job_id: str, seconds: float = 
 class DurableJobStateTest(unittest.TestCase):
     def test_atomic_json_retries_transient_replace_denial(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp) / "record.json"
-            real_replace = os.replace
-            attempts = 0
+            for module in (job_engine, job_worker):
+                with self.subTest(writer=module.__name__):
+                    target = Path(tmp) / "progress.json"
+                    target.write_text('{"progress": 10}', encoding="utf-8")
+                    denied = PermissionError(13, "simulated sharing violation", str(target))
+                    with patch.object(
+                        os, "replace", wraps=os.replace, side_effect=[denied, DEFAULT]
+                    ) as replace:
+                        module._atomic_json(target, {"progress": 20})
 
-            def transient_replace(source: str | bytes, destination: str | bytes) -> None:
-                nonlocal attempts
-                attempts += 1
-                if attempts == 1:
-                    raise PermissionError(13, "simulated sharing violation", destination)
-                real_replace(source, destination)
-
-            with patch.object(job_engine.os, "replace", side_effect=transient_replace):
-                job_engine._atomic_json(target, {"state": "queued"})
-
-            self.assertEqual(attempts, 2)
-            self.assertEqual(
-                json.loads(target.read_text(encoding="utf-8")),
-                {"state": "queued"},
-            )
+                    self.assertEqual(replace.call_count, 2)
+                    self.assertEqual(
+                        json.loads(target.read_text(encoding="utf-8")), {"progress": 20}
+                    )
 
     def test_default_worker_inherits_frontend_import_roots(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

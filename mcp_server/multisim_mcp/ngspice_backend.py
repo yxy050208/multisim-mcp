@@ -24,7 +24,7 @@ from .eda_backend import (
 from .eda_core import DESIGN_SCHEMA_VERSIONS, Artifact, ArtifactSet, CircuitDesign, _derived_identifier
 from .spice_provenance import parse_solver_version
 from .safety import validate_analysis_commands, validate_spice_netlist
-from .schematic_builder import prepare_simulation_netlist
+from .simulation_netlist import prepare_simulation_netlist
 from .spice_adapter import circuit_design_to_spice
 from .spice_raw import limit_points, parse_raw, summarize_columns, write_ascii_raw, write_csv
 

@@ -8,80 +8,13 @@
 让 AI Agent 根据实验要求自动生成 Multisim 电路、运行仿真、提取实验数据，并导出
 电路图、CSV、波形图和实验报告。
 
-> 当前 `release/v1.3.1` 分支正在完成稳定版发布门禁；在线 PyPI、MCP Registry 和 DSH 状态会在发布后分别核对。项目非 NI 官方产品，需要本机安装并授权
-> Multisim 14+；COM 在独立 32 位 Python worker 中运行，MCP 前端可使用 32 或 64 位
-> Python。
-
-> **当前 `main` 主干状态（2026-10-09）**：已完成双板复杂数字回归的
-> Multisim 14.3 原生验收，覆盖 `split_logic_load`、`split_mixed_logic`、HDR1X4
-> 逐针连接、跨板接口、远端 1 kΩ 负载以及 DC/TRAN/AC。该能力属于发布分支的受限能力，
-> 详细门禁和边界见[双板复杂数字回归](docs/MULTIBOARD_DIGITAL_REGRESSION.md)；该能力必须按记录的版本、模板和夹具解释。
-
-开发分支已加入[组合模拟电路原生工作流](docs/COMPOSED_ANALOG_WORKFLOW.md)：宿主 AI
-可通过 `run_generated_analog_project` 提交组合网表与采样指标，完成原生连接核对、
-OP/AC、完整电路图和报告导出。已在 Multisim 14.3 实测两级（14 器件）和四级
-（24 器件）RC＋理想运放电路；这不代表任意真实芯片或开关电源已支持。
-另已完成 [LM324AJ 毕业设计场景插件验收](docs/THESIS_PLUGIN_ACCEPTANCE_20260909.md)：
-经 MCP stdio 生成两级电路，运行原生 OP/AC/TRAN，根据测量校准零点后以相同指标复验。
-真实模型依赖本地授权模板；校准电压源的硬件实现和其他芯片仍未验收。
-
-新增 [2N3904 共射原生验收](docs/COMMON_EMITTER_NATIVE_ACCEPTANCE.md)：通过
-`run_natural_common_emitter` 执行中文需求，生成原生图纸并检查工作点、1kHz 增益和
-脉冲响应。图纸使用真实直流/脉冲源、共射布局和隐藏测量面板。要求重建本地模板包，
-当前仅实测 Multisim 14.3；新工程仍需图面复核，不代表第二阶段全部完成。
-
-当前发布分支的准确变更、验证结果和发布边界见
-[`1.3.1 发布说明`](docs/RELEASE_NOTES_v1.3.1.md)；已发布的 rc1 仍保留在
-[`rc1 发布说明`](docs/RELEASE_NOTES_v1.3.0rc1.md)。
-
-后续源码开发新增 [桥式整流原生插件工作流](docs/RECTIFIER_NATIVE_ACCEPTANCE.md)：
-`run_natural_rectifier` 从低压交流输入、负载电流和纹波要求生成 1N4001GP 桥式电路，
-核对原生模型、引脚及保存参数，运行 OP/TRAN 并导出图纸、波形与报告。
-已完成默认工况、4V/5mA、18V/60Hz/200mA 和更严格纹波工况的本机实测。
-这些新增能力已纳入发布分支的验证材料，公开发行仍须通过本次发布门禁；不包含稳压电源或实物设计认证。
-
-进一步新增 [原生整流电容优化闭环](docs/RECTIFIER_OPTIMIZATION.md)：
-`optimize_natural_rectifier` 固定负载比较九个电容候选，检查输入/负载/电容变化及启动，
-选定通过全部声明工况的最小候选，重开保存工程复验并导出对比报告。
-12V/100mA/纹波≤0.3V 的本机测试完成 27 次原生运行，将电容从4700μF降至3900μF。
-
-最新主干已加入[双板复杂数字回归](docs/MULTIBOARD_DIGITAL_REGRESSION.md)：
-`split_logic_load` 和 `split_mixed_logic` 将逻辑拆分到 `logic`、`io` 两块板，
-通过已验收的 HDR1X4 连接器和显式边界夹具验证跨板 `clk`/`data` 接口、远端 1 kΩ
-负载以及 DC/TRAN/AC 完整采样。Windows 11、Multisim 14.3 和本地授权模板包上的
-六次原生运行均为 `accepted/native-verified`，并完成生成、保存重开、ReportNetlist、
-逐针连接、布局、接口比较和报告导出。该证据只覆盖当前案例、元件族和 Multisim 14.3；
-其他连接器、版本或更复杂的多板拓扑仍需独立 manifest 与实机验收。
-
-> `v1.3.1` 是包含 Issue #41 修复的 MCP Core 修复版本：包含 Python MCP 服务、CLI、EDA 核心、
-> 模型适配、测试和文档；React Workbench 仍是独立的可选本地工作台。发布前不把
-> 本地模板、Multisim 工程或实验输出放入公开工件。
-
-四个开发阶段和 1.0 发布门禁见 [`1.0 路线图`](docs/ROADMAP_TO_1.0.md)。
-
-[PyPI 安装包](https://pypi.org/project/multisim-mcp/) ·
-[官方 MCP Registry 条目](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.yxy050208%2Fmultisim-mcp) ·
-[DeepSeek Harness npm 插件](https://www.npmjs.com/package/multisim-mcp-dsh-plugin) ·
-[`1.3.1 发布说明`](docs/RELEASE_NOTES_v1.3.1.md)
-
 ## 开源发布状态
 
-`v1.2.0` 和 `v1.3.0` 的历史发布说明仍保留用于迁移参考；`v1.3.1` 的 PyPI、MCP Registry、GitHub
-Release 和 npm bundle 必须在各自工作流完成后独立核对。由本地 NI
-样例提取的 XML 模板不属于
-MIT 代码授权范围，公开仓库默认不应包含这些文件。用户需要运行
-`tools/bootstrap_local_component_pack.py`，从自己已授权的 Multisim 安装生成本地模板包。
+稳定版 MCP Core 1.3.1 已发布，包含 Python MCP 服务、CLI、EDA 核心和 Issue #41 修复。DeepSeek Harness 插件单独以 npm 包发行。安装稳定版可查对应发布说明，跟进主干开发可看路线图。[GitHub Release](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.1) · [PyPI](https://pypi.org/project/multisim-mcp/1.3.1/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.1) · [npm](https://www.npmjs.com/package/multisim-mcp-dsh-plugin/v/1.3.1) · [1.3.1 发布说明](docs/RELEASE_NOTES_v1.3.1.md)
 
-请不要上传 `analysis/`、`.ms14`、解码 XML、类型库转储、实验输出或当前包含 142 个
-本地模板的开发 wheel。完整发布步骤见 [`docs/PUBLISHING.md`](docs/PUBLISHING.md)。
+主干已验证 Multisim 14.3 的原生保存重开、分层电路的 ngspice 仿真，以及 KiCad 9.0.9 和 10.0.8 的可编辑原理图。两款移位寄存器另有整板 DRC 与时序样例。其他 Multisim 版本按操作分别记录支持范围。[文档导航](docs/README.md) · [兼容矩阵](docs/EDA_COMPATIBILITY.md) · [整板样例](examples/kicad/shift-register-board/README.md) · [开发路线图](docs/ROADMAP_TO_2.0.md)
 
-`1.3.1` 发布分支已经通过当前本地的公开工件和目标兼容性检查；完整 GitHub Actions、PyPI、
-MCP Registry 和 npm 发布仍是待执行门禁。
-发布流程仍将 npm bundle、PyPI 核心和 MCP Registry 作为三个独立发布物；npm 的
-`latest`/`next` 标签必须在 Trusted Publishing 完成后再核对，不由源码提交自动宣称。
-
-历史 `v1.2.0` 的 78 工具兼容面仍受支持；`1.3.0` 的已验证布局、双板、模型来源和 Agent 工作流能力在
-`1.3.1` 修复版中继续保持，具体以 [`1.3.1 发布说明`](docs/RELEASE_NOTES_v1.3.1.md) 为准。
+本项目由社区独立维护。Multisim 原生操作需要本机授权安装，COM 在独立的 32 位 Python worker 中运行，MCP 前端可用 32 或 64 位 Python。通过 `tools/bootstrap_local_component_pack.py` 从自己的安装生成模板包。NI 模板、原始工程与实验输出保存在本地。[公开工件范围](docs/OPEN_SOURCE_SCOPE.md) · [发布流程](docs/PUBLISHING.md)
 
 开发分支新增只读的 `review_design_requirements` 需求契约审查：在基线实验前区分硬约束、
 软目标、偏好和假设，并拦截同一信号上的明显冲突。接口说明见
@@ -233,7 +166,7 @@ Qwen、ChatGPT、DeepSeek 或其他支持 MCP 的 Agent 配置后重启客户端
 最简单的兼容部署仍是直接安装到 32 位 Python：
 
 ```powershell
-C:\path\to\python32\python.exe -m pip install "multisim-mcp==1.1.0"
+C:\path\to\python32\python.exe -m pip install "multisim-mcp==1.3.1"
 C:\path\to\python32\Scripts\multisim-mcp.exe
 ```
 
@@ -268,7 +201,7 @@ cd mcp_server
 模板包生成器会连接已授权的 Multisim，并新建一个临时空白电路以取得与当前安装版本
 一致的工程骨架；执行前请保存正在编辑的工作。alpha 版本生成的 schema 1 包需要重建。
 
-`v1.1.0` 提供安装诊断和配置生成命令。默认情况下它们不会启动
+使用以下命令诊断安装并生成客户端配置。默认情况下它们不会启动
 Multisim，也不会修改现有客户端配置：
 
 ```powershell
@@ -345,8 +278,8 @@ OpenAI-compatible 服务；默认只预览，`--apply` 才原子写入，`--prob
 Harness 本地契约；版本与上游检查细节见适配说明。
 需要把集成作为 Harness 插件安装时，可使用
 [`integrations/deepseek-harness`](integrations/deepseek-harness) 中的独立 bundle；
-`multisim-mcp-dsh-plugin@1.1.0` 已公开发布到 npm。固定版本安装命令为
-`dsh plugin --profile web add multisim-mcp-dsh-plugin@1.1.0`；维护者的发布后
+`multisim-mcp-dsh-plugin@1.3.1` 已公开发布到 npm。固定版本安装命令为
+`dsh plugin --profile web add multisim-mcp-dsh-plugin@1.3.1`；维护者的发布后
 Trusted Publishing 与后续 OIDC 暂存流程见
 [`npm 发布手册`](docs/DEEPSEEK_HARNESS_NPM_RELEASE.md)。
 
@@ -367,9 +300,8 @@ Trusted Publishing 与后续 OIDC 暂存流程见
 元件覆盖和剩余边界见 [`docs/COMPONENT_COVERAGE.md`](docs/COMPONENT_COVERAGE.md)。
 从 alpha 升级请阅读 [`docs/MIGRATION_TO_1.0.md`](docs/MIGRATION_TO_1.0.md)；任务与
 实验恢复流程见 [`docs/RECOVERY.md`](docs/RECOVERY.md)。
-1.0 之后的纠错、优化、多 EDA 后端和可视化工作台计划见
-[`2.0 综合路线图`](docs/ROADMAP_TO_2.0.md)。阶段 A 已加入第一版传输无关
-[`EDA 核心与后端边界`](docs/EDA_CORE.md)和受限 SPICE 转换器；原理图生成与独立
+1.x 的纠错、优化和工作台设计记录见[阶段记录](docs/ROADMAP_1_X_HISTORY.md)。当前内核提供传输无关的工程对象和受限 SPICE 转换器。[EDA 核心与后端边界](docs/EDA_CORE.md)
+原理图生成与独立
 SPICE 仿真、同步/验证/持久任务完整实验均已通过应用服务执行，现有 MCP 工具签名与
 job 存储格式保持兼容；实验 staging、报告、原子发布和回滚已移入独立流水线。
 面向 DeepSeek Harness、其他 Agent 和未来 Workbench 的稳定返回值约定见
@@ -379,10 +311,10 @@ job 存储格式保持兼容；实验 staging、报告、原子发布和回滚�
 
 ## 仓库结构
 
-- `mcp_server/`：MCP server、COM adapter、原理图构建器和测试。
-- `skills/multisim-workflow/`：面向 Agent 的实验工作流。
-- `docs/`：架构、实测流程和能力边界。
-- `analysis/`、`tools/`：互操作研究材料；发布前需要独立做来源和隐私审计。
+- `mcp_server/` 包含 Python 核心、CLI、MCP 服务、EDA 后端和测试。
+- `compatibility/` 保存分版本的兼容性证据，`examples/` 提供可复现的电路和整板样例。
+- `integrations/` 包含平台集成，`skills/` 提供面向 Agent 的工作流。
+- `tools/` 包含本地模板生成、验证和发布工具。架构、能力边界和历史验收见[文档导航](docs/README.md)。
 
 ## 安全
 

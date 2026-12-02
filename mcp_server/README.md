@@ -8,13 +8,7 @@ experiments, exporting data, and generating reproducible reports.
 非官方 Multisim 自动化 MCP：从受限 SPICE 网表生成可编辑电路图，调用本机
 Multisim 执行实验，并导出 `.ms14`、原理图、raw、CSV、SVG 和 Markdown 报告。
 
-> MCP Core 1.3.1 is the current source/package repair line, pending independent publication to PyPI
-> and the official MCP Registry.
-> This source/package does not include the React Workbench frontend. It may expose
-> optional loopback bridge APIs for compatible local clients. This project is not
-> affiliated with NI. Multisim must be
-> installed and licensed locally. COM runs in an isolated 32-bit Python worker;
-> the MCP frontend may use 32-bit or 64-bit Python.
+MCP Core 1.3.1 is available on PyPI and the official MCP Registry. The package provides the Python server, CLI and optional loopback APIs for local clients. Native Multisim operations require a licensed local installation and a 32-bit COM worker. The MCP frontend supports 32-bit or 64-bit Python. [PyPI](https://pypi.org/project/multisim-mcp/1.3.1/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.1) · [Documentation](https://github.com/yxy050208/multisim-mcp/tree/main/docs)
 
 Linux and Docker do not run Multisim COM. With a local ngspice installation they
 can run safe SPICE simulation, complete experiments, verification, and the same
@@ -25,14 +19,13 @@ NI software, samples, licenses, or extracted templates.
 
 ## Current capability
 
-Latest source milestone: approved ideal `signal-active` previews can now enter
+Approved ideal `signal-active` previews can enter
 the fixed sensor/buffer + gain/bias two-board workflow through existing
 `plan_multiboard_engineering_request` / `run_native_multiboard_acceptance` tools.
 Multisim 14.3 OP/AC cases include native HDR1X4 pin/RLC/model readback, explicit
 upstream RC fixtures, full-reference measurements, separate board-only drawings
-and reports. This is unreleased source work; ideal devices and sampled cases do
-not certify vendor parts or physical PCBs. See
-[the acceptance record](../docs/SIGNAL_MULTIBOARD_NATIVE_ACCEPTANCE_20261011.md).
+and reports. The acceptance record identifies the tested circuit, devices and
+measurement conditions. [Acceptance record](../docs/SIGNAL_MULTIBOARD_NATIVE_ACCEPTANCE_20261011.md)
 
 Stable and verified on Multisim 14.3:
 
@@ -450,9 +443,9 @@ Source-tree maintainers can run `python tools/check_deepseek_harness_compat.py
 The independently installable Harness bundle lives in
 [`integrations/deepseek-harness`](../integrations/deepseek-harness) and is
 published as
-[`multisim-mcp-dsh-plugin@1.1.0`](https://www.npmjs.com/package/multisim-mcp-dsh-plugin).
+[`multisim-mcp-dsh-plugin@1.3.1`](https://www.npmjs.com/package/multisim-mcp-dsh-plugin).
 Install it with
-`dsh plugin --profile web add multisim-mcp-dsh-plugin@1.1.0`.
+`dsh plugin --profile web add multisim-mcp-dsh-plugin@1.3.1`.
 The separate `configure` command prepares model-provider settings for compatible
 clients. It never copies credential values into its versioned JSON file or the
 MCP child process, and it performs network I/O only with explicit `--probe`.

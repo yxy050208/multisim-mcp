@@ -201,7 +201,6 @@ from multisim_mcp.schematic_builder import (
     COMPONENT_DEFINITIONS,
     build_schematic,
     parse_netlist,
-    prepare_simulation_netlist,
     template_completeness,
     template_status,
     template_search_paths,
@@ -211,6 +210,7 @@ from multisim_mcp.topology_validation import (
     compare_roundtrip_topology,
     source_port_net_map,
 )
+from multisim_mcp.simulation_netlist import prepare_simulation_netlist
 from multisim_mcp.spice_raw import parse_raw, summarize_columns, write_csv
 from multisim_mcp.spice_adapter import circuit_design_from_spice, circuit_design_to_spice
 from multisim_mcp.spice_provenance import (

@@ -8,12 +8,12 @@ from collections.abc import Sequence
 from typing import Any
 
 from .eda_core import CircuitComponent, CircuitDesign, ModelReference
+from .multisim_catalog import COMPONENT_DEFINITIONS, DIGITAL_MODEL_KINDS
 from .safety import validate_spice_netlist
-from .schematic_builder import (
-    COMPONENT_DEFINITIONS,
-    DIGITAL_MODEL_KINDS,
+from .spice_parser import (
     ComponentSpec,
     ParsedNetlist,
+    logical_netlist_lines,
     parse_netlist,
 )
 
@@ -46,22 +46,6 @@ _NATIVE_CARRIER_KINDS = frozenset({"TIMER8", "DFF8", "CD4017", "LM324AJ"})
 def _stable_design_id(netlist: str) -> str:
     digest = hashlib.sha256(netlist.encode("utf-8")).hexdigest()[:20]
     return f"spice:{digest}"
-
-
-def _logical_lines(text: str) -> list[str]:
-    lines: list[str] = []
-    current: str | None = None
-    for raw_line in text.splitlines():
-        stripped = raw_line.strip()
-        if stripped.startswith("+") and current is not None:
-            current += " " + stripped[1:].lstrip()
-            continue
-        if current is not None:
-            lines.append(current)
-        current = stripped
-    if current is not None:
-        lines.append(current)
-    return lines
 
 
 def _top_level_parameters(lines: Sequence[str]) -> dict[str, str]:
@@ -159,7 +143,7 @@ def circuit_design_from_spice(
     if parsed.unsupported and not allow_unsupported:
         preview = "; ".join(parsed.unsupported[:8])
         raise ValueError(f"SPICE contains unsupported schematic records: {preview}")
-    lines = _logical_lines(netlist)
+    lines = logical_netlist_lines(netlist)
     components = tuple(_component_from_spec(spec) for spec in parsed.components)
     annotations: dict[str, Any] = {
         "spice_import": {
@@ -425,7 +409,7 @@ def _referenced_inline_definitions(design: CircuitDesign) -> list[str]:
     if not model_names and not uses_subcircuit:
         return []
 
-    lines = _logical_lines(source)
+    lines = logical_netlist_lines(source)
     retained: list[str] = []
     index = 0
     while index < len(lines):

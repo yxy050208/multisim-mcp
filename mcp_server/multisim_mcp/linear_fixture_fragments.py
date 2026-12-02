@@ -49,7 +49,7 @@ def normalize_linear_fragment(raw: Mapping[str, Any], net: str) -> dict[str, Any
         # linear-oracle candidate, so validate the portable parser and the
         # deliberately small component family instead of pretending that the
         # XSPICE gate is an analog nodal model.
-        from .schematic_builder import parse_netlist
+        from .spice_parser import parse_netlist
 
         parsed = parse_netlist(preview)
         allowed_digital = {"V", "R", "C", "L", "BV", "DNOT4"}

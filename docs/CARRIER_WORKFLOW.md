@@ -44,6 +44,27 @@ MCP 生成原理图靠**克隆载体模板**，而不是调用 Multisim 的放�
 实测 LM555CN 无稳电路（RA=1k, RB=4.7k, C=100n）：振荡 1309 Hz，理论 1385 Hz（+5.5%，
 真实宏模型正常水平），日志零错误。
 
+### 用 7474N 复现时序检查
+
+Multisim 14.3 的本地样例 `QuizShowProject/QuizShowVariants.ms14` 含有 7474N。按上面的提取命令选择 `--refdes U1 --kind DFF8 --identity-token 7474N`。该模型的一个触发器使用六个信号端子，顺序为 D、低有效预置、低有效清零、CLK、Q、反相 Q。下面的 ADC 和 DAC 桥将 0–5 V 激励及负载连接到这些数字端子。
+
+```spice
+* 7474N section with logic bridges
+VD d 0 PULSE(0 5 2u 10n 10n 7u 20u)
+VHIGH hi 0 5
+VCLK clk 0 PULSE(0 5 4u 10n 10n 1u 10u)
+AADC [d hi hi clk] [dd dpr dclr dclk] AD
+XU1 dd dpr dclr dclk dq dnq 7474N
+ADAC [dq dnq] [q nq] DA
+RQ q 0 10k
+RN nq 0 10k
+.model AD adc_bridge (in_low=1.5 in_high=3.5)
+.model DA dac_bridge (out_low=0 out_high=5 out_undef=2.5)
+.end
+```
+
+用 `run_spice_netlist` 选择 `backend="multisim"` 和 `commands="tran 50n 28u"`。在 7、17、27 µs 附近，实测 (Q, 反相 Q) 依次为 (5, 0)、(0, 5)、(5, 0) V。拆分网表生成模块前后，同一版本和模板包导出的 721 个采样点、11 列数值逐项一致。
+
 ## 已知边界
 
 - 多段器件（74xx 的 A/B 段）当前按 A 段提取；

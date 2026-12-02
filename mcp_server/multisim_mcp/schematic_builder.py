@@ -8,35 +8,51 @@ without Multisim, COM, or the MCP runtime.  The generated XML is encoded to
 from __future__ import annotations
 
 import copy
-import html
 import itertools
 import math
-import os
 import re
 import uuid
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass, field
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from multisim_mcp.layout_validation import validate_schematic_geometry
-from multisim_mcp.orthogonal_routing import route_pins, junction_point, pin_escape
-
-from multisim_mcp.component_adapters import expand_component_adapters
-from multisim_mcp.native_xml import parse_native_xml, write_native_xml
-
-
-TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
-TEMPLATE_PACK_ENV = "MULTISIM_MCP_TEMPLATE_DIR"
-TEMPLATE_ONLY_ENV = "MULTISIM_MCP_TEMPLATE_ONLY"
-NATIVE_OPAMP_MODELS = {"LM324AJ": "LM158_4"}
-
-# Native carriers whose SPICE template ends in the model placeholder `%m`.
-# Each one needs its CiModel object embedded in the generated .ms14, otherwise
-# Multisim exports an empty `%m` (see the long note in build_schematic_xml).
-NATIVE_MODEL_CARRIERS = frozenset(
-    {"TIMER8", "CD4017", "DFF8", "OPAMP5", "LM324AJ", "XFG3", "OSC6"}
+from multisim_mcp.multisim_catalog import (
+    COMPONENT_DEFINITIONS,
+    CORE_TEMPLATE_KINDS,
+    DIGITAL_CODE_MODELS,
+    DIGITAL_MODEL_KINDS,
+    NATIVE_MODEL_ALIASES,
+    NATIVE_MODEL_CARRIERS,
+    NATIVE_OPAMP_MODELS,
+    XSUB16_TERMINAL_NAMES,
+    ComponentDefinition,
+    component_template_files,
 )
+from multisim_mcp.multisim_templates import (
+    TEMPLATE_DIR,
+    TEMPLATE_ONLY_ENV,
+    TEMPLATE_PACK_ENV,
+    load_template as _load_template,
+    template_search_paths,
+)
+from multisim_mcp.native_xml import parse_native_xml, write_native_xml
+from multisim_mcp.orthogonal_routing import junction_point, pin_escape, route_pins
+from multisim_mcp.simulation_netlist import (
+    generator_settings,
+    parse_virtual_instrument_parameters,
+    prepare_simulation_netlist,
+)
+from multisim_mcp.spice_parser import (
+    ComponentSpec,
+    ParsedNetlist,
+    SubcircuitDefinition,
+    normalize_net,
+    parse_netlist,
+    parse_spice_value,
+)
+
 
 ID_ATTRS = frozenset(
     {
@@ -54,22 +70,6 @@ ID_ATTRS = frozenset(
 )
 GUID_ATTRS = frozenset({"Guid", "InstanceID"})
 
-_VALUE_RE = re.compile(
-    r"^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)([A-Za-z]*)$"
-)
-_SUFFIX_SCALE = {
-    "": 1.0,
-    "t": 1e12,
-    "g": 1e9,
-    "meg": 1e6,
-    "k": 1e3,
-    "m": 1e-3,
-    "u": 1e-6,
-    "n": 1e-9,
-    "p": 1e-12,
-    "f": 1e-15,
-}
-
 
 class IdAllocator:
     """Allocates globally unique numeric IDs and GUIDs for generated XML."""
@@ -84,998 +84,16 @@ class IdAllocator:
         return "{" + str(uuid.uuid4()).upper() + "}"
 
 
-@dataclass
-class ComponentSpec:
-    kind: str
-    refdes: str
-    nodes: list[str]
-    value: str | None = None
-    model: str | None = None
-    model_definition: str | None = None
-    parameters: list[str] = field(default_factory=list)
+class _BuildTemplates:
+    """Own parsed XML for one build. Each placed object receives its own tree."""
 
+    def __init__(self) -> None:
+        self._originals: dict[str, ET.Element] = {}
 
-@dataclass(frozen=True)
-class ComponentDefinition:
-    """Native Multisim template and placement metadata for a SPICE family."""
-
-    kind: str
-    element_template: str
-    symbol_template: str
-    port_templates: tuple[str, ...]
-    origin_x: int
-    origin_y: int
-    origin_step_y: int
-    value_unit: str = ""
-
-
-COMPONENT_DEFINITIONS: dict[str, ComponentDefinition] = {
-    "R": ComponentDefinition(
-        "R", "r_element.xml", "sym_r.xml", ("r_port1.xml", "r_port2.xml"),
-        306, 189, 135, "ohm",
-    ),
-    # Three-terminal linear potentiometer.  SPICE has no potentiometer element,
-    # so the netlist form is the schematic-carrier statement documented in
-    # parse_netlist: POT <refdes> <end1> <wiper> <end2> <value> [percent].
-    "POT": ComponentDefinition(
-        "POT", "pot_element.xml", "sym_pot.xml",
-        ("pot_port1.xml", "pot_port2.xml", "pot_port3.xml"),
-        306, 189, 135, "ohm",
-    ),
-    "C": ComponentDefinition(
-        "C", "c_element.xml", "sym_c.xml", ("c_port1.xml", "c_port2.xml"),
-        306, 324, 135, "F",
-    ),
-    "L": ComponentDefinition(
-        "L", "l_element.xml", "sym_l.xml", ("l_port1.xml", "l_port2.xml"),
-        306, 459, 135, "H",
-    ),
-    "V": ComponentDefinition(
-        "V", "v_element.xml", "sym_v.xml", ("v_port1.xml", "v_port2.xml"),
-        36, 216, 180, "V",
-    ),
-    "I": ComponentDefinition(
-        "I", "i_element.xml", "sym_i.xml", ("i_port2.xml", "i_port1.xml"),
-        36, 369, 180, "A",
-    ),
-    "E": ComponentDefinition(
-        "E", "mnmos_element.xml", "sym_mnmos.xml",
-        ("mnmos_port1.xml", "mnmos_port2.xml", "mnmos_port3.xml", "mnmos_port4.xml"),
-        270, 657, 180, "V/V",
-    ),
-    "F": ComponentDefinition(
-        "F", "i_element.xml", "sym_i.xml", ("i_port2.xml", "i_port1.xml"),
-        36, 657, 180, "A/A",
-    ),
-    "G": ComponentDefinition(
-        "G", "mnmos_element.xml", "sym_mnmos.xml",
-        ("mnmos_port1.xml", "mnmos_port2.xml", "mnmos_port3.xml", "mnmos_port4.xml"),
-        270, 837, 180, "S",
-    ),
-    "H": ComponentDefinition(
-        "H", "v_element.xml", "sym_v.xml", ("v_port1.xml", "v_port2.xml"),
-        36, 837, 180, "ohm",
-    ),
-    "BV": ComponentDefinition(
-        "BV", "v_element.xml", "sym_v.xml", ("v_port1.xml", "v_port2.xml"),
-        36, 1017, 180, "expression",
-    ),
-    "BI": ComponentDefinition(
-        "BI", "i_element.xml", "sym_i.xml", ("i_port2.xml", "i_port1.xml"),
-        36, 1197, 180, "expression",
-    ),
-    "T": ComponentDefinition(
-        "T", "mnmos_element.xml", "sym_mnmos.xml",
-        ("mnmos_port1.xml", "mnmos_port2.xml", "mnmos_port3.xml", "mnmos_port4.xml"),
-        270, 1017, 180, "transmission-line",
-    ),
-    "XSUB2": ComponentDefinition(
-        "XSUB2", "r_element.xml", "sym_r.xml", ("r_port1.xml", "r_port2.xml"),
-        432, 1017, 180, "subcircuit",
-    ),
-    "XSUB3": ComponentDefinition(
-        "XSUB3", "qnpn_element.xml", "sym_qnpn.xml",
-        ("qnpn_port2.xml", "qnpn_port1.xml", "qnpn_port3.xml"),
-        432, 1197, 180, "subcircuit",
-    ),
-    "XSUB4": ComponentDefinition(
-        "XSUB4", "mnmos_element.xml", "sym_mnmos.xml",
-        ("mnmos_port1.xml", "mnmos_port2.xml", "mnmos_port3.xml", "mnmos_port4.xml"),
-        432, 1377, 180, "subcircuit",
-    ),
-    # Native four-pin header extracted from Multisim's Getting Started sample
-    # (value ``HDR1X4``).  This is deliberately a separate family instead of
-    # reusing XSUB4: the header has no SPICE model and its pin geometry/order
-    # is part of the native connector contract.  The XML files are supplied by
-    # the user's local pack; this project never bundles NI database assets.
-    "HDR1X4": ComponentDefinition(
-        "HDR1X4", "hdr1x4_element.xml", "sym_hdr1x4.xml",
-        (
-            "hdr1x4_port1.xml",
-            "hdr1x4_port2.xml",
-            "hdr1x4_port3.xml",
-            "hdr1x4_port4.xml",
-        ),
-        432, 1377, 180, "native-connector",
-    ),
-    "XSUB5": ComponentDefinition(
-        "XSUB5", "opamp5_element.xml", "sym_opamp5.xml",
-        (
-            "opamp5_port1.xml",
-            "opamp5_port2.xml",
-            "opamp5_port4.xml",
-            "opamp5_port5.xml",
-            "opamp5_port3.xml",
-        ),
-        432, 1557, 180, "subcircuit",
-    ),
-    "XSUBN": ComponentDefinition(
-        "XSUBN", "xsub16_element.xml", "sym_djk7.xml", (),
-        432, 1737, 180, "variable-subcircuit",
-    ),
-    "S": ComponentDefinition(
-        "S", "mnmos_element.xml", "sym_mnmos.xml",
-        ("mnmos_port1.xml", "mnmos_port2.xml", "mnmos_port3.xml", "mnmos_port4.xml"),
-        639, 1017, 180, "switch-model",
-    ),
-    # SWB = a voltage-controlled SPST switch used by the v7 LED boards.
-    #
-    # HISTORY / WHY IT IS NOT THE NATIVE NI SYMBOL ANY MORE
-    # ----------------------------------------------------
-    # The first attempt carried the extracted native
-    # VOLTAGE_CONTROLLED_SPST_BOUNCE part (swb_element/sym_swb/swb_port*, whose
-    # SPICE template is `x%p ... SWBOUNCE_%p` + a .subckt with an XSPICE
-    # triggered_pwl A-device).  Multisim deleted that whole component on
-    # re-open, which surfaced as
-    #   RuntimeError: Multisim round-trip topology mismatch: S1, S2, S3, ...
-    # and, one step earlier, as
-    #   Error: RefDes 's1', element 'ss1': Unable to parse parameter name
-    # (the MOSFET carrier emitted `s%p %tD %tG %tS %tSUB SWB` plus MOSFET
-    # geometry params L/W/AD/AS/PD/PS/NRD/NRS, which a switch card rejects).
-    #
-    # So the carrier is now built on the mnmos skeleton that v6 proved Multisim
-    # accepts, with the SPICE card swapped to a plain voltage-controlled
-    # switch:   s%p %tD %tG %tS %tSUB smdl%p
-    #           .model smdl%p SW(RON=0.01 ROFF=1e9 VT=3 VH=0.5)
-    # Trade-off: it draws as the generic 4-terminal symbol rather than a
-    # switch glyph.  Correct simulation beats correct glyph; the glyph can be
-    # swapped by hand in the GUI later.
-    "SWB": ComponentDefinition(
-        "SWB", "swb_element.xml", "sym_mnmos.xml",
-        (
-            "mnmos_port1.xml",
-            "mnmos_port2.xml",
-            "mnmos_port3.xml",
-            "mnmos_port4.xml",
-        ),
-        900, 1017, 180, "switch",
-    ),
-    "JN": ComponentDefinition(
-        "JN", "qnpn_element.xml", "sym_qnpn.xml",
-        ("qnpn_port2.xml", "qnpn_port1.xml", "qnpn_port3.xml"),
-        639, 1197, 180, "JFET-model",
-    ),
-    "JP": ComponentDefinition(
-        "JP", "qpnp_element.xml", "sym_qpnp.xml",
-        ("qpnp_port2.xml", "qpnp_port1.xml", "qpnp_port3.xml"),
-        639, 1377, 180, "JFET-model",
-    ),
-    "ZN": ComponentDefinition(
-        "ZN", "qnpn_element.xml", "sym_qnpn.xml",
-        ("qnpn_port2.xml", "qnpn_port1.xml", "qnpn_port3.xml"),
-        639, 1557, 180, "MESFET-model",
-    ),
-    "ZP": ComponentDefinition(
-        "ZP", "qpnp_element.xml", "sym_qpnp.xml",
-        ("qpnp_port2.xml", "qpnp_port1.xml", "qpnp_port3.xml"),
-        639, 1737, 180, "MESFET-model",
-    ),
-    "W": ComponentDefinition(
-        "W", "r_element.xml", "sym_r.xml", ("r_port1.xml", "r_port2.xml"),
-        639, 1917, 180, "switch-model",
-    ),
-    "K": ComponentDefinition(
-        "K", "r_element.xml", "sym_r.xml", (),
-        639, 2097, 180, "coupling",
-    ),
-    "O": ComponentDefinition(
-        "O", "mnmos_element.xml", "sym_mnmos.xml",
-        ("mnmos_port1.xml", "mnmos_port2.xml", "mnmos_port3.xml", "mnmos_port4.xml"),
-        639, 2277, 180, "LTRA-model",
-    ),
-    "U": ComponentDefinition(
-        "U", "qnpn_element.xml", "sym_qnpn.xml",
-        ("qnpn_port2.xml", "qnpn_port1.xml", "qnpn_port3.xml"),
-        639, 2457, 180, "URC-model",
-    ),
-    "OSC6": ComponentDefinition(
-        "OSC6", "osc6_element.xml", "sym_osc6.xml",
-        (
-            # User-facing order: A, B, C, D, EXT+, EXT-. Native terminal
-            # numbers are laid out as 1,4,2,5,3,6 on the instrument symbol.
-            "osc6_port1.xml", "osc6_port4.xml", "osc6_port2.xml",
-            "osc6_port5.xml", "osc6_port3.xml", "osc6_port6.xml",
-        ),
-        1053, 1017, 180, "virtual-instrument",
-    ),
-    "XFG3": ComponentDefinition(
-        "XFG3", "xfg3_element.xml", "sym_xfg3.xml",
-        ("xfg3_port1.xml", "xfg3_port2.xml", "xfg3_port3.xml"),
-        1053, 1197, 180, "virtual-instrument-source",
-    ),
-    "DNOT4": ComponentDefinition(
-        "DNOT4", "dnot4_element.xml", "sym_dnot4.xml",
-        ("dnot4_port1.xml", "dnot4_port2.xml", "dnot4_port3.xml", "dnot4_port4.xml"),
-        846, 1017, 180, "digital",
-    ),
-    "DAND5": ComponentDefinition(
-        "DAND5", "dand5_element.xml", "sym_dand5.xml",
-        (
-            "dand5_port1.xml", "dand5_port2.xml", "dand5_port3.xml",
-            "dand5_port4.xml", "dand5_port5.xml",
-        ),
-        846, 1197, 180, "digital",
-    ),
-    "DOR5": ComponentDefinition(
-        "DOR5", "dor5_element.xml", "sym_dor5.xml",
-        (
-            "dor5_port1.xml", "dor5_port2.xml", "dor5_port3.xml",
-            "dor5_port4.xml", "dor5_port5.xml",
-        ),
-        846, 1377, 180, "digital",
-    ),
-    "DNAND5": ComponentDefinition(
-        "DNAND5", "dand5_element.xml", "sym_dand5.xml",
-        (
-            "dand5_port1.xml", "dand5_port2.xml", "dand5_port3.xml",
-            "dand5_port4.xml", "dand5_port5.xml",
-        ),
-        846, 1467, 180, "digital-preview-carrier",
-    ),
-    "DNOR5": ComponentDefinition(
-        "DNOR5", "dor5_element.xml", "sym_dor5.xml",
-        (
-            "dor5_port1.xml", "dor5_port2.xml", "dor5_port3.xml",
-            "dor5_port4.xml", "dor5_port5.xml",
-        ),
-        846, 1557, 180, "digital-preview-carrier",
-    ),
-    "DXOR5": ComponentDefinition(
-        "DXOR5", "dor5_element.xml", "sym_dor5.xml",
-        (
-            "dor5_port1.xml", "dor5_port2.xml", "dor5_port3.xml",
-            "dor5_port4.xml", "dor5_port5.xml",
-        ),
-        846, 1647, 180, "digital-preview-carrier",
-    ),
-    "DXNOR5": ComponentDefinition(
-        "DXNOR5", "dor5_element.xml", "sym_dor5.xml",
-        (
-            "dor5_port1.xml", "dor5_port2.xml", "dor5_port3.xml",
-            "dor5_port4.xml", "dor5_port5.xml",
-        ),
-        846, 1737, 180, "digital-preview-carrier",
-    ),
-    "DJK7": ComponentDefinition(
-        "DJK7", "djk7_element.xml", "sym_djk7.xml",
-        (
-            "djk7_port2.xml", "djk7_port3.xml", "djk7_port1.xml",
-            "djk7_port6.xml", "djk7_port5.xml", "djk7_port4.xml",
-            "djk7_port7.xml",
-        ),
-        846, 1557, 180, "digital",
-    ),
-    "D": ComponentDefinition(
-        "D", "d_element.xml", "sym_d.xml", ("d_port1.xml", "d_port2.xml"),
-        540, 189, 135,
-    ),
-    "QNPN": ComponentDefinition(
-        "QNPN", "qnpn_element.xml", "sym_qnpn.xml",
-        ("qnpn_port2.xml", "qnpn_port1.xml", "qnpn_port3.xml"),
-        540, 324, 180,
-    ),
-    "QPNP": ComponentDefinition(
-        "QPNP", "qpnp_element.xml", "sym_qpnp.xml",
-        ("qpnp_port2.xml", "qpnp_port1.xml", "qpnp_port3.xml"),
-        540, 504, 180,
-    ),
-    "MNMOS": ComponentDefinition(
-        "MNMOS", "mnmos_element.xml", "sym_mnmos.xml",
-        ("mnmos_port1.xml", "mnmos_port2.xml", "mnmos_port3.xml", "mnmos_port4.xml"),
-        720, 324, 180,
-    ),
-    "MPMOS": ComponentDefinition(
-        "MPMOS", "mpmos_element.xml", "sym_mpmos.xml",
-        ("mpmos_port1.xml", "mpmos_port2.xml", "mpmos_port3.xml", "mpmos_port4.xml"),
-        720, 504, 180,
-    ),
-    "OPAMP5": ComponentDefinition(
-        "OPAMP5", "opamp5_element.xml", "sym_opamp5.xml",
-        (
-            "opamp5_port1.xml",
-            "opamp5_port2.xml",
-            "opamp5_port4.xml",
-            "opamp5_port5.xml",
-            "opamp5_port3.xml",
-        ),
-        432, 657, 180,
-    ),
-    # Local-only LM324AJ section A. A separate kind prevents a real vendor
-    # device from inheriting ideal OPAMP5 semantics.
-    #
-    # The source netlist contract is semantic order:
-    #     1IN+ 1IN- VS+ VS- 1OUT
-    # The local carrier's physical pin numbers are 3, 2, 4, 11, 1, so the
-    # extracted files must be selected by native pin identity rather than by
-    # filename or by the order of the full quad pin table (which lists the
-    # supply pins as VS-, VS+).  This keeps ``XU1 ... vcc vss ... LM324AJ``
-    # connected to the positive and negative supply pins respectively.
-    "LM324AJ": ComponentDefinition(
-        "LM324AJ", "lm324aj_element.xml", "sym_lm324aj.xml",
-        ("lm324aj_port1.xml", "lm324aj_port2.xml", "lm324aj_port4.xml",
-         "lm324aj_port5.xml", "lm324aj_port3.xml"), 432, 657, 180,
-    ),
-    # Verified native LM555CN carrier. The files are intentionally supplied
-    # by the user-local component pack, not bundled with this open-source
-    # project. The order below is the terminal order in the extracted
-    # Multisim SPICE template: GND, TRI, OUT, RST, CON, THR, DIS, VCC.
-    "TIMER8": ComponentDefinition(
-        "TIMER8", "timer8_element.xml", "sym_timer8.xml",
-        (
-            "timer8_port3.xml", "timer8_port7.xml", "timer8_port4.xml",
-            "timer8_port5.xml", "timer8_port1.xml", "timer8_port6.xml",
-            "timer8_port2.xml", "timer8_port8.xml",
-        ),
-        432, 837, 180, "native-timer",
-    ),
-    # Verified native CD4017BD_5V carrier (CMOS_5V decade Johnson counter).
-    # Supplied by the user-local pack, never bundled.  Terminal order in the
-    # netlist is: CP0 ~CP1 MR VDD VSS O0 O1 O2 O3 O4 O5 O6 O7 O8 O9 ~O5-9
-    "CD4017": ComponentDefinition(
-        "CD4017", "cd4017_element.xml", "sym_cd4017.xml",
-        (
-            "cd4017_port1.xml", "cd4017_port4.xml", "cd4017_port14.xml",
-            "cd4017_port15.xml", "cd4017_port16.xml", "cd4017_port2.xml",
-            "cd4017_port3.xml", "cd4017_port5.xml", "cd4017_port6.xml",
-            "cd4017_port7.xml", "cd4017_port8.xml", "cd4017_port10.xml",
-            "cd4017_port11.xml", "cd4017_port12.xml", "cd4017_port13.xml",
-            "cd4017_port9.xml",
-        ),
-        432, 837, 180, "native-counter",
-    ),
-    # Verified native 7474N single-section carrier. The extracted component
-    # exposes the A-section's eight logical pins; the local pack must be
-    # derived from the user's licensed QuizShowVariants sample.
-    "DFF8": ComponentDefinition(
-        "DFF8", "dff8_element.xml", "sym_dff8.xml",
-        (
-            "dff8_port2.xml", "dff8_port5.xml", "dff8_port4.xml",
-            "dff8_port1.xml", "dff8_port3.xml", "dff8_port6.xml",
-            "dff8_port7.xml", "dff8_port8.xml",
-        ),
-        846, 1017, 180, "native-d-flip-flop",
-    ),
-    "GND": ComponentDefinition(
-        "GND", "gnd_element.xml", "sym_gnd.xml", ("gnd_port.xml",),
-        234, 594, 135,
-    ),
-}
-
-DIGITAL_MODEL_KINDS: dict[str, str] = {
-    "NOT": "DNOT4",
-    "INV": "DNOT4",
-    "4069": "DNOT4",
-    "4069B": "DNOT4",
-    "7404": "DNOT4",
-    "74HC04": "DNOT4",
-    "AND": "DAND5",
-    "AND2": "DAND5",
-    "4081": "DAND5",
-    "4081B": "DAND5",
-    "OR": "DOR5",
-    "OR2": "DOR5",
-    "4071": "DOR5",
-    "4071B": "DOR5",
-    "NAND": "DNAND5",
-    "NAND2": "DNAND5",
-    "NOR": "DNOR5",
-    "NOR2": "DNOR5",
-    "XOR": "DXOR5",
-    "XOR2": "DXOR5",
-    "XNOR": "DXNOR5",
-    "XNOR2": "DXNOR5",
-    "JK": "DJK7",
-    "JKFF": "DJK7",
-}
-
-DIGITAL_CODE_MODELS: dict[str, str] = {
-    "NOT": "d_inverter (rise_delay=1n fall_delay=1n)",
-    "INV": "d_inverter (rise_delay=1n fall_delay=1n)",
-    "4069": "d_inverter (rise_delay=80n fall_delay=90n)",
-    "4069B": "d_inverter (rise_delay=80n fall_delay=90n)",
-    "7404": "d_inverter (rise_delay=15n fall_delay=15n)",
-    "74HC04": "d_inverter (rise_delay=10n fall_delay=10n)",
-    "AND": "d_and (rise_delay=1n fall_delay=1n)",
-    "AND2": "d_and (rise_delay=1n fall_delay=1n)",
-    "4081": "d_and (rise_delay=90n fall_delay=110n)",
-    "4081B": "d_and (rise_delay=90n fall_delay=110n)",
-    "OR": "d_or (rise_delay=1n fall_delay=1n)",
-    "OR2": "d_or (rise_delay=1n fall_delay=1n)",
-    "4071": "d_or (rise_delay=90n fall_delay=115n)",
-    "4071B": "d_or (rise_delay=90n fall_delay=115n)",
-    "NAND": "d_nand (rise_delay=1n fall_delay=1n)",
-    "NAND2": "d_nand (rise_delay=1n fall_delay=1n)",
-    "NOR": "d_nor (rise_delay=1n fall_delay=1n)",
-    "NOR2": "d_nor (rise_delay=1n fall_delay=1n)",
-    "XOR": "d_xor (rise_delay=1n fall_delay=1n)",
-    "XOR2": "d_xor (rise_delay=1n fall_delay=1n)",
-    "XNOR": "d_xnor (rise_delay=1n fall_delay=1n)",
-    "XNOR2": "d_xnor (rise_delay=1n fall_delay=1n)",
-    "JK": "d_jkff (clk_delay=1n set_delay=1n reset_delay=1n ic=0 rise_delay=1n fall_delay=1n)",
-    "JKFF": "d_jkff (clk_delay=1n set_delay=1n reset_delay=1n ic=0 rise_delay=1n fall_delay=1n)",
-}
-
-XSUB16_TERMINAL_NAMES = (
-    "R1A", "R2A", "R3A", "R4A", "R5A", "R6A", "R7A", "R8A",
-    "R8B", "R7B", "R6B", "R5B", "R4B", "R3B", "R2B", "R1B",
-)
-
-NATIVE_MODEL_ALIASES: dict[str, frozenset[str]] = {
-    "D": frozenset({"1N4001", "1N4001GP", "D1N4001GP"}),
-    "QNPN": frozenset({"2N3904"}),
-    "QPNP": frozenset({"2N3906"}),
-    "MNMOS": frozenset({"NMOS"}),
-    "MPMOS": frozenset({"PMOS"}),
-    "OPAMP5": frozenset({"OPAMP5", "IDEALOPAMP"}),
-    "TIMER8": frozenset({"TIMER8", "LM555CN", "LM555", "NE555", "HE555"}),
-    "DFF8": frozenset({"DFF8", "7474N", "7474", "74LS74N", "74LS74D"}),
-    "CD4017": frozenset({"CD4017", "CD4017B", "4017B_5", "4017BD_5V", "4017BD_5V"}),
-}
-
-# Carrier families whose netlist X-lines the command engine cannot resolve by
-# name. prepare_simulation_netlist renders each such instance from the
-# carrier's own extracted templates (see _render_carrier_instance) so native
-# database parts simulate — and produce verifiable waveforms — like any other
-# device. Families without an extracted carrier fall back to the engine's own
-# error, which names the part instead of silently dropping it.
-_CARRIER_RENDER_ALIASES: dict[str, str] = {
-    alias: kind
-    for kind in ("TIMER8", "DFF8", "CD4017")
-    for alias in NATIVE_MODEL_ALIASES.get(kind, ())
-}
-
-
-@dataclass
-class ParsedNetlist:
-    components: list[ComponentSpec] = field(default_factory=list)
-    unsupported: list[str] = field(default_factory=list)
-    title: str | None = None
-    grounded: bool = False
-    subcircuits: dict[str, "SubcircuitDefinition"] = field(default_factory=dict)
-    expanded_subcircuits: list[dict[str, Any]] = field(default_factory=list)
-    subcircuit_expansion_failures: list[dict[str, str]] = field(default_factory=list)
-    instance_by_refdes: dict[str, str] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class SubcircuitDefinition:
-    """An inline SPICE subcircuit available for editable expansion."""
-
-    name: str
-    pins: tuple[str, ...]
-    parameters: dict[str, str]
-    text: str
-
-
-def _looks_like_spice_record(line: str) -> bool:
-    """Return whether a first non-comment line looks like a device record."""
-    parts = line.split()
-    if len(parts) < 3 or not parts[0]:
-        return False
-    return parts[0][0].upper() in {
-        "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K",
-        "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
-    }
-
-def _logical_netlist_lines(text: str) -> list[str]:
-    """Fold SPICE `+` continuation records into their preceding logical line."""
-    logical: list[str] = []
-    current: str | None = None
-    for raw_line in text.splitlines():
-        stripped = raw_line.strip()
-        if stripped.startswith("+") and current is not None:
-            current += " " + stripped[1:].lstrip()
-            continue
-        if current is not None:
-            logical.append(current)
-        current = stripped
-    if current is not None:
-        logical.append(current)
-    return logical
-
-
-def _collect_subcircuits(
-    logical_lines: list[str],
-) -> tuple[dict[str, SubcircuitDefinition], str]:
-    """Collect inline definitions and their command-engine dependency library."""
-    definitions: dict[str, SubcircuitDefinition] = {}
-    library_lines: list[str] = []
-    index = 0
-    while index < len(logical_lines):
-        line = logical_lines[index].strip()
-        lower = line.lower()
-        if lower.startswith(".subckt"):
-            header = line.split()
-            if len(header) < 2:
-                index += 1
-                continue
-            name = header[1]
-            pins: list[str] = []
-            parameter_tokens: list[str] = []
-            reading_parameters = False
-            for token in header[2:]:
-                lowered = token.lower()
-                if lowered in {"params:", "param:"} or "=" in token:
-                    reading_parameters = True
-                    if "=" not in token:
-                        continue
-                if reading_parameters:
-                    parameter_tokens.append(token)
-                else:
-                    pins.append(token)
-            block = [line]
-            depth = 1
-            index += 1
-            while index < len(logical_lines) and depth:
-                candidate = logical_lines[index].strip()
-                candidate_lower = candidate.lower()
-                if candidate_lower.startswith(".subckt"):
-                    depth += 1
-                elif candidate_lower.startswith(".ends"):
-                    depth -= 1
-                if candidate and not candidate.startswith(("*", ";", "#")):
-                    block.append(candidate.split(";", 1)[0].rstrip())
-                index += 1
-            text = "\n".join(block)
-            definitions[name.lower()] = SubcircuitDefinition(
-                name=name,
-                pins=tuple(pins),
-                parameters=_parse_parameter_assignments(parameter_tokens),
-                text=text,
-            )
-            library_lines.extend(block)
-            continue
-        if lower.startswith(
-            (".model", ".param", ".global", ".options", ".temp", ".func")
-        ):
-            library_lines.append(line.split(";", 1)[0].rstrip())
-        index += 1
-    library = "\n".join(line for line in library_lines if line)
-    return definitions, library
-
-
-def _split_subcircuit_instance(
-    parts: list[str], definitions: dict[str, SubcircuitDefinition]
-) -> tuple[list[str], str, list[str]]:
-    """Return nodes, model name, and instance parameters for an X record."""
-    model_index: int | None = None
-    for index in range(len(parts) - 1, 1, -1):
-        if parts[index].lower() in definitions:
-            model_index = index
-            break
-    if model_index is None:
-        for index in range(2, len(parts)):
-            token = parts[index]
-            if token.lower() in {"params:", "param:"} or "=" in token:
-                model_index = index - 1
-                break
-    if model_index is None:
-        model_index = len(parts) - 1
-    return parts[1:model_index], parts[model_index], parts[model_index + 1 :]
-
-
-def _parse_parameter_assignments(tokens: list[str]) -> dict[str, str]:
-    parameters: dict[str, str] = {}
-    for token in tokens:
-        if token.lower() in {"params:", "param:"} or "=" not in token:
-            continue
-        name, value = token.split("=", 1)
-        if name:
-            parameters[name.lower()] = value
-    return parameters
-
-
-def _substitute_parameters(text: str, parameters: dict[str, str]) -> str:
-    rendered = text
-    for _ in range(4):
-        previous = rendered
-        for name, value in parameters.items():
-            rendered = re.sub(
-                rf"\{{\s*{re.escape(name)}\s*\}}",
-                value,
-                rendered,
-                flags=re.IGNORECASE,
-            )
-        def substitute_in_expression(match: re.Match[str]) -> str:
-            expression = match.group(1)
-            for name, value in parameters.items():
-                expression = re.sub(
-                    rf"(?<![A-Za-z0-9_.]){re.escape(name)}(?![A-Za-z0-9_.])",
-                    f"({value})",
-                    expression,
-                    flags=re.IGNORECASE,
-                )
-            return "{" + expression + "}"
-
-        rendered = re.sub(r"\{([^{}]+)\}", substitute_in_expression, rendered)
-        if rendered == previous:
-            break
-    return rendered
-
-
-def _expanded_refdes(refdes: str, prefix: str) -> str:
-    raw_suffix = re.sub(r"[^A-Za-z0-9]", "", f"{prefix}{refdes[1:]}")
-    ascii_letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-    letters = "".join(char for char in raw_suffix if char in ascii_letters)[:14]
-    digits = "".join(char for char in raw_suffix if char.isdigit())[:4]
-    digest = str(
-        int(uuid.uuid5(uuid.NAMESPACE_OID, raw_suffix).hex[:8], 16) % 1_000_000
-    )
-    # Multisim normalizes names such as RXU1__DOM or RXU1DOM back to RXU1.
-    # Keeping all alphabetic characters before the final numeric suffix makes
-    # the generated reference stable across XML encode/open/export round-trips.
-    # Native ReportNetlist also canonicalizes the trailing number (X0, X01, ...).
-    number = (digits + digest.zfill(6)).lstrip("0") or "0"
-    return f"{refdes[0]}{letters}{number}"
-
-
-def _expanded_node(
-    node: str,
-    pins: dict[str, str],
-    prefix: str,
-    global_nodes: frozenset[str],
-) -> str:
-    normalized, _ = _normalize_net(node)
-    if normalized == "0" or normalized in global_nodes:
-        return normalized
-    if normalized in pins:
-        return pins[normalized]
-    safe = re.sub(r"[^A-Za-z0-9_]", "_", normalized)
-    return f"{prefix}__{safe}"
-
-
-def _rewrite_expression_nodes(
-    text: str,
-    pins: dict[str, str],
-    prefix: str,
-    global_nodes: frozenset[str],
-) -> str:
-    def replace(match: re.Match[str]) -> str:
-        function = match.group(1)
-        arguments = [item.strip() for item in match.group(2).split(",")]
-        if function.lower() == "v":
-            mapped = [
-                _expanded_node(item, pins, prefix, global_nodes)
-                for item in arguments
-            ]
-        else:
-            mapped = [_expanded_refdes(item, prefix) for item in arguments]
-        return f"{function}({','.join(mapped)})"
-
-    return re.sub(r"\b([VI])\(([^()]+)\)", replace, text, flags=re.IGNORECASE)
-
-
-_EXPANDABLE_NODE_COUNTS: dict[str, int] = {
-    "R": 2,
-    "C": 2,
-    "L": 2,
-    "V": 2,
-    "I": 2,
-    "E": 4,
-    "G": 4,
-    "F": 2,
-    "H": 2,
-    "B": 2,
-    "T": 4,
-    "D": 2,
-    "Q": 3,
-    "M": 4,
-    "S": 4,
-    "J": 3,
-    "Z": 3,
-    "W": 2,
-    "O": 4,
-    "U": 3,
-}
-
-
-def _expand_subcircuit_instance(
-    node_tokens: list[str],
-    instance_parameters: list[str],
-    definition: SubcircuitDefinition,
-    definitions: dict[str, SubcircuitDefinition],
-    *,
-    prefix: str,
-    global_parameters: dict[str, str],
-    global_nodes: frozenset[str],
-    function_names: frozenset[str],
-    depth: int = 0,
-) -> tuple[list[str] | None, str | None]:
-    if depth > 16:
-        return None, "subcircuit nesting exceeds 16 levels"
-    if len(node_tokens) != len(definition.pins):
-        return (
-            None,
-            f"{definition.name} expects {len(definition.pins)} pins, "
-            f"received {len(node_tokens)}",
-        )
-    parameters = dict(global_parameters)
-    parameters.update(definition.parameters)
-    parameters.update(_parse_parameter_assignments(instance_parameters))
-    pins = {
-        pin.lower(): _normalize_net(node)[0]
-        for pin, node in zip(definition.pins, node_tokens)
-    }
-    body = _logical_netlist_lines(definition.text)[1:-1]
-    expanded: list[str] = []
-    for raw_line in body:
-        line = raw_line.strip()
-        if not line or line.startswith(("*", ";", "#")):
-            continue
-        lowered = line.lower()
-        if lowered.startswith(".param"):
-            local = _parse_parameter_assignments(
-                _substitute_parameters(line, parameters).split()[1:]
-            )
-            parameters.update(local)
-            continue
-        if lowered.startswith(".model"):
-            continue
-        if lowered.startswith((".if", ".elseif", ".else", ".endif")):
-            return None, "conditional .if model blocks are not yet expandable"
-        if lowered.startswith("."):
-            return None, f"directive {line.split()[0]} is not expandable"
-
-        substituted = _substitute_parameters(line, parameters)
-        referenced_function = next(
-            (
-                name
-                for name in function_names
-                if re.search(
-                    rf"(?<![A-Za-z0-9_.]){re.escape(name)}\s*\(",
-                    substituted,
-                    flags=re.IGNORECASE,
-                )
-            ),
-            None,
-        )
-        if referenced_function:
-            return None, f".func call {referenced_function!r} is not expandable"
-        parts = substituted.split()
-        if not parts:
-            continue
-        kind = parts[0][0].upper()
-        if kind == "X":
-            child_nodes, child_model, child_parameters = _split_subcircuit_instance(
-                parts, definitions
-            )
-            child = definitions.get(child_model.lower())
-            if child is None:
-                return None, f"nested subcircuit {child_model!r} is not defined inline"
-            mapped_nodes = [
-                _expanded_node(node, pins, prefix, global_nodes)
-                for node in child_nodes
-            ]
-            child_prefix = re.sub(
-                r"[^A-Za-z0-9_]", "_", f"{prefix}__{parts[0]}"
-            )
-            child_lines, error = _expand_subcircuit_instance(
-                mapped_nodes,
-                child_parameters,
-                child,
-                definitions,
-                prefix=child_prefix,
-                global_parameters=global_parameters,
-                global_nodes=global_nodes,
-                function_names=function_names,
-                depth=depth + 1,
-            )
-            if child_lines is None:
-                return None, error
-            expanded.extend(child_lines)
-            continue
-        if kind == "K":
-            if len(parts) != 4:
-                return None, f"unsupported coupled-inductor record: {line}"
-            parts[0] = _expanded_refdes(parts[0], prefix)
-            parts[1] = _expanded_refdes(parts[1], prefix)
-            parts[2] = _expanded_refdes(parts[2], prefix)
-            expanded.append(" ".join(parts))
-            continue
-        node_count = _EXPANDABLE_NODE_COUNTS.get(kind)
-        if node_count is None or len(parts) < node_count + 2:
-            return None, f"unsupported subcircuit device record: {line}"
-        if kind != "B" and ("{" in substituted or "}" in substituted):
-            return None, f"parameter expression is not expandable: {line}"
-        parts[0] = _expanded_refdes(parts[0], prefix)
-        for index in range(1, node_count + 1):
-            parts[index] = _expanded_node(
-                parts[index], pins, prefix, global_nodes
-            )
-        if kind in {"F", "H", "W"} and len(parts) > 3:
-            parts[3] = _expanded_refdes(parts[3], prefix)
-        remainder = " ".join(parts[node_count + 1 :])
-        if remainder:
-            remainder = _rewrite_expression_nodes(
-                remainder, pins, prefix, global_nodes
-            )
-            parts = parts[: node_count + 1] + remainder.split()
-        expanded.append(" ".join(parts))
-    return expanded, None
-
-
-def _expand_top_level_subcircuits(
-    logical_lines: list[str], definitions: dict[str, SubcircuitDefinition]
-) -> tuple[list[str], list[dict[str, Any]], list[dict[str, str]], dict[str, str]]:
-    global_parameters: dict[str, str] = {}
-    global_nodes: set[str] = set()
-    function_names: set[str] = set()
-    context_depth = 0
-    for line in logical_lines:
-        stripped = line.strip()
-        lowered = stripped.lower()
-        if lowered.startswith(".subckt"):
-            context_depth += 1
-            continue
-        if lowered.startswith(".ends"):
-            context_depth = max(0, context_depth - 1)
-            continue
-        if context_depth:
-            continue
-        if lowered.startswith(".param"):
-            global_parameters.update(
-                _parse_parameter_assignments(stripped.split()[1:])
-            )
-        elif lowered.startswith(".global"):
-            global_nodes.update(
-                _normalize_net(item)[0] for item in stripped.split()[1:]
-            )
-        elif lowered.startswith(".func"):
-            match = re.match(
-                r"(?i)^\.func\s+([A-Za-z_][A-Za-z0-9_.]*)\s*\(",
-                stripped,
-            )
-            if match:
-                function_names.add(match.group(1).lower())
-
-    rendered: list[str] = []
-    expanded_records: list[dict[str, Any]] = []
-    instance_by_refdes: dict[str, str] = {}
-    failures: list[dict[str, str]] = []
-    in_subcircuit = 0
-    for line in logical_lines:
-        stripped = line.strip()
-        lowered = stripped.lower()
-        if lowered.startswith(".subckt"):
-            in_subcircuit += 1
-            continue
-        if lowered.startswith(".ends"):
-            in_subcircuit = max(0, in_subcircuit - 1)
-            continue
-        if in_subcircuit:
-            continue
-        parts = stripped.split()
-        if parts and parts[0][0].upper() == "X":
-            nodes, model, parameters = _split_subcircuit_instance(parts, definitions)
-            definition = definitions.get(model.lower())
-            if definition is not None:
-                prefix = re.sub(r"[^A-Za-z0-9_]", "_", parts[0])
-                expanded, error = _expand_subcircuit_instance(
-                    nodes,
-                    parameters,
-                    definition,
-                    definitions,
-                    prefix=prefix,
-                    global_parameters=global_parameters,
-                    global_nodes=frozenset(global_nodes),
-                    function_names=frozenset(function_names),
-                )
-                if expanded is not None:
-                    rendered.extend(expanded)
-                    for device in expanded:
-                        instance_by_refdes[device.split(maxsplit=1)[0]] = parts[0]
-                    expanded_records.append(
-                        {
-                            "refdes": parts[0],
-                            "model": definition.name,
-                            "components": len(expanded),
-                        }
-                    )
-                    continue
-                failures.append(
-                    {"refdes": parts[0], "model": definition.name, "reason": str(error)}
-                )
-        rendered.append(stripped)
-    return rendered, expanded_records, failures, instance_by_refdes
-
-
-def _validate_template(name: str, root: ET.Element) -> None:
-    """Fail loudly on a structurally broken template instead of losing parts.
-
-    Two failure modes were hit in practice and both are silent killers:
-
-    1. The extracted SWB pack stored the bare ``<CiComponent>``/``<CiPort>``
-       without the surrounding ``<Item>`` wrapper every other pack uses, so
-       ``element_item.find("./CiComponent")`` returned None and the build died
-       with ``AttributeError: 'NoneType' object has no attribute 'set'``.
-    2. ``sym_swb.xml`` lost its closing ``</Item>``, which only showed up as
-       ``ParseError: no element found``.
-    """
-    if root.tag != "Item":
-        raise ValueError(
-            f"Template {name} is not wrapped in <Item> (root is <{root.tag}>). "
-            "Multisim element/port/symbol templates must be "
-            "<Item Class=\"...\"><CiComponent|CiPort .../></Item>."
-        )
-    inner = list(root)
-    if not inner:
-        raise ValueError(f"Template {name} has an empty <Item> wrapper.")
-
-
-def _normalize_inline_model_cards(root: ET.Element, name: str) -> None:
-    """Put template-embedded ``.model``/``.subckt`` cards on their own line.
-
-    NI's template convention embeds per-instance model cards inside the SPICE
-    template string separated by a NEWLINE (``r%p ... \\n.model r%p r(...)``).
-    A card glued onto the device line with spaces parses fine in the MCP
-    command engine but Multisim's own "Check SPICE Netlist" reads the glued
-    ``SW(...)``/``r(...)`` as a function call on the instance card:
-
-        Error: RefDes 's4', element 'ss4': Expected ')' in function sw
-        Error: RefDes 's4', element 'ss4': Unexpected ')' found in function ''
-        Error: RefDes 's4', element 'ss4': Due to errors, the component 'ss4'
-                                           will be omitted from the simulation
-
-    Hit on the v7 boards: swb_element.xml carried ``s%p ... smdl%p .model
-    smdl%p SW(...)`` on one line.  Repair it here so any pack (current or
-    regenerated) yields GUI-checkable schematics.
-    """
-    pattern = re.compile(r"(?<=\S)[ \t]+(\.(?:model|subckt)\b)")
-    for template in root.iter("CiaSpiceTmpltExprt"):
-        text = template.get("String")
-        if text and pattern.search(text):
-            template.set("String", pattern.sub(r"\n\1", text))
-
-
-def _load_template(name: str) -> ET.Element:
-    for root in template_search_paths():
-        path = root / name
-        if path.is_file():
-            parsed = parse_native_xml(path).getroot()
-            if name.startswith(("sym_", "swb_", "mnmos", "sw_")):
-                _validate_template(name, parsed)
-            _normalize_inline_model_cards(parsed, name)
-            return parsed
-    searched = ", ".join(str(path / name) for path in template_search_paths())
-    raise FileNotFoundError(
-        "Missing local schematic template. Generate a component pack with "
-        "tools/bootstrap_local_component_pack.py and set "
-        f"{TEMPLATE_PACK_ENV}. Searched: {searched}"
-    )
-
-
-def template_search_paths() -> list[Path]:
-    """Return the trusted server-side local-pack overlay and package fallback."""
-    paths: list[Path] = []
-    override = os.environ.get(TEMPLATE_PACK_ENV)
-    if override:
-        paths.append(Path(override).expanduser().resolve())
-    local_only = os.environ.get(TEMPLATE_ONLY_ENV, "").strip().lower() in {
-        "1", "true", "yes", "on"
-    }
-    if not (override and local_only):
-        paths.append(TEMPLATE_DIR)
-    return paths
+    def clone(self, name: str) -> ET.Element:
+        if name not in self._originals:
+            self._originals[name] = _load_template(name)
+        return copy.deepcopy(self._originals[name])
 
 
 def _deepcopy(element: ET.Element) -> ET.Element:
@@ -1089,994 +107,6 @@ def _clear(element: ET.Element) -> None:
 
 def _asc(value: str) -> str:
     return f"&ASC{value}"
-
-
-def _normalize_net(name: str) -> tuple[str, str]:
-    stripped = name.strip()
-    if stripped.lower() in {"0", "gnd"}:
-        return "0", "0"
-    return stripped.lower(), stripped
-
-
-def parse_spice_value(token: str) -> tuple[float, str]:
-    """Return (ohms/volts, display token) from a SPICE value like 4.7k."""
-    raw = token.strip()
-    lowered = raw.lower()
-    if lowered.endswith("v"):
-        lowered = lowered[:-1]
-    match = _VALUE_RE.match(lowered)
-    if not match:
-        raise ValueError(f"Unsupported SPICE value: {token!r}")
-    number = float(match.group(1))
-    suffix = match.group(2)
-    if suffix == "m" and match.group(1) in {"1", "10", "100"} and len(match.group(1)) <= 3:
-        pass
-    scale = _SUFFIX_SCALE.get(suffix)
-    if scale is None:
-        raise ValueError(f"Unsupported SPICE value suffix: {suffix!r}")
-    return number * scale, raw
-
-
-def parse_netlist(text: str) -> ParsedNetlist:
-    text = expand_component_adapters(text)
-    parsed = ParsedNetlist()
-    logical_lines = _logical_netlist_lines(text)
-    subcircuits, subcircuit_library = _collect_subcircuits(logical_lines)
-    parsed.subcircuits = subcircuits
-    parse_lines, expanded_records, expansion_failures, parsed.instance_by_refdes = _expand_top_level_subcircuits(
-        logical_lines, subcircuits
-    )
-    parsed.expanded_subcircuits = expanded_records
-    parsed.subcircuit_expansion_failures = expansion_failures
-    model_types: dict[str, str] = {}
-    model_definitions: dict[str, str] = {}
-    for raw_line in logical_lines:
-        parts = raw_line.strip().split()
-        if len(parts) >= 3 and parts[0].lower() == ".model":
-            model_types[parts[1].lower()] = parts[2].split("(", 1)[0].upper()
-            model_definitions[parts[1].lower()] = " ".join(parts[2:])
-
-    in_subcircuit = 0
-    title_consumed = False
-    for raw_line in parse_lines:
-        line = raw_line.strip()
-        if not line or line.startswith(("*", ";")):
-            continue
-        lower = line.lower()
-        if not title_consumed:
-            title_consumed = True
-            if not lower.startswith(".") and not _looks_like_spice_record(line):
-                parsed.title = line
-                continue
-        if lower.startswith("."):
-            if lower.startswith(".subckt"):
-                in_subcircuit += 1
-                continue
-            if lower.startswith(".ends"):
-                in_subcircuit = max(0, in_subcircuit - 1)
-                continue
-            if lower.startswith(".end"):
-                break
-            continue
-        if in_subcircuit:
-            continue
-        parts = line.split()
-        if not parts:
-            continue
-        refdes = parts[0]
-        kind = refdes[0].upper()
-        if refdes.upper() == "POT" and len(parts) >= 6:
-            # POT <refdes> <end1> <wiper> <end2> <value> [percent]
-            # SPICE has no potentiometer element, so this statement names the
-            # three native terminals explicitly instead of guessing an order.
-            parsed.components.append(
-                ComponentSpec(
-                    kind="POT",
-                    refdes=parts[1],
-                    nodes=[_normalize_net(item)[0] for item in parts[2:5]],
-                    value=parts[5],
-                    parameters=[parts[6]] if len(parts) > 6 else [],
-                )
-            )
-            continue
-        if kind in {"R", "C", "L"} and len(parts) >= 4:
-            parsed.components.append(
-                ComponentSpec(
-                    kind=kind,
-                    refdes=refdes,
-                    nodes=[_normalize_net(parts[1])[0], _normalize_net(parts[2])[0]],
-                    value=parts[3],
-                )
-            )
-        elif kind == "K" and len(parts) == 4:
-            parsed.components.append(
-                ComponentSpec(
-                    kind="K",
-                    refdes=refdes,
-                    nodes=[],
-                    value=parts[3],
-                    parameters=[parts[1], parts[2]],
-                )
-            )
-        elif kind in {"V", "I"} and len(parts) >= 4:
-            source_tokens = parts[3:]
-            scalar_value: str | None = None
-            if len(source_tokens) == 1:
-                scalar_value = source_tokens[0]
-            elif len(source_tokens) == 2 and source_tokens[0].upper() == "DC":
-                scalar_value = source_tokens[1]
-            source_spec = " ".join(source_tokens)
-            parsed.components.append(
-                ComponentSpec(
-                    kind=kind,
-                    refdes=refdes,
-                    nodes=[_normalize_net(parts[1])[0], _normalize_net(parts[2])[0]],
-                    value=scalar_value,
-                    model=None if scalar_value is not None else source_spec,
-                )
-            )
-        elif kind in {"E", "G"} and len(parts) == 6:
-            # Linear voltage-controlled sources:
-            # E/G name out+ out- control+ control- gain
-            parsed.components.append(
-                ComponentSpec(
-                    kind=kind,
-                    refdes=refdes,
-                    nodes=[_normalize_net(item)[0] for item in parts[1:5]],
-                    value=parts[5],
-                )
-            )
-        elif kind in {"F", "H"} and len(parts) == 5:
-            # Linear current-controlled sources. The controlling voltage-source
-            # reference is not a physical terminal and is kept as a parameter.
-            parsed.components.append(
-                ComponentSpec(
-                    kind=kind,
-                    refdes=refdes,
-                    nodes=[_normalize_net(parts[1])[0], _normalize_net(parts[2])[0]],
-                    value=parts[4],
-                    parameters=[parts[3]],
-                )
-            )
-        elif kind == "B" and len(parts) >= 4:
-            expression = " ".join(parts[3:]).strip()
-            expression_match = re.match(r"(?i)^([VI])\s*=", expression)
-            if expression_match:
-                parsed.components.append(
-                    ComponentSpec(
-                        kind=f"B{expression_match.group(1).upper()}",
-                        refdes=refdes,
-                        nodes=[
-                            _normalize_net(parts[1])[0],
-                            _normalize_net(parts[2])[0],
-                        ],
-                        model=expression,
-                    )
-                )
-            else:
-                parsed.unsupported.append(line)
-        elif kind == "T" and len(parts) >= 6:
-            line_parameters = " ".join(parts[5:]).strip()
-            parsed.components.append(
-                ComponentSpec(
-                    kind="T",
-                    refdes=refdes,
-                    nodes=[_normalize_net(item)[0] for item in parts[1:5]],
-                    model=line_parameters,
-                )
-            )
-        elif kind == "O" and len(parts) >= 6:
-            model = parts[5]
-            parsed.components.append(
-                ComponentSpec(
-                    kind="O",
-                    refdes=refdes,
-                    nodes=[_normalize_net(item)[0] for item in parts[1:5]],
-                    model=model,
-                    model_definition=model_definitions.get(model.lower()),
-                    parameters=parts[6:],
-                )
-            )
-        elif kind == "U" and len(parts) >= 5:
-            model = parts[4]
-            parsed.components.append(
-                ComponentSpec(
-                    kind="U",
-                    refdes=refdes,
-                    nodes=[_normalize_net(item)[0] for item in parts[1:4]],
-                    model=model,
-                    model_definition=model_definitions.get(model.lower()),
-                    parameters=parts[5:],
-                )
-            )
-        elif kind == "D" and len(parts) >= 4:
-            parsed.components.append(
-                ComponentSpec(
-                    kind="D",
-                    refdes=refdes,
-                    nodes=[_normalize_net(parts[1])[0], _normalize_net(parts[2])[0]],
-                    model=parts[3],
-                    model_definition=model_definitions.get(parts[3].lower()),
-                    parameters=parts[4:],
-                )
-            )
-        elif kind == "Q" and len(parts) >= 5:
-            model = parts[4]
-            model_type = model_types.get(model.lower(), "")
-            variant = (
-                "QPNP"
-                if model_type == "PNP" or "PNP" in model.upper() or model.upper() in {"2N3906"}
-                else "QNPN"
-            )
-            parsed.components.append(
-                ComponentSpec(
-                    kind=variant,
-                    refdes=refdes,
-                    nodes=[_normalize_net(item)[0] for item in parts[1:4]],
-                    model=model,
-                    model_definition=model_definitions.get(model.lower()),
-                    parameters=parts[5:],
-                )
-            )
-        elif kind == "M" and len(parts) >= 6:
-            model = parts[5]
-            model_type = model_types.get(model.lower(), "")
-            variant = (
-                "MPMOS"
-                if model_type in {"PMOS", "PMOS4"} or "PMOS" in model.upper()
-                else "MNMOS"
-            )
-            parsed.components.append(
-                ComponentSpec(
-                    kind=variant,
-                    refdes=refdes,
-                    nodes=[_normalize_net(item)[0] for item in parts[1:5]],
-                    model=model,
-                    model_definition=model_definitions.get(model.lower()),
-                    parameters=parts[6:],
-                )
-            )
-        elif kind == "S" and len(parts) >= 6:
-            model = parts[5]
-            # A netlist line "S1 ctrlp ctrln sw1 sw2 SWB" asks for the native
-            # NI SPST-bounce switch.  The refdes prefix is still "S", so the
-            # generic branch above would resolve it to kind "S" -- which is
-            # mapped to mnmos_element.xml (an N-MOS symbol/template) and would
-            # emit  s%p %tD %tG %tS %tSUB SWB  plus the MOSFET geometry params
-            # (L/W/AD/AS/PD/PS/NRD/NRS).  SPICE reads a leading lowercase "s"
-            # as a *voltage-controlled switch* card, which does not accept
-            # those params, hence:
-            #   Error: RefDes 's1', element 'ss1': Unable to parse parameter name
-            # Detect the carrier from the model token and switch to SWB.
-            variant = "SWB" if model.upper() == "SWB" else "S"
-            parsed.components.append(
-                ComponentSpec(
-                    kind=variant,
-                    refdes=refdes,
-                    nodes=[_normalize_net(item)[0] for item in parts[1:5]],
-                    model=model,
-                    model_definition=model_definitions.get(model.lower()),
-                    # SWB carries its own vendor body in the template; the
-                    # trailing tokens after the model name are MOSFET geometry
-                    # and must NOT be forwarded.
-                    parameters=[] if variant == "SWB" else parts[6:],
-                )
-            )
-        elif kind in {"J", "Z"} and len(parts) >= 5:
-            model = parts[4]
-            model_type = model_types.get(model.lower(), "")
-            if kind == "J":
-                variant = "JP" if model_type == "PJF" else "JN"
-            else:
-                variant = "ZP" if model_type in {"PMF", "PMES"} else "ZN"
-            parsed.components.append(
-                ComponentSpec(
-                    kind=variant,
-                    refdes=refdes,
-                    nodes=[_normalize_net(item)[0] for item in parts[1:4]],
-                    model=model,
-                    model_definition=model_definitions.get(model.lower()),
-                    parameters=parts[5:],
-                )
-            )
-        elif kind == "W" and len(parts) >= 6:
-            model = parts[4]
-            parsed.components.append(
-                ComponentSpec(
-                    kind="W",
-                    refdes=refdes,
-                    nodes=[_normalize_net(parts[1])[0], _normalize_net(parts[2])[0]],
-                    model=model,
-                    model_definition=model_definitions.get(model.lower()),
-                    parameters=[parts[3], *parts[5:]],
-                )
-            )
-        elif kind == "A" and len(parts) >= 4:
-            digital_kind = DIGITAL_MODEL_KINDS.get(parts[-1].upper())
-            expected_ports = (
-                len(COMPONENT_DEFINITIONS[digital_kind].port_templates)
-                if digital_kind
-                else 0
-            )
-            if digital_kind and len(parts[1:-1]) == expected_ports:
-                parsed.components.append(
-                    ComponentSpec(
-                        kind=digital_kind,
-                        refdes=refdes,
-                        nodes=[_normalize_net(item)[0] for item in parts[1:-1]],
-                        model=parts[-1],
-                    )
-                )
-            else:
-                parsed.unsupported.append(line)
-        elif (
-            kind == "X"
-            and len(parts) >= 5
-            and re.fullmatch(r"XFG[A-Za-z0-9_.-]*", refdes, re.IGNORECASE)
-            and parts[4].upper() in {"FGEN", "FUNCTION_GENERATOR", "XFG"}
-        ):
-            parsed.components.append(
-                ComponentSpec(
-                    kind="XFG3",
-                    refdes=refdes,
-                    nodes=[_normalize_net(item)[0] for item in parts[1:4]],
-                    model="FGEN",
-                    parameters=parts[5:],
-                )
-            )
-        elif (
-            kind == "X"
-            and len(parts) == 8
-            and re.fullmatch(r"XSC[A-Za-z0-9_.-]*", refdes, re.IGNORECASE)
-            and parts[-1].upper() in {"OSC", "OSCILLOSCOPE", "XSC"}
-        ):
-            parsed.components.append(
-                ComponentSpec(
-                    kind="OSC6",
-                    refdes=refdes,
-                    nodes=[_normalize_net(item)[0] for item in parts[1:-1]],
-                    model="OSCILLOSCOPE",
-                )
-            )
-        elif kind == "X" and 4 <= len(parts) <= 66:
-            node_tokens, model, instance_parameters = _split_subcircuit_instance(
-                parts, subcircuits
-            )
-            nodes = [_normalize_net(item)[0] for item in node_tokens]
-            definition = subcircuits.get(model.lower())
-            if definition and len(nodes) != len(definition.pins):
-                parsed.unsupported.append(
-                    f"{line} [subcircuit {definition.name} expects "
-                    f"{len(definition.pins)} pins, received {len(nodes)}]"
-                )
-                continue
-            if definition and 2 <= len(nodes) <= 16:
-                parsed.components.append(
-                    ComponentSpec(
-                        kind="XSUBN",
-                        refdes=refdes,
-                        nodes=nodes,
-                        model=model,
-                        model_definition=subcircuit_library,
-                        parameters=instance_parameters,
-                    )
-                )
-            elif len(nodes) == 8 and model.upper() in {
-                "TIMER8", "LM555CN", "LM555", "NE555", "HE555",
-            }:
-                parsed.components.append(
-                    ComponentSpec(
-                        kind="TIMER8",
-                        # Multisim's native timer carrier is a U-device even
-                        # though the portable SPICE instance uses the X
-                        # prefix. Normalize XU1 -> U1 so the exported native
-                        # netlist retains the vendor macro instead of treating
-                        # it as an unresolved generic subcircuit.
-                        refdes=(
-                            refdes[1:]
-                            if refdes[:1].upper() == "X"
-                            and len(refdes) > 1
-                            else refdes
-                        ),
-                        nodes=nodes,
-                        model=model,
-                        parameters=instance_parameters,
-                    )
-                )
-            elif len(nodes) == 8 and model.upper() in {
-                "DFF8", "7474N", "7474", "74LS74N", "74LS74D",
-            }:
-                parsed.components.append(
-                    ComponentSpec(
-                        kind="DFF8",
-                        # Multisim's extracted 7474 section is a U-device;
-                        # normalize portable XU1 notation to native U1.
-                        refdes=(
-                            refdes[1:]
-                            if refdes[:1].upper() == "X"
-                            and len(refdes) > 1
-                            else refdes
-                        ),
-                        nodes=nodes,
-                        model=model,
-                        parameters=instance_parameters,
-                    )
-                )
-            elif len(nodes) == 16 and model.upper() in {
-                "CD4017", "CD4017B", "4017B", "4017B_5", "4017BD_5V",
-            }:
-                parsed.components.append(
-                    ComponentSpec(
-                        kind="CD4017",
-                        # Native CMOS carrier is a U-device even though the
-                        # portable SPICE instance carries the X prefix.
-                        refdes=(
-                            refdes[1:]
-                            if refdes[:1].upper() == "X"
-                            and len(refdes) > 1
-                            else refdes
-                        ),
-                        nodes=nodes,
-                        model=model,
-                        parameters=instance_parameters,
-                    )
-                )
-            elif len(nodes) == 5 and model.upper() in NATIVE_OPAMP_MODELS:
-                parsed.components.append(ComponentSpec(
-                    kind=model.upper(), refdes=refdes[1:] if refdes.upper().startswith("XU") else refdes,
-                    nodes=nodes, model=model, parameters=instance_parameters,
-                ))
-            elif len(nodes) == 4 and model.upper() == "HDR1X4":
-                # The native sample uses refdes J1.  Keep the portable
-                # netlist unambiguous by accepting XJ1 ... HDR1X4 and
-                # normalizing the leading X before emitting the native part.
-                parsed.components.append(
-                    ComponentSpec(
-                        kind="HDR1X4",
-                        refdes=(
-                            refdes[1:]
-                            if refdes[:2].upper() == "XJ"
-                            else refdes
-                        ),
-                        nodes=nodes,
-                        model=model,
-                        parameters=instance_parameters,
-                    )
-                )
-            elif len(nodes) == 5 and model.upper() in {
-                "OPAMP5",
-                "IDEALOPAMP",
-                "LM741",
-                "LM358",
-                "LM258",
-                "LM324M",
-            }:
-                parsed.components.append(
-                    ComponentSpec(
-                        kind="OPAMP5",
-                        refdes=refdes,
-                        nodes=nodes,
-                        model=model,
-                        parameters=instance_parameters,
-                    )
-                )
-            elif 2 <= len(nodes) <= 5:
-                parsed.components.append(
-                    ComponentSpec(
-                        kind=f"XSUB{len(nodes)}",
-                        refdes=refdes,
-                        nodes=nodes,
-                        model=model,
-                        model_definition=(
-                            subcircuit_library if definition else None
-                        ),
-                        parameters=instance_parameters,
-                    )
-                )
-            elif 6 <= len(nodes) <= 16:
-                parsed.components.append(
-                    ComponentSpec(
-                        kind="XSUBN",
-                        refdes=refdes,
-                        nodes=nodes,
-                        model=model,
-                        model_definition=(
-                            subcircuit_library if definition else None
-                        ),
-                        parameters=instance_parameters,
-                    )
-                )
-            else:
-                parsed.unsupported.append(line)
-        else:
-            parsed.unsupported.append(line)
-    parsed.grounded = any(
-        net == "0" for comp in parsed.components for net in comp.nodes
-    )
-    return parsed
-
-
-def _split_expression_arguments(value: str) -> list[str]:
-    """Split a function-style expression at top-level commas."""
-    arguments: list[str] = []
-    start = 0
-    depth = 0
-    for index, character in enumerate(value):
-        if character == "(":
-            depth += 1
-        elif character == ")":
-            depth -= 1
-            if depth < 0:
-                raise ValueError("unbalanced expression parentheses")
-        elif character == "," and depth == 0:
-            arguments.append(value[start:index].strip())
-            start = index + 1
-    if depth != 0:
-        raise ValueError("unbalanced expression parentheses")
-    arguments.append(value[start:].strip())
-    return arguments
-
-
-def _rewrite_ngspice_conditionals(text: str) -> str:
-    """Rewrite legacy ``if(condition,yes,no)`` expressions to ngspice ternaries."""
-
-    def rewrite(value: str) -> str:
-        rendered: list[str] = []
-        index = 0
-        while index < len(value):
-            candidate = value[index : index + 3].casefold()
-            previous = value[index - 1] if index else ""
-            if candidate == "if(" and not (
-                previous.isalnum() or previous in "_."
-            ):
-                open_index = index + 2
-                depth = 1
-                close_index = open_index + 1
-                while close_index < len(value) and depth:
-                    if value[close_index] == "(":
-                        depth += 1
-                    elif value[close_index] == ")":
-                        depth -= 1
-                    close_index += 1
-                if depth:
-                    raise ValueError("unbalanced conditional expression")
-                arguments = _split_expression_arguments(
-                    value[open_index + 1 : close_index - 1]
-                )
-                if len(arguments) != 3 or any(not argument for argument in arguments):
-                    raise ValueError(
-                        "ngspice conditional expressions require three arguments"
-                    )
-                condition, when_true, when_false = (
-                    rewrite(argument) for argument in arguments
-                )
-                rendered.append(
-                    f"({condition} ? {when_true} : {when_false})"
-                )
-                index = close_index
-                continue
-            rendered.append(value[index])
-            index += 1
-        return "".join(rendered)
-
-    lines: list[str] = []
-    for line in text.splitlines():
-        stripped = line.lstrip()
-        if stripped.startswith(("*", ";", "#")):
-            lines.append(line)
-        else:
-            lines.append(rewrite(line))
-    return "\n".join(lines)
-
-
-def _conditional_expression(
-    condition: str,
-    when_true: str,
-    when_false: str,
-    *,
-    ngspice_compatible: bool,
-) -> str:
-    if ngspice_compatible:
-        return f"({condition} ? {when_true} : {when_false})"
-    return f"if({condition},{when_true},{when_false})"
-
-
-_GROUND_ALIAS = re.compile(
-    r"(?<![A-Za-z0-9_])(?:gnd|ground)(?![A-Za-z0-9_])", re.IGNORECASE
-)
-
-
-def _canonicalize_ground_aliases(lines: Sequence[str]) -> list[str]:
-    """Map common ground aliases to SPICE node ``0`` for execution decks.
-
-    Multisim's command engine is stricter than the schematic importer: it
-    accepts a ground element in the generated diagram, but the sourced SPICE
-    deck must expose node ``0``. Keep subcircuit declarations and model
-    definitions untouched so an intentional local port/model named ``gnd`` is
-    not rewritten. The source netlist remains unchanged; this only affects the
-    backend execution copy and its audit evidence.
-    """
-    rendered: list[str] = []
-    subcircuit_depth = 0
-    for line in lines:
-        stripped = line.lstrip()
-        lowered = stripped.casefold()
-        if lowered.startswith(".subckt"):
-            subcircuit_depth += 1
-            rendered.append(line)
-            continue
-        if lowered.startswith(".ends"):
-            subcircuit_depth = max(0, subcircuit_depth - 1)
-            rendered.append(line)
-            continue
-        if (
-            not stripped
-            or stripped.startswith(("*", ";", "#"))
-            or lowered.startswith((".model", ".func"))
-            or subcircuit_depth
-        ):
-            rendered.append(line)
-            continue
-        rendered.append(_GROUND_ALIAS.sub("0", line))
-    return rendered
-
-
-def _model_body(kind: str) -> tuple[str, str]:
-    """Return ``(model_name, body)`` from a carrier's model template.
-
-    The body is a ``.subckt`` (analog macros such as TIMER8) or a ``.MODEL``
-    (XSPICE digital carriers such as DFF8) stored in a CiaCString/CiaCollString
-    slot of the extracted model template, with HTML entities from the XML.
-    """
-    model_item = _load_template(kind.lower() + "_model.xml")
-    for node in model_item.iter():
-        value = (node.get("String") or node.get("Value") or "")
-        stripped = value.removeprefix("&ASC").lstrip()
-        if re.match(r"\.subckt\b", stripped, re.I) or re.match(
-            r"\.model\b", stripped, re.I
-        ):
-            body = html.unescape(stripped).strip()
-            parts = body.split()
-            if len(parts) < 2:
-                raise ValueError(
-                    f"{kind} model template has an unnamed {parts[0] if parts else 'empty'} definition"
-                )
-            return parts[1], body
-    raise ValueError(f"{kind} model template contains no .subckt or .MODEL body")
-
-
-def _render_carrier_instance(
-    kind: str, refdes: str, nodes: list[str], embeds: dict[str, str]
-) -> tuple[str, tuple[str, str] | None]:
-    """Render one carrier instance line against its extracted templates.
-
-    Returns ``(instance_line, embed)`` where ``embed`` is an optional
-    ``(model_name, body)`` pair the caller must emit once per model name, or
-    ``None`` when the template carries its model inline (per-instance subckt).
-    Raises when the templates do not match the declared terminals, so a pack
-    defect surfaces instead of silently emitting a mis-wired instance.
-    """
-    definition = COMPONENT_DEFINITIONS[kind]
-    element_item = _load_template(definition.element_template)
-    template = element_item.find("./CiComponent//CiaSpiceTmpltExprt")
-    if template is None:
-        raise ValueError(f"{kind} element template has no SPICE template")
-    raw = (template.get("String") or "").removeprefix("&ASC")
-
-    stem = re.sub(r"[^A-Za-z0-9_]", "_", refdes) or "inst"
-    distinct_names: list[str] = []
-    # Carrier pin names may carry the active-low tilde (~1PR, ~1Q), which is
-    # part of the token: %t~1PR names the pin, and the conditional form
-    # (%t1D?%t:d%t;1D) falls back to an internal d<pin> node when unconnected.
-    for name in re.findall(r"%t([~A-Za-z0-9_][A-Za-z0-9_]*)", raw):
-        if name not in distinct_names:
-            distinct_names.append(name)
-    if len(distinct_names) != len(nodes):
-        raise ValueError(
-            f"{kind} template declares {len(distinct_names)} terminals "
-            f"({', '.join(distinct_names)}) but the instance provides {len(nodes)}"
-        )
-    mapping = dict(zip(distinct_names, nodes))
-
-    def sub_conditional(match: re.Match[str]) -> str:
-        return mapping[match.group(1)]
-
-    def sub_plain(match: re.Match[str]) -> str:
-        name = match.group(1)
-        if name not in mapping:
-            raise ValueError(
-                f"{kind} template references unknown terminal {name!r}"
-            )
-        return mapping[name]
-
-    out = re.sub(
-        r"%t([~A-Za-z0-9_][A-Za-z0-9_]*)\?%t:d%t;\1", sub_conditional, raw
-    )
-    out = re.sub(r"%t([~A-Za-z0-9_][A-Za-z0-9_]*)", sub_plain, out)
-    out = out.replace("%p", stem)
-
-    if "%m" not in out:
-        # Inline-model style (e.g. the rated 555 carries instance + .subckt in
-        # one string, with the subckt name parametrized by %p).
-        return out, None
-
-    model_name, body = _model_body(kind)
-    out = out.replace("%m", model_name)
-    return out, (model_name, body)
-
-
-def prepare_simulation_netlist(
-    text: str, *, ngspice_compatible: bool = False
-) -> str:
-    """Translate schematic A-device shorthand into executable XSPICE.
-
-    Multisim's historical expression dialect uses ``if(condition,yes,no)``;
-    ngspice's behavioral-source parser uses the equivalent C-style ternary
-    expression. Keep the Multisim spelling as the default and opt into the
-    ngspice form only from the ngspice backend.
-    """
-    text = expand_component_adapters(text)
-    if ngspice_compatible:
-        text = _rewrite_ngspice_conditionals(text)
-    logical_lines = _canonicalize_ground_aliases(_logical_netlist_lines(text))
-    existing_models: set[str] = set()
-    for line in logical_lines:
-        parts = line.split()
-        if len(parts) >= 2 and parts[0].lower() == ".model":
-            existing_models.add(parts[1].upper())
-
-    rendered: list[str] = []
-    required_models: dict[str, str] = {}
-    # Native-carrier model bodies (.subckt/.MODEL) referenced by rendered
-    # carrier instances, emitted once per model name at .end.
-    carrier_embeds: dict[str, str] = {}
-    for line in logical_lines:
-        parts = line.split()
-        if (
-            len(parts) >= 5
-            and not line.startswith(("*", ";"))
-            and parts[0][0].upper() == "X"
-            and re.fullmatch(r"XFG[A-Za-z0-9_.-]*", parts[0], re.IGNORECASE)
-            and parts[4].upper() in {"FGEN", "FUNCTION_GENERATOR", "XFG"}
-        ):
-            values = _parse_virtual_instrument_parameters(parts[5:])
-            positive, common, negative = parts[1:4]
-            settings = _generator_settings(values)
-            frequency = settings["frequency"]
-            amplitude = settings["amplitude"]
-            offset = settings["offset"]
-            wave = settings["wave"]
-            phase = f"2*pi*{frequency:g}*time"
-            if wave == "SINE":
-                expression = f"{offset:g}+{amplitude:g}*sin({phase})"
-            elif wave == "SQUARE":
-                period = 1.0 / frequency
-                pulse_width = period * settings["duty"] / 100.0
-                rise = settings["rise"]
-                low = offset - amplitude
-                high = offset + amplitude
-                stem = re.sub(r"[^A-Za-z0-9_]", "_", parts[0])
-                rendered.extend(
-                    (
-                        f"V__{stem}_P {positive} {common} "
-                        f"PULSE({low:g} {high:g} 0 {rise:g} {rise:g} {pulse_width:g} {period:g})",
-                        f"V__{stem}_N {negative} {common} "
-                        f"PULSE({-low:g} {-high:g} 0 {rise:g} {rise:g} {pulse_width:g} {period:g})",
-                    )
-                )
-                continue
-            elif wave == "TRIANGLE":
-                expression = (
-                    f"{offset:g}+{amplitude:g}*(2/pi)*asin(sin({phase}))"
-                )
-            else:
-                raise ValueError(
-                    f"{parts[0]} WAVE must be SINE, SQUARE, or TRIANGLE"
-                )
-            stem = re.sub(r"[^A-Za-z0-9_]", "_", parts[0])
-            rendered.extend(
-                (
-                    f"B__{stem}_P {positive} {common} V={{{expression}}}",
-                    f"B__{stem}_N {negative} {common} V={{-({expression})}}",
-                )
-            )
-            continue
-        if (
-            len(parts) >= 3
-            and not line.startswith(("*", ";"))
-            and parts[0][0].upper() == "X"
-            and parts[-1].upper() in _CARRIER_RENDER_ALIASES
-        ):
-            # Native carriers (TIMER8/DFF8/CD4017) are real Multisim database
-            # macros the command engine cannot resolve by name: an unrendered
-            # X-line makes the engine drop the instance, so a generated design
-            # simulates as if the part were absent. Render the carrier's own
-            # SPICE template instead: named tokens (%tGND ...) become the
-            # netlist nodes in terminal order, conditional tokens
-            # (%t1D?%t:d%t;1D) resolve to the connected net, %p becomes the
-            # instance stem, and the referenced model body (.subckt or .MODEL)
-            # is embedded once per model name.
-            kind = _CARRIER_RENDER_ALIASES[parts[-1].upper()]
-            nodes = parts[1:-1]
-            try:
-                instance, embed = _render_carrier_instance(
-                    kind, parts[0], nodes, carrier_embeds
-                )
-            except (FileNotFoundError, ValueError):
-                # Leave the line for the engine so the failure names the part,
-                # instead of silently emitting a different circuit.
-                rendered.append(line)
-                continue
-            if embed is not None:
-                carrier_embeds.setdefault(embed[0], embed[1])
-            rendered.append(instance)
-            continue
-        if (
-            len(parts) == 8
-            and not line.startswith(("*", ";"))
-            and parts[0][0].upper() == "X"
-            and re.fullmatch(r"XSC[A-Za-z0-9_.-]*", parts[0], re.IGNORECASE)
-            and parts[-1].upper() in {"OSC", "OSCILLOSCOPE", "XSC"}
-        ):
-            # Virtual instruments load the observed nodes in the editable
-            # Multisim design but are not electrical SPICE devices.
-            continue
-        if len(parts) >= 4 and not line.startswith(("*", ";")) and parts[0][0].upper() == "A":
-            alias = parts[-1].upper()
-            kind = DIGITAL_MODEL_KINDS.get(alias)
-            expected_ports = (
-                len(COMPONENT_DEFINITIONS[kind].port_templates) if kind else 0
-            )
-            nodes = parts[1:-1]
-            if kind and len(nodes) == expected_ports:
-                if kind in {
-                    "DNOT4", "DAND5", "DOR5", "DNAND5", "DNOR5", "DXOR5", "DXNOR5"
-                }:
-                    if kind == "DNOT4":
-                        input_a, output, high, low = nodes
-                        condition = f"V({input_a})>((V({high})+V({low}))/2)"
-                        expression = _conditional_expression(
-                            condition,
-                            f"V({low})",
-                            f"V({high})",
-                            ngspice_compatible=ngspice_compatible,
-                        )
-                    else:
-                        input_a, input_b, output, high, low = nodes
-                        threshold = f"((V({high})+V({low}))/2)"
-                        a_high = f"V({input_a})>{threshold}"
-                        b_high = f"V({input_b})>{threshold}"
-                        high_value = f"V({high})"
-                        low_value = f"V({low})"
-                        if kind == "DAND5":
-                            expression = _conditional_expression(
-                                a_high,
-                                _conditional_expression(
-                                    b_high,
-                                    high_value,
-                                    low_value,
-                                    ngspice_compatible=ngspice_compatible,
-                                ),
-                                low_value,
-                                ngspice_compatible=ngspice_compatible,
-                            )
-                        elif kind == "DNAND5":
-                            expression = _conditional_expression(
-                                a_high,
-                                _conditional_expression(
-                                    b_high,
-                                    low_value,
-                                    high_value,
-                                    ngspice_compatible=ngspice_compatible,
-                                ),
-                                high_value,
-                                ngspice_compatible=ngspice_compatible,
-                            )
-                        elif kind == "DOR5":
-                            expression = _conditional_expression(
-                                a_high,
-                                high_value,
-                                _conditional_expression(
-                                    b_high,
-                                    high_value,
-                                    low_value,
-                                    ngspice_compatible=ngspice_compatible,
-                                ),
-                                ngspice_compatible=ngspice_compatible,
-                            )
-                        elif kind == "DNOR5":
-                            expression = _conditional_expression(
-                                a_high,
-                                low_value,
-                                _conditional_expression(
-                                    b_high,
-                                    low_value,
-                                    high_value,
-                                    ngspice_compatible=ngspice_compatible,
-                                ),
-                                ngspice_compatible=ngspice_compatible,
-                            )
-                        elif kind == "DXOR5":
-                            expression = _conditional_expression(
-                                a_high,
-                                _conditional_expression(
-                                    b_high,
-                                    low_value,
-                                    high_value,
-                                    ngspice_compatible=ngspice_compatible,
-                                ),
-                                _conditional_expression(
-                                    b_high,
-                                    high_value,
-                                    low_value,
-                                    ngspice_compatible=ngspice_compatible,
-                                ),
-                                ngspice_compatible=ngspice_compatible,
-                            )
-                        else:
-                            expression = _conditional_expression(
-                                a_high,
-                                _conditional_expression(
-                                    b_high,
-                                    high_value,
-                                    low_value,
-                                    ngspice_compatible=ngspice_compatible,
-                                ),
-                                _conditional_expression(
-                                    b_high,
-                                    low_value,
-                                    high_value,
-                                    ngspice_compatible=ngspice_compatible,
-                                ),
-                                ngspice_compatible=ngspice_compatible,
-                            )
-                    line = f"B__{parts[0]} {output} {low} V={{{expression}}}"
-                elif kind == "DJK7":
-                    j, k, clk, set_node, reset, q, qbar = nodes
-                    stem = re.sub(r"[^A-Za-z0-9_]", "_", parts[0])
-                    digital_inputs = [
-                        f"d_{stem}_j", f"d_{stem}_k", f"d_{stem}_clk",
-                        f"d_{stem}_set", f"d_{stem}_reset",
-                    ]
-                    digital_outputs = [f"d_{stem}_q", f"d_{stem}_qbar"]
-                    line = "\n".join(
-                        (
-                            f"A__{stem}_ADC [{j} {k} {clk} {set_node} {reset}] "
-                            f"[{' '.join(digital_inputs)}] MCP_ADC",
-                            f"{parts[0]} {' '.join(digital_inputs + digital_outputs)} {alias}",
-                            f"A__{stem}_DAC [{' '.join(digital_outputs)}] [{q} {qbar}] MCP_DAC",
-                        )
-                    )
-                    if "MCP_ADC" not in existing_models:
-                        required_models["MCP_ADC"] = (
-                            "adc_bridge (in_low=2.5 in_high=2.5)"
-                        )
-                    if "MCP_DAC" not in existing_models:
-                        required_models["MCP_DAC"] = (
-                            "dac_bridge (out_low=0 out_high=5 out_undef=2.5)"
-                        )
-                if kind == "DJK7" and alias not in existing_models:
-                    required_models[alias] = DIGITAL_CODE_MODELS[alias]
-        if line.lower().startswith(".end") and not line.lower().startswith(".ends"):
-            rendered.extend(
-                f".model {name} {definition}"
-                for name, definition in sorted(required_models.items())
-            )
-            required_models.clear()
-            for name, body in sorted(carrier_embeds.items()):
-                rendered.append(f"* multisim-mcp: carrier model {name}")
-                rendered.append(body)
-            carrier_embeds.clear()
-        rendered.append(line)
-    if required_models:
-        rendered.extend(
-            f".model {name} {definition}"
-            for name, definition in sorted(required_models.items())
-        )
-    for name, body in sorted(carrier_embeds.items()):
-        rendered.append(f"* multisim-mcp: carrier model {name}")
-        rendered.append(body)
-    return "\n".join(rendered).rstrip() + "\n"
 
 
 def _find_main_diagram(root: ET.Element) -> tuple[ET.Element, ET.Element, ET.Element, ET.Element]:
@@ -2188,14 +218,15 @@ def _shift_pin_geometry(pin_item: ET.Element, dx: float, dy: float) -> None:
 
 def _make_variable_subcircuit_templates(
     pin_count: int,
+    templates: _BuildTemplates,
 ) -> tuple[ET.Element, ET.Element, list[ET.Element]]:
     """Create a rectangular native X-model carrier with 2–16 real pins."""
     if not 2 <= pin_count <= 16:
         raise ValueError("Variable subcircuit symbols require 2 to 16 pins")
     # The resistor-network carrier has a genuine 16-terminal X-model interface.
     # Multisim rejects merely appending ports to a fixed five-terminal X model.
-    element_item = _deepcopy(_load_template("xsub16_element.xml"))
-    symbol_item = _deepcopy(_load_template("sym_djk7.xml"))
+    element_item = templates.clone("xsub16_element.xml")
+    symbol_item = templates.clone("sym_djk7.xml")
     objects = symbol_item.find("./CIITSymbolComp/Objects")
     pin_items = [
         item for item in list(objects) if item.get("Class") == "CIITPinSymbolComp"
@@ -2238,7 +269,7 @@ def _make_variable_subcircuit_templates(
 
     available_ports: dict[str, ET.Element] = {}
     for port_index in range(1, 17):
-        candidate = _load_template(f"xsub16_port{port_index}.xml")
+        candidate = templates.clone(f"xsub16_port{port_index}.xml")
         name = candidate.find("./CiPort").get("LocalName", "").removeprefix("&ASC")
         available_ports[name] = candidate
     dynamic_ports: list[ET.Element] = []
@@ -2263,7 +294,7 @@ def _make_variable_subcircuit_templates(
         _shift_pin_geometry(pin_item, target_x - source_x, target_y - source_y)
         pin_name = f"P{index + 1}"
         terminal_name = XSUB16_TERMINAL_NAMES[index]
-        port_item = _deepcopy(available_ports[terminal_name])
+        port_item = available_ports[terminal_name]
         pin.set("PortID", port_item.get("CiID"))
         pin.set("PinName", _asc(pin_name))
         pin.set("PinNumber", _asc(str(index + 1)))
@@ -2277,14 +308,14 @@ def _make_variable_subcircuit_templates(
 
         dynamic_ports.append(port_item)
     for terminal_name in XSUB16_TERMINAL_NAMES[pin_count:]:
-        dynamic_ports.append(_deepcopy(available_ports[terminal_name]))
+        dynamic_ports.append(available_ports[terminal_name])
     return element_item, symbol_item, dynamic_ports
 
 
-def _make_coupling_templates() -> tuple[ET.Element, ET.Element]:
+def _make_coupling_templates(templates: _BuildTemplates) -> tuple[ET.Element, ET.Element]:
     """Create a visible, non-terminal K-coupling annotation component."""
-    element_item = _deepcopy(_load_template("r_element.xml"))
-    symbol_item = _deepcopy(_load_template("sym_r.xml"))
+    element_item = templates.clone("r_element.xml")
+    symbol_item = templates.clone("sym_r.xml")
     objects = symbol_item.find("./CIITSymbolComp/Objects")
     for item in list(objects):
         if item.get("Class") == "CIITPinSymbolComp":
@@ -2854,8 +885,9 @@ def _make_external_pin(
     x: float,
     y: float,
     ids: IdAllocator,
+    templates: _BuildTemplates,
 ) -> str:
-    pin_item = _deepcopy(_load_template("extpin.xml"))
+    pin_item = templates.clone("extpin.xml")
     _remap_subtree(pin_item, ids)
     pin = pin_item.find("./CODPinComp")
     pin.set("CenterX", f"{x:g}")
@@ -3317,19 +1349,16 @@ def _add_placeholder(refs: ET.Element, item: ET.Element) -> None:
     refs.append(_placeholder_for(item))
 
 
-def _wire_item(named: bool) -> ET.Element:
-    return _deepcopy(_load_template("wire_named.xml" if named else "wire.xml"))
-
-
 def _make_junction_pins(
     refs: ET.Element,
     x: float,
     y: float,
     count: int,
     ids: IdAllocator,
+    templates: _BuildTemplates,
 ) -> tuple[ET.Element, list[str]]:
     """Create a junction owner plus count member pins at the same point."""
-    owner_item = _deepcopy(_load_template("junction_owner.xml"))
+    owner_item = templates.clone("junction_owner.xml")
     _remap_subtree(owner_item, ids)
     owner = owner_item.find("./CODPinComp")
     owner.set("Transformer-M20", f"{x:g}")
@@ -3342,7 +1371,7 @@ def _make_junction_pins(
     _add_placeholder(refs, owner_item)
     member_ids: list[str] = []
     for _ in range(count):
-        member_item = _deepcopy(_load_template("junction_member.xml"))
+        member_item = templates.clone("junction_member.xml")
         _remap_subtree(member_item, ids)
         member = member_item.find("./CODPinComp")
         member.set("CenterX", f"{x:g}")
@@ -3822,6 +1851,7 @@ def _add_probes(
     net_wires: dict[str, list[list[tuple[float, float]]]],
     probe_nets: list[str],
     output_ms14: str,
+    templates: _BuildTemplates,
     net_pin_points: dict[str, list[tuple[float, float]]] | None = None,
     prefer_interior_nets: set[str] | None = None,
 ) -> list[dict[str, Any]]:
@@ -3884,9 +1914,9 @@ def _add_probes(
         if point is None:
             continue
 
-        element_item = _deepcopy(_load_template("probe_element.xml"))
-        symbol_item = _deepcopy(_load_template("probe_symbol.xml"))
-        instrument_item = _deepcopy(_load_template("probe_instrument.xml"))
+        element_item = templates.clone("probe_element.xml")
+        symbol_item = templates.clone("probe_symbol.xml")
+        instrument_item = templates.clone("probe_instrument.xml")
         _remap_subtree(element_item, ids)
         _remap_subtree(symbol_item, ids)
 
@@ -3949,72 +1979,25 @@ def _add_probes(
     return probes
 
 
-def _parse_virtual_instrument_parameters(parameters: list[str]) -> dict[str, str]:
-    values: dict[str, str] = {}
-    allowed = {"WAVE", "FREQ", "AMPLITUDE", "OFFSET", "DUTY", "RISE"}
-    for parameter in parameters:
-        if "=" not in parameter:
-            raise ValueError(
-                f"Virtual instrument parameter must use NAME=VALUE: {parameter!r}"
-            )
-        key, value = parameter.split("=", 1)
-        key = key.upper()
-        if key not in allowed or not value:
-            raise ValueError(f"Unsupported virtual instrument parameter: {parameter!r}")
-        values[key] = value
-    return values
-
-
-def _instrument_number(values: dict[str, str], key: str, default: str) -> float:
-    number, _ = parse_spice_value(values.get(key, default))
-    return number
-
-
-def _generator_settings(values: dict[str, str]) -> dict[str, Any]:
-    wave = values.get("WAVE", "SINE").upper()
-    if wave not in {"SINE", "SQUARE", "TRIANGLE"}:
-        raise ValueError("WAVE must be SINE, SQUARE, or TRIANGLE")
-    frequency = _instrument_number(values, "FREQ", "100")
-    amplitude = _instrument_number(values, "AMPLITUDE", "1")
-    offset = _instrument_number(values, "OFFSET", "0")
-    duty = _instrument_number(values, "DUTY", "50")
-    rise = _instrument_number(values, "RISE", "10n")
-    if frequency <= 0:
-        raise ValueError("FREQ must be greater than zero")
-    if amplitude < 0:
-        raise ValueError("AMPLITUDE must not be negative")
-    if not 0 < duty < 100:
-        raise ValueError("DUTY must be between 0 and 100")
-    if rise <= 0:
-        raise ValueError("RISE must be greater than zero")
-    return {
-        "wave": wave,
-        "frequency": frequency,
-        "amplitude": amplitude,
-        "offset": offset,
-        "duty": duty,
-        "rise": rise,
-    }
-
-
 def _add_virtual_instrument_state(
     root: ET.Element,
     spec: ComponentSpec,
     circuit_item: ET.Element,
+    templates: _BuildTemplates,
 ) -> None:
     """Register a native virtual instrument's front-panel state."""
     instruments_data = _find_by_tag(root, "InstrumentsData")
     if instruments_data is None:
         raise ValueError("The Multisim template has no InstrumentsData container")
     template_name = "xfg3_instrument.xml" if spec.kind == "XFG3" else "osc6_instrument.xml"
-    state = _deepcopy(_load_template(template_name))
+    state = templates.clone(template_name)
     circuit_name = str(circuit_item.get("LocalName") or "minimal")
     if circuit_name.startswith("&ASC"):
         circuit_name = circuit_name[4:]
     state.set("CompLongName", _asc(f"{spec.refdes}#1/{circuit_name}:"))
     if spec.kind == "XFG3":
-        values = _parse_virtual_instrument_parameters(spec.parameters)
-        settings_values = _generator_settings(values)
+        values = parse_virtual_instrument_parameters(spec.parameters)
+        settings_values = generator_settings(values)
         wave = settings_values["wave"]
         wave_modes = {"SINE": "0", "SQUARE": "1", "TRIANGLE": "2"}
         if wave not in wave_modes:
@@ -4246,6 +2229,7 @@ def build_schematic(
     _clear(circuit.find("./Components"))
 
     ids = IdAllocator()
+    templates = _BuildTemplates()
     _remap_subtree(circuit_item, ids)
 
     specs = list(parsed.components)
@@ -4295,7 +2279,7 @@ def build_schematic(
     def get_node(name: str) -> dict[str, Any]:
         if name not in node_records:
             template = "node_v0.xml" if name == "0" else "node_named.xml"
-            node_item = _deepcopy(_load_template(template))
+            node_item = templates.clone(template)
             _remap_subtree(node_item, ids)
             node = node_item.find("./CiNode")
             node.set("LocalName", _asc(name))
@@ -4313,18 +2297,17 @@ def build_schematic(
         port_model_cache = {}
         if spec.kind == "XSUBN":
             element_item, symbol_item, component_port_templates = (
-                _make_variable_subcircuit_templates(len(spec.nodes))
+                _make_variable_subcircuit_templates(len(spec.nodes), templates)
             )
         elif spec.kind == "K":
-            element_item, symbol_item = _make_coupling_templates()
+            element_item, symbol_item = _make_coupling_templates(templates)
             component_port_templates = []
         else:
             stem = voltage_source_stem(spec) if spec.kind == "V" else None
-            element_item = _deepcopy(_load_template(stem + "_element.xml" if stem else definition.element_template))
-            symbol_item = _deepcopy(_load_template("sym_" + stem + ".xml" if stem else definition.symbol_template))
-            component_port_templates = [
-                _load_template(name) for name in definition.port_templates
-            ] if stem is None else [_load_template(stem + f"_port{i}.xml") for i in (1, 2)]
+            element_item = templates.clone(stem + "_element.xml" if stem else definition.element_template)
+            symbol_item = templates.clone("sym_" + stem + ".xml" if stem else definition.symbol_template)
+            port_names = definition.port_templates if stem is None else (stem + "_port1.xml", stem + "_port2.xml")
+            component_port_templates = [templates.clone(name) for name in port_names]
         if spec.kind == "V":
             # Old packs stored the positive port in v_port1.xml; freshly
             # extracted packs sort by native pin number. Filenames are not
@@ -4362,7 +2345,7 @@ def build_schematic(
             or (spec.kind == "QNPN" and not spec.model_definition)
         ) and _template_available(native_model_file):
             if spec.kind not in native_models:
-                model_item = _deepcopy(_load_template(native_model_file))
+                model_item = templates.clone(native_model_file)
                 _remap_subtree(model_item, ids)
                 model_item.find("CiModel").set("Scope", circuit_item.get("CiID"))
                 native_models[spec.kind] = model_item
@@ -4479,7 +2462,7 @@ def build_schematic(
             )
         _configure_component_semantics(element_item, spec)
         if spec.kind in {"OSC6", "XFG3"}:
-            _add_virtual_instrument_state(root, spec, circuit_item)
+            _add_virtual_instrument_state(root, spec, circuit_item, templates)
 
         if ce_profile and spec.refdes in ce_profile["vertical"]:
             for key, value in {"M00":"0", "M01":"1", "M10":"-1", "M11":"0"}.items():
@@ -4571,9 +2554,8 @@ def build_schematic(
             for index, port_template in enumerate(component_port_templates)
         ]
 
-        for port_template, net_name in terminal_ports:
-            old_port_ciid = port_template.get("CiID")
-            port_item = _deepcopy(port_template)
+        for port_item, net_name in terminal_ports:
+            old_port_ciid = port_item.get("CiID")
             _remap_subtree(port_item, ids)
             port = port_item.find("./CiPort")
             port_id = port_item.get("CiID")
@@ -4709,11 +2691,11 @@ def build_schematic(
         node_record = node_records[name]
         for conn in conns:
             conn["extpin_id"] = _make_external_pin(
-                refs, conn["connector_id"], conn["x"], conn["y"], ids
+                refs, conn["connector_id"], conn["x"], conn["y"], ids, templates
             )
             _link_symbol_connector(conn["symbol"], conn["connector_id"], conn["extpin_id"])
 
-        node_text_item = _deepcopy(_load_template("nodetext.xml"))
+        node_text_item = templates.clone("nodetext.xml")
         _remap_subtree(node_text_item, ids)
         node_text = node_text_item.find("./CODNodeTextComp")
         mid_x = sum(c["x"] for c in conns) / len(conns) + 3
@@ -4723,7 +2705,7 @@ def build_schematic(
         _clear(node_text.find("./Links"))
 
         def add_wire(start: dict[str, Any], end: dict[str, Any], end_id: str) -> None:
-            wire_item = _wire_item(named=True)
+            wire_item = templates.clone("wire_named.xml")
             _remap_subtree(wire_item, ids)
             wire = wire_item.find("./CIITLinkComp")
             wire.set("Connect1", start["extpin_id"])
@@ -4777,7 +2759,7 @@ def build_schematic(
             occupied = [segment for paths in net_wires.values() for path in paths
                         for segment in zip(path, path[1:])]
             jx, jy = junction_point(conns, routing_obstacles, occupied)
-            owner_item, member_ids = _make_junction_pins(refs, jx, jy, len(conns), ids)
+            owner_item, member_ids = _make_junction_pins(refs, jx, jy, len(conns), ids, templates)
             objects.append(owner_item)
             for conn, member_id in zip(conns, member_ids):
                 add_wire(conn, {"x": jx, "y": jy}, member_id)
@@ -4794,9 +2776,9 @@ def build_schematic(
         ][-1:]
     else:
         probe_nets = [
-            _normalize_net(name)[0]
+            normalize_net(name)[0]
             for name in probe_nets
-            if _normalize_net(name)[0] != "0"
+            if normalize_net(name)[0] != "0"
         ]
     spec_kind_by_refdes = {spec.refdes.casefold(): spec.kind for spec in specs}
     prefer_interior_probe_nets = {
@@ -4817,6 +2799,7 @@ def build_schematic(
         net_wires,
         probe_nets,
         str(Path(output_path).with_suffix(".ms14")),
+        templates,
         net_pin_points,
         prefer_interior_probe_nets,
     )
@@ -4888,13 +2871,13 @@ def build_schematic(
             # dead circuit. Warn so the user reaches for the database part.
             try:
                 carrier_text = (
-                    _load_template("timer8_element.xml").find(
+                    templates.clone("timer8_element.xml").find(
                         "./CiComponent//CiaSpiceTmpltExprt"
                     ).get("String")
                     or ""
                 ) + "".join(
                     (node.get("String") or node.get("Value") or "")
-                    for node in _load_template("timer8_model.xml").iter()
+                    for node in templates.clone("timer8_model.xml").iter()
                 )
             except FileNotFoundError:
                 carrier_text = ""
@@ -5006,7 +2989,7 @@ def build_schematic(
     layout_validation = validate_schematic_geometry(
         placement_boxes,
         net_wires,
-        critical_nets=[_normalize_net(name)[0] for name in critical_nets or ()],
+        critical_nets=[normalize_net(name)[0] for name in critical_nets or ()],
         component_groups=parsed.instance_by_refdes,
         net_groups={
             net: sorted({parsed.instance_by_refdes.get(pin["refdes"], "(top)") for pin in pins})
@@ -5083,26 +3066,6 @@ def build_schematic(
             "probes": len(probes),
         },
     }
-
-
-# Component families whose absence makes the documented baseline workflows
-# impossible. Optional carriers remain a warning rather than a false failure.
-CORE_TEMPLATE_KINDS: Final = frozenset(
-    {
-        "R", "C", "L", "V", "I", "GND",
-        "D", "QNPN", "QPNP", "MNMOS", "MPMOS", "OPAMP5",
-        "DNOT4", "DAND5", "DOR5", "DNAND5", "DNOR5", "DXOR5", "DXNOR5", "DJK7",
-    }
-)
-
-
-def component_template_files(definition: ComponentDefinition) -> tuple[str, ...]:
-    """Return every template file one component family needs to build."""
-    return (
-        definition.element_template,
-        definition.symbol_template,
-        *definition.port_templates,
-    )
 
 
 def template_completeness(
