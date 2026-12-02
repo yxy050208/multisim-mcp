@@ -59,6 +59,19 @@ class DiscoveryCommandTest(unittest.TestCase):
                     self.assertEqual(out.getvalue(), "")
                     self.assertTrue(err.getvalue().startswith("capabilities: "))
 
+    def test_invalid_choices_keep_argparse_exit_and_stderr_in_json_mode(self) -> None:
+        for argv, option in (
+            (["--json", "doctor", "--lang", "invalid"], "--lang"),
+            (["capabilities", "--json", "--profile", "invalid"], "--profile"),
+        ):
+            with self.subTest(argv=argv):
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err), self.assertRaises(SystemExit) as caught:
+                    main(argv)
+                self.assertEqual(caught.exception.code, 2)
+                self.assertEqual(out.getvalue(), "")
+                self.assertIn(f"argument {option}: invalid choice", err.getvalue())
+
     def test_discovery_starts_without_the_workflow_handlers(self) -> None:
         # Use the same package as the parent, even under unittest discovery
         # from a source tree with another version installed in site-packages.
