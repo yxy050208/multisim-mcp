@@ -723,7 +723,9 @@ def _expanded_refdes(refdes: str, prefix: str) -> str:
     # Multisim normalizes names such as RXU1__DOM or RXU1DOM back to RXU1.
     # Keeping all alphabetic characters before the final numeric suffix makes
     # the generated reference stable across XML encode/open/export round-trips.
-    return f"{refdes[0]}{letters}{digits}{digest.zfill(6)}"
+    # Native ReportNetlist also canonicalizes the trailing number (X0, X01, ...).
+    number = (digits + digest.zfill(6)).lstrip("0") or "0"
+    return f"{refdes[0]}{letters}{number}"
 
 
 def _expanded_node(

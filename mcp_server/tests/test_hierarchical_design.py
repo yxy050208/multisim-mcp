@@ -48,6 +48,15 @@ class HierarchicalDesignTest(unittest.TestCase):
         service.simulate("multisim", SimulationRequest(design, "op"))
         self.assertEqual(simulate.call_args.args, (deck, "op"))
 
+    def test_flattened_references_survive_multisim_number_normalization(self):
+        from multisim_mcp.schematic_builder import parse_netlist
+        parsed = parse_netlist(circuit_design_to_spice(ladder()))
+        self.assertEqual(parsed.unsupported, [])
+        flattened = [c.refdes for c in parsed.components]
+        self.assertEqual(len(set(flattened)), 69)
+        for name in flattened:
+            self.assertNotRegex(name, r"[A-Za-z]0[0-9]+$")
+
     def test_reject_unresolved_references_bad_arity_and_cycles(self):
         design = ladder()
         x = design.components[-1]
