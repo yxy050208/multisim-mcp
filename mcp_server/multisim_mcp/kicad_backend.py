@@ -17,7 +17,8 @@ from xml.etree import ElementTree as ET
 from .eda_backend import BackendCapabilities, BackendDiagnostic, BackendExecution, SchematicRequest, SimulationRequest
 from .eda_core import Artifact, ArtifactSet, CircuitDesign, _derived_identifier
 from .kicad_schematic import KiCadProject
-from .kicad_symbols import LIBRARY, RECORDED_VERSIONS, SYMBOLS
+from .kicad_footprints import PATTERNS
+from .kicad_symbols import ICS, LIBRARY, RECORDED_VERSIONS, SYMBOLS
 
 
 def _cli_candidates():
@@ -74,6 +75,12 @@ def verify_native_netlist(project: KiCadProject, path: Path) -> dict:
     refs = Counter(c.get("ref") for c in components)
     if refs != Counter(project.components.keys()):
         problems.append("Missing, duplicate or unexpected component references")
+    for symbol in project.symbols.values():
+        if symbol.package:
+            pins = document.findall(f"libparts/libpart[@lib='{LIBRARY}'][@part='{symbol.name}']/pins/pin")
+            actual_pins = Counter((pin.get("num"), pin.get("name"), pin.get("type")) for pin in pins)
+            if actual_pins != Counter((pin.number, pin.name, pin.electrical) for pin in symbol.pins):
+                problems.append(f"{symbol.name}: native pin names, numbers or electrical types differ")
     for component in components:
         ref = component.get("ref")
         expected = project.components.get(ref)
@@ -85,6 +92,8 @@ def verify_native_netlist(project: KiCadProject, path: Path) -> dict:
                 or component.findtext("value") != expected["value"] or sheet is None
                 or sheet.get("names") != expected["source"].rsplit("/", 1)[0] + "/"):
             problems.append(f"{ref}: symbol, value or sheet path differs from {expected['source']}")
+        if component.findtext("footprint", "") != expected.get("footprint", ""):
+            problems.append(f"{ref}: footprint assignment differs from {expected['source']}")
     actual = {}
     for net in document.findall("nets/net"):
         name = net.get("name")
@@ -140,7 +149,17 @@ def _native_export(cli: Path, version: str, stage: Path, project: KiCadProject,
         violations = Counter(v["severity"] for s in erc["sheets"] for v in s["violations"])
         report["erc_violations"] = dict(violations)
         report["native_verified"] = report["topology"]["matched"] and not violations
-        run(["export", "bom", "--fields", "Reference,Value", "--labels", "Reference,Value"], "bom.csv")
+        packages = sorted({s.package for s in project.symbols.values() if s.package})
+        fields = "Reference,Value"
+        if packages:
+            fields += ",Footprint"
+            saved = stage.parent / "native.pretty"
+            subprocess.run([str(cli), "fp", "upgrade", "--force", "-o", str(saved),
+                            str(stage / "circuit-footprints.pretty")], check=True, capture_output=True,
+                           env=env, timeout=120)
+            report["footprint_pads"] = {package: PATTERNS[package].verify_resaved(saved / f"{package}.kicad_mod")
+                                        for package in packages}
+        run(["export", "bom", "--fields", fields, "--labels", fields], "bom.csv")
     if render_pdf:
         run(["export", "pdf"], "schematic.pdf")
     return report
@@ -158,9 +177,10 @@ class KiCadBackend:
             analyses=(), platforms=("windows", "linux", "macos"), requires_local_runtime=False,
             supports_editable_schematic=True, supports_vendor_models=False, supports_batch=True,
             engine_versions=RECORDED_VERSIONS, design_schema_versions=(1, 2),
-            features=("batch", "editable-schematic", "hierarchical-schematic", "native-netlist-readback"),
+            features=("batch", "editable-schematic", "hierarchical-schematic", "native-netlist-readback",
+                      "vector-bus", "project-footprints"),
             metadata={"cli_required_for": ["native verification", "PDF preview"],
-                      "symbol_kinds": sorted(SYMBOLS), "native_format": "20231120"},
+                      "symbol_kinds": sorted((*SYMBOLS, "IC")), "ic_models": sorted(ICS), "native_format": "20231120"},
         )
 
     def validate_design(self, design: CircuitDesign) -> tuple[BackendDiagnostic, ...]:
@@ -199,7 +219,7 @@ class KiCadBackend:
             stage = Path(temporary) / "project"
             stage.mkdir()
             project.write(stage)
-            files = {p.name for p in stage.iterdir()}
+            files = {p.relative_to(stage).as_posix() for p in stage.rglob("*") if p.is_file()}
             report = {"engine_version": None, "native_verified": False}
             if runtime:
                 report = _native_export(*runtime, stage, project, request.verify, request.render_image)
@@ -219,11 +239,13 @@ class KiCadBackend:
                 path = stage / name
                 mime = {".pdf": "application/pdf", ".json": "application/json", ".xml": "application/xml",
                         ".csv": "text/csv"}.get(path.suffix, "text/plain")
-                artifacts.append(Artifact(_derived_identifier(manifest_id, name), name,
-                                          "schematic" if path.suffix == ".kicad_sch" else "file",
+                kind = {".kicad_sch": "schematic", ".kicad_mod": "footprint"}.get(path.suffix, "file")
+                artifacts.append(Artifact(_derived_identifier(manifest_id, name), path.name, kind,
                                           str(destination / name), mime, path.stat().st_size,
                                           hashlib.sha256(path.read_bytes()).hexdigest()))
-                path.rename(publication / name)
+                target = publication / name
+                target.parent.mkdir(exist_ok=True, parents=True)
+                path.rename(target)
             manifest = ArtifactSet(manifest_id, request.design.design_id, self.backend_id, tuple(artifacts),
                                    {"output_directory": str(destination)})
             success = not request.verify or report["native_verified"]

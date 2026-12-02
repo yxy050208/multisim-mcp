@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "design_id": "shift-register-bus",
+  "title": "Eight-bit parallel link between shift registers",
+  "annotations": {"kicad_buses": ["DATA[0..7]"]},
+  "components": [
+    {"refdes": "U1", "kind": "IC", "model": "SN74HC595DWR",
+     "nodes": ["DATA1", "DATA2", "DATA3", "DATA4", "DATA5", "DATA6", "DATA7", "0", "cascade", "vcc", "sclk", "latch", "0", "serial", "DATA0", "vcc"]},
+    {"refdes": "U2", "kind": "IC", "model": "SN74HC165DBR",
+     "nodes": ["load", "rclk", "DATA4", "DATA5", "DATA6", "DATA7", "qbar", "0", "q", "cascade", "DATA0", "DATA1", "DATA2", "DATA3", "0", "vcc"]},
+    {"refdes": "V1", "kind": "V", "nodes": ["vcc", "0"], "value": "5", "annotations": {"kicad_power_source": true}},
+    {"refdes": "R1", "kind": "R", "nodes": ["sclk", "0"], "value": "10k"},
+    {"refdes": "R2", "kind": "R", "nodes": ["latch", "0"], "value": "10k"},
+    {"refdes": "R3", "kind": "R", "nodes": ["serial", "0"], "value": "10k"},
+    {"refdes": "R4", "kind": "R", "nodes": ["load", "vcc"], "value": "10k"},
+    {"refdes": "R5", "kind": "R", "nodes": ["rclk", "0"], "value": "10k"},
+    {"refdes": "R6", "kind": "R", "nodes": ["q", "0"], "value": "10k"},
+    {"refdes": "R7", "kind": "R", "nodes": ["qbar", "0"], "value": "10k"},
+    {"refdes": "C1", "kind": "C", "nodes": ["vcc", "0"], "value": "100n"},
+    {"refdes": "C2", "kind": "C", "nodes": ["vcc", "0"], "value": "100n"}
+  ]
+}
