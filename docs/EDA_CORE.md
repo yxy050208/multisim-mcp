@@ -1,5 +1,7 @@
 # EDA 核心与后端边界 / EDA Core and Backend Boundary
 
+[Hierarchical designs and backend compatibility](EDA_COMPATIBILITY.md)
+
 这是 2.0 路线中阶段 A 的第一批稳定接口。目标是让 MCP、DeepSeek Harness、
 未来的本地 API 和可视化工作台共享同一套工程对象与后端服务，而不是复制
 `server.py` 中的业务逻辑。

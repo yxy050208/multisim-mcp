@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,14 @@ from .eda_backend import (
     SchematicRequest,
     SimulationRequest,
 )
-from .eda_core import Artifact, ArtifactSet, CircuitDesign, _derived_identifier
+from .eda_core import (
+    DESIGN_SCHEMA_VERSIONS,
+    Artifact,
+    ArtifactSet,
+    CircuitDesign,
+    _derived_identifier,
+)
+from .spice_adapter import circuit_design_to_spice
 
 
 Executor = Callable[..., Mapping[str, Any]]
@@ -132,6 +140,15 @@ class MultisimBackend:
             supports_editable_schematic=True,
             supports_vendor_models=True,
             supports_batch=True,
+            engine_versions=("14.3",),
+            design_schema_versions=DESIGN_SCHEMA_VERSIONS,
+            features=(
+                "batch",
+                "editable-schematic",
+                "source-netlist",
+                "hierarchical-simulation",
+                "vendor-models",
+            ),
             metadata={
                 "adapter_schema_version": 1,
                 # Keep the execution surface explicit. A future NI adapter
@@ -141,6 +158,8 @@ class MultisimBackend:
                 "api_prog_id": "MultisimInterface.MultisimApp",
                 "api_runtime": "isolated-32-bit-com-worker",
                 "api_version_scope": "installed-version-capability-probe",
+                "engine_version_source": "validated-multisim-14.3-template-pack",
+                "version_profiles": ["14.0", "14.3"],
                 "authoritative_simulation_path": "command-engine",
                 "schematic_generation_path": "template-xml-ms14-codec",
                 "native_component_placement": False,
@@ -149,19 +168,35 @@ class MultisimBackend:
             },
         )
 
+    def capabilities_for_version(self, version: str) -> BackendCapabilities:
+        profile = self.discover_capabilities()
+        if version != "14.0":
+            return profile
+        return replace(
+            profile, engine_versions=("14.0",), design_schema_versions=(1,),
+            operations=("validate", "simulate"),
+            supports_editable_schematic=False, supports_vendor_models=False,
+            features=("batch", "source-netlist"),
+            metadata={
+                "api_family": profile.metadata["api_family"],
+                "authoritative_simulation_path": "command-engine",
+                "engine_version_source": "documented-14.0-command-engine",
+                "roundtrip_netlist": False,
+            },
+        )
+
     def validate_design(self, design: CircuitDesign) -> tuple[BackendDiagnostic, ...]:
         if not isinstance(design, CircuitDesign):
             raise ValueError("design must be CircuitDesign")
         diagnostics: list[BackendDiagnostic] = []
-        if design.source_netlist is None:
+        try:
+            circuit_design_to_spice(design)
+        except ValueError as exc:
             diagnostics.append(
                 BackendDiagnostic(
                     severity="error",
-                    code="source-netlist-required",
-                    message=(
-                        "The Multisim adapter requires source_netlist for "
-                        "dialect-faithful execution."
-                    ),
+                    code="multisim-compile-failed",
+                    message=str(exc),
                 )
             )
         if not design.components:
@@ -177,18 +212,10 @@ class MultisimBackend:
             )
         return tuple(diagnostics)
 
-    def _validated_netlist(self, design: CircuitDesign) -> str:
-        diagnostics = self.validate_design(design)
-        errors = [item.message for item in diagnostics if item.severity == "error"]
-        if errors:
-            raise ValueError("; ".join(errors))
-        assert design.source_netlist is not None
-        return design.source_netlist
-
     def create_schematic(self, request: SchematicRequest) -> BackendExecution:
         if not isinstance(request, SchematicRequest):
             raise ValueError("request must be SchematicRequest")
-        netlist = self._validated_netlist(request.design)
+        netlist = circuit_design_to_spice(request.design)
         root = _require_output_directory(request.output_directory)
         ms14 = root / f"{request.file_stem}.ms14"
         image = (
@@ -254,7 +281,7 @@ class MultisimBackend:
     def simulate(self, request: SimulationRequest) -> BackendExecution:
         if not isinstance(request, SimulationRequest):
             raise ValueError("request must be SimulationRequest")
-        netlist = self._validated_netlist(request.design)
+        netlist = circuit_design_to_spice(request.design)
         root = (
             _require_output_directory(request.output_directory)
             if request.output_directory is not None

@@ -10,6 +10,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,8 @@ from .eda_backend import (
     SchematicRequest,
     SimulationRequest,
 )
-from .eda_core import Artifact, ArtifactSet, CircuitDesign, _derived_identifier
+from .eda_core import DESIGN_SCHEMA_VERSIONS, Artifact, ArtifactSet, CircuitDesign, _derived_identifier
+from .spice_provenance import parse_solver_version
 from .safety import validate_analysis_commands, validate_spice_netlist
 from .schematic_builder import prepare_simulation_netlist
 from .spice_adapter import circuit_design_to_spice
@@ -286,6 +288,8 @@ class NgspiceBackend:
             supports_editable_schematic=False,
             supports_vendor_models=False,
             supports_batch=True,
+            design_schema_versions=DESIGN_SCHEMA_VERSIONS,
+            features=("batch", "hierarchical-simulation", "source-netlist"),
             metadata={
                 "adapter_schema_version": 1,
                 "runtime_available": resolved is not None,
@@ -294,6 +298,13 @@ class NgspiceBackend:
                 "raw_format": "spice3-ascii",
             },
         )
+
+    def capabilities_for_version(self, version: str) -> BackendCapabilities:
+        profile = self.discover_capabilities()
+        probe = self.probe_runtime()
+        banner = probe.get("version") if probe["available"] else None
+        observed, _ = parse_solver_version("ngspice", banner)
+        return replace(profile, engine_versions=(observed,) if observed else ())
 
     def probe_runtime(self, *, timeout: float = 5.0) -> dict[str, Any]:
         return probe_ngspice(

@@ -7,6 +7,7 @@ workbench, tests, and future simulation backends.
 
 from __future__ import annotations
 
+from graphlib import CycleError, TopologicalSorter
 import hashlib
 import math
 import re
@@ -16,6 +17,7 @@ from typing import Any, Final, Mapping
 
 
 EDA_SCHEMA_VERSION: Final = 1
+DESIGN_SCHEMA_VERSIONS: Final = (1, 2)
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _REFDES = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -113,10 +115,11 @@ def _expect_object(value: object, name: str) -> Mapping[str, Any]:
 
 
 def _check_schema(
-    value: Mapping[str, Any], name: str, allowed_fields: frozenset[str]
+    value: Mapping[str, Any], name: str, allowed_fields: frozenset[str],
+    versions: tuple[int, ...] = (EDA_SCHEMA_VERSION,),
 ) -> None:
-    if value.get("schema_version") != EDA_SCHEMA_VERSION:
-        raise ValueError(f"{name} schema_version must be {EDA_SCHEMA_VERSION}")
+    if type(value.get("schema_version")) is not int or value["schema_version"] not in versions:
+        raise ValueError(f"{name} schema_version must be one of {versions}")
     unknown = set(value) - allowed_fields
     if unknown:
         raise ValueError(f"{name} contains unknown fields: {sorted(unknown)}")
@@ -257,6 +260,84 @@ class ModelReference:
 
 
 @dataclass(frozen=True, slots=True)
+class CircuitModule:
+    """Reusable schematic scope with ordered external pins and local reference names."""
+
+    name: str
+    ports: tuple[str, ...]
+    components: tuple[CircuitComponent, ...]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "name", _require_identifier(self.name, "module.name"))
+        if not isinstance(self.ports, (tuple, list)) or not self.ports:
+            raise ValueError("module.ports must be a nonempty array")
+        ports = tuple(_require_identifier(port, "module port") for port in self.ports)
+        if "0" in ports:
+            raise ValueError("global ground cannot be a module port")
+        if _duplicates(p.casefold() for p in ports):
+            raise ValueError("duplicate module ports")
+        if not isinstance(self.components, (tuple, list)) or not self.components:
+            raise ValueError("module.components must be a nonempty array")
+        components = tuple(self.components)
+        if any(not isinstance(c, CircuitComponent) for c in components):
+            raise ValueError("module.components must contain CircuitComponent")
+        if _duplicates(c.refdes.casefold() for c in components):
+            raise ValueError("duplicate component refdes in module")
+        object.__setattr__(self, "ports", ports)
+        object.__setattr__(self, "components", components)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "ports": list(self.ports),
+            "components": [component.to_dict() for component in self.components],
+        }
+
+    @classmethod
+    def from_dict(cls, value: object) -> "CircuitModule":
+        data = _expect_object(value, "CircuitModule")
+        if set(data) != {"name", "ports", "components"}:
+            raise ValueError("CircuitModule expects name, ports and components")
+        if not isinstance(data["components"], (tuple, list)):
+            raise ValueError("module.components must be an array")
+        return cls(
+            name=data["name"],
+            ports=data["ports"],
+            components=tuple(CircuitComponent.from_dict(c) for c in data["components"]),
+        )
+
+
+def _validate_module_graph(
+    components: tuple[CircuitComponent, ...], modules: tuple[CircuitModule, ...]
+) -> None:
+    library = {m.name.casefold(): m for m in modules}
+    if len(library) != len(modules):
+        raise ValueError("duplicate circuit module name")
+
+    def dependencies(items: tuple[CircuitComponent, ...]) -> set[str]:
+        names: set[str] = set()
+        for item in items:
+            if item.kind.upper() != "X":
+                continue
+            name = (item.model or "").casefold()
+            if name not in library:
+                raise ValueError(f"{item.refdes}: undefined circuit module {item.model!r}")
+            if not item.refdes.upper().startswith("X") or item.value is not None or item.parameters:
+                raise ValueError(f"{item.refdes}: module instances require an X reference and ordered nodes")
+            if len(item.nodes) != len(library[name].ports):
+                raise ValueError(f"{item.refdes}: port count differs from module {item.model!r}")
+            names.add(name)
+        return names
+
+    dependencies(components)
+    graph = {key: dependencies(module.components) for key, module in library.items()}
+    try:
+        TopologicalSorter(graph).prepare()
+    except CycleError as exc:
+        raise ValueError(f"recursive circuit module dependency: {exc.args[1]}") from exc
+
+
+@dataclass(frozen=True, slots=True)
 class CircuitDesign:
     """Versioned circuit input shared by every transport and EDA backend."""
 
@@ -270,12 +351,21 @@ class CircuitDesign:
     source_netlist: str | None = None
     revision: int = 0
     schema_version: int = EDA_SCHEMA_VERSION
+    modules: tuple[CircuitModule, ...] = ()
 
     def __post_init__(self) -> None:
-        if self.schema_version != EDA_SCHEMA_VERSION:
-            raise ValueError(
-                f"CircuitDesign schema_version must be {EDA_SCHEMA_VERSION}"
-            )
+        if type(self.schema_version) is not int or self.schema_version not in DESIGN_SCHEMA_VERSIONS:
+            raise ValueError(f"CircuitDesign schema_version must be one of {DESIGN_SCHEMA_VERSIONS}")
+        if not isinstance(self.modules, (list, tuple)) or any(
+            not isinstance(module, CircuitModule) for module in self.modules
+        ):
+            raise ValueError("CircuitDesign.modules must contain CircuitModule")
+        modules = tuple(self.modules)
+        if self.schema_version == 1 and modules:
+            raise ValueError("circuit modules require design schema_version 2")
+        if self.schema_version == 2 and (not modules or self.source_netlist is not None):
+            raise ValueError("design schema_version 2 requires structured modules and no source_netlist")
+        object.__setattr__(self, "modules", modules)
         if isinstance(self.revision, bool) or not isinstance(self.revision, int):
             raise ValueError("CircuitDesign.revision must be an integer")
         if self.revision < 0:
@@ -287,6 +377,8 @@ class CircuitDesign:
         components = tuple(self.components)
         if any(not isinstance(item, CircuitComponent) for item in components):
             raise ValueError("CircuitDesign.components must contain CircuitComponent")
+        if self.schema_version == 2:
+            _validate_module_graph(components, modules)
         duplicate_refs = _duplicates(item.refdes.lower() for item in components)
         if duplicate_refs:
             raise ValueError(f"duplicate component refdes: {sorted(duplicate_refs)}")
@@ -346,6 +438,7 @@ class CircuitDesign:
             "model_references": [item.to_dict() for item in self.model_references],
             "annotations": _thaw_json(self.annotations),
             "source_netlist": self.source_netlist,
+            **({"modules": [m.to_dict() for m in self.modules]} if self.schema_version == 2 else {}),
         }
 
     @classmethod
@@ -366,11 +459,15 @@ class CircuitDesign:
                     "model_references",
                     "annotations",
                     "source_netlist",
-                }
+                } | ({"modules"} if data.get("schema_version") == 2 else set())
             ),
+            versions=DESIGN_SCHEMA_VERSIONS,
         )
         raw_components = data.get("components", [])
         raw_nets = data.get("nets", [])
+        raw_modules = data.get("modules", [])
+        if not isinstance(raw_modules, (tuple, list)):
+            raise ValueError("CircuitDesign.modules must be an array")
         raw_models = data.get("model_references", [])
         if not isinstance(raw_components, (list, tuple)):
             raise ValueError("CircuitDesign.components must be an array")
@@ -389,6 +486,7 @@ class CircuitDesign:
             model_references=tuple(ModelReference.from_dict(item) for item in raw_models),
             annotations=_expect_object(data.get("annotations", {}), "annotations"),
             source_netlist=data.get("source_netlist"),
+            modules=tuple(CircuitModule.from_dict(m) for m in raw_modules),
         )
 
 
@@ -712,6 +810,8 @@ __all__ = [
     "Artifact",
     "ArtifactSet",
     "CircuitComponent",
+    "CircuitModule",
+    "DESIGN_SCHEMA_VERSIONS",
     "CircuitDesign",
     "DesignPatch",
     "JsonScalar",

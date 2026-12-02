@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from multisim_mcp import server
 from multisim_mcp.backend_selection import EXPERIMENT_BACKEND_ENV
+from tests.test_hierarchical_design import ladder
 from multisim_mcp.eda_backend import SimulationRequest
 from multisim_mcp.ngspice_backend import NgspiceBackend, resolve_ngspice_executable
 from multisim_mcp.spice_adapter import circuit_design_from_spice
@@ -27,6 +28,25 @@ C1 out 0 1u
 
 @unittest.skipUnless(NGSPICE_AVAILABLE, "ngspice is not installed")
 class RealNgspiceTest(unittest.TestCase):
+    def test_two_level_18_port_ladder_via_public_tools(self) -> None:
+        import re
+        banner = NgspiceBackend().probe_runtime()["version"]
+        version = re.search(r"(?i)ngspice[- ]+(\d+(?:\.\d+)*)", banner).group(1)
+        status = server.runtime_status(backend_requirements={
+            "backend_id": "ngspice", "operation": "simulate", "analysis": "op",
+            "engine_version": version, "design_schema_version": 2,
+            "required_features": ["hierarchical-simulation"],
+        })
+        self.assertEqual(status["backend_selection"]["selected"]["backend_id"], "ngspice")
+        with tempfile.TemporaryDirectory() as tmp:
+            result = server.run_spice_netlist(ladder().to_dict(), "op", output_dir=tmp, backend="ngspice", engine_version=version)
+            self.assertTrue(result["success"], result)
+            parsed = parse_raw(result["raw"])
+            voltages = dict(zip((s.lower() for s in parsed["columns"]), parsed["rows"][0]))
+            for i in range(1, 34):
+                self.assertAlmostEqual(voltages[f"v(n{i})"], 10 * (34 - i) / 34, places=5)
+            print(f"ngspice {version}: all 33 ladder node voltages verified")
+
     def test_real_backend_emits_parseable_bounded_artifacts(self) -> None:
         backend = NgspiceBackend()
         probe = backend.probe_runtime()

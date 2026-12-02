@@ -150,25 +150,15 @@ class EdaBackendTest(unittest.TestCase):
         self.assertEqual(simulation_call["unsafe_commands"], False)
         self.assertEqual(simulation.to_dict()["schema_version"], 1)
 
-    def test_multisim_adapter_exposes_source_compiler_boundary(self) -> None:
+    def test_multisim_adapter_reports_structured_compiler_errors(self) -> None:
         design = CircuitDesign(
-            design_id="structured-only",
-            title="Structured design",
-            components=(CircuitComponent("R1", "R", ("a", "0"), value="1k"),),
+            design_id="bad-structured", title="Missing resistor value",
+            components=(CircuitComponent("R1", "R", ("a", "0")),),
         )
-        backend = MultisimBackend(lambda *args, **kwargs: {}, lambda *args, **kwargs: {})
-        diagnostics = backend.validate_design(design)
-        self.assertEqual(diagnostics[0].severity, "error")
-        self.assertEqual(diagnostics[0].code, "source-netlist-required")
-        with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaisesRegex(ValueError, "requires source_netlist"):
-                backend.simulate(
-                    SimulationRequest(
-                        design=design,
-                        commands="op",
-                        output_directory=tmp,
-                    )
-                )
+        backend = MultisimBackend(lambda *a, **kw: {}, lambda *a, **kw: {})
+        self.assertEqual(backend.validate_design(design)[0].code, "multisim-compile-failed")
+        with self.assertRaisesRegex(ValueError, "requires a value"):
+            backend.simulate(SimulationRequest(design=design, commands="op"))
 
     def test_simulation_can_keep_backend_managed_artifacts_without_publication(self) -> None:
         calls: dict[str, object] = {}
