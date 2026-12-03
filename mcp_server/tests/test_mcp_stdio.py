@@ -21,7 +21,7 @@ from multisim_mcp.tool_profiles import PROFILE_TOOL_NAMES, TOOL_PROFILE_ENV
 
 class McpStdioSmokeTest(unittest.IsolatedAsyncioTestCase):
     async def test_exports_editable_kicad_project_over_stdio(self):
-        from tests.test_hierarchical_design import ladder
+        from multisim_mcp.conformance import load_ladder
 
         environment = get_default_environment()
         environment["PYTHONPATH"] = os.pathsep.join(p for p in sys.path if p)
@@ -31,7 +31,7 @@ class McpStdioSmokeTest(unittest.IsolatedAsyncioTestCase):
             path = Path(tmp) / "project"
             async with Client(stdio_client(params), mode="2026-07-28") as session:
                 response = await session.call_tool("export_kicad_schematic", {
-                    "design": ladder().to_dict(), "output_dir": str(path), "verify": False,
+                    "design": load_ladder().to_dict(), "output_dir": str(path), "verify": False,
                 })
             self.assertFalse(response.is_error)
             output = response.structured_content

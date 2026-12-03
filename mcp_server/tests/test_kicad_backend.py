@@ -22,7 +22,7 @@ from multisim_mcp.kicad_schematic import KiCadProject
 from multisim_mcp.kicad_footprints import PATTERNS
 from multisim_mcp.ngspice_backend import resolve_ngspice_executable
 from multisim_mcp.safety import validate_spice_netlist
-from tests.test_hierarchical_design import ladder
+from multisim_mcp.conformance import load_ladder
 
 
 def analog_fixture():
@@ -88,7 +88,7 @@ class KiCadContractTest(unittest.TestCase):
         backend = KiCadBackend()
         with TemporaryDirectory() as tmp, patch("multisim_mcp.kicad_backend.resolve_kicad_cli") as cli:
             target = Path(tmp) / "first"
-            design = ladder()
+            design = load_ladder()
             options = {"verify": False, "render_image": False}
             first = backend.create_schematic(request(design, target, **options))
             second = backend.create_schematic(request(design, Path(tmp) / "second", **options))
@@ -130,7 +130,7 @@ class KiCadContractTest(unittest.TestCase):
                 KiCadProject(good, name)
 
     def test_repeated_modules_have_local_nets_and_ordered_physical_pins(self):
-        project = KiCadProject(ladder(), "ladder")
+        project = KiCadProject(load_ladder(), "ladder")
         internal = {net: pins for net, pins in project.nets.items() if net.endswith("/middle")}
         self.assertEqual(len(internal), 34)
         self.assertEqual(len(set.union(*internal.values())), 68)
@@ -185,7 +185,7 @@ class KiCadContractTest(unittest.TestCase):
         backend = KiCadBackend()
         with TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=2) as workers:
             target = Path(tmp) / "project"
-            req = request(ladder(), target, verify=False, render_image=False)
+            req = request(load_ladder(), target, verify=False, render_image=False)
             outcomes = [workers.submit(backend.create_schematic, req) for _ in range(2)]
             completed = [job.result() for job in outcomes if job.exception() is None]
             self.assertEqual(len(completed), 1)
@@ -202,7 +202,7 @@ class KiCadNativeTest(unittest.TestCase):
             raise unittest.SkipTest(str(exc)) from exc
 
     def test_native_netlist_erc_bom_and_sheet_scopes(self):
-        for design, counts in ((analog_fixture(), (1, 8, 5, 17)), (ladder(), (37, 69, 69, 138))):
+        for design, counts in ((analog_fixture(), (1, 8, 5, 17)), (load_ladder(), (37, 69, 69, 138))):
             with self.subTest(design=design.design_id), TemporaryDirectory() as tmp:
                 target = Path(tmp) / "project"
                 result = KiCadBackend(self.version).create_schematic(request(design, target))
@@ -320,7 +320,7 @@ class KiCadNativeTest(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             project = Path(tmp) / "project"
             deck = Path(tmp) / "ladder.cir"
-            KiCadBackend().create_schematic(request(ladder(), project, verify=False, render_image=False))
+            KiCadBackend().create_schematic(request(load_ladder(), project, verify=False, render_image=False))
             executable, _ = resolve_kicad_cli(self.version)
             subprocess.run([str(executable), "sch", "export", "netlist", "--format", "spice", "-o", str(deck),
                             str(project / "ladder.kicad_sch")], capture_output=True, check=True, timeout=60,

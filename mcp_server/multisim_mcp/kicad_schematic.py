@@ -38,6 +38,12 @@ class Terminal:
     owner: str
 
 
+def project_uuid(design_id: str, *parts: object) -> str:
+    """Stable KiCad item identity shared by the writer and native readback."""
+    key = json.dumps(["multisim-mcp/kicad", design_id, *parts], ensure_ascii=False)
+    return str(uuid5(NAMESPACE_URL, key))
+
+
 def _at(x: int, y: int, angle: int = 0) -> str:
     return f"(at {mm(x)} {mm(y)} {angle})"
 
@@ -121,8 +127,7 @@ class KiCadProject:
                                    for name in self.labels[key]}
 
     def uid(self, *parts: object) -> str:
-        key = json.dumps(["multisim-mcp/kicad", self.design.design_id, *parts], ensure_ascii=False)
-        return str(uuid5(NAMESPACE_URL, key))
+        return project_uuid(self.design.design_id, *parts)
 
     def _visit(self, scope: str, path: str, source_path: str, ports: dict[str, str]) -> int:
         self._pages += 1
