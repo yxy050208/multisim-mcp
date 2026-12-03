@@ -67,6 +67,8 @@ class Symbol:
                        else '(pin_names (offset 0) hide) (pin_numbers hide)')
         footprint = f'{LIBRARY}:{self.package}' if self.package else ""
         ref_y, value_y = (26.67, 24.13) if self.package else (6.35, 3.81)
+        if self.simulation_only:
+            ref_y, value_y = 10.16, 7.62
         return (
             f'(symbol {quote(name)} {pin_display}'
             f' {self.assembly_flags}\n'

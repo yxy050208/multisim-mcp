@@ -327,7 +327,7 @@ class KiCadProject:
                     symbol, value = symbol_value(part)
                     used_symbols[symbol.name] = symbol
                     y = row_y + 4
-                    field_y = y - 6
+                    field_y = y - (8 if symbol.simulation_only else 6)
                     if symbol.package and len(symbol.pins) > 2:
                         pin_extent = max(abs(pin.y) for pin in symbol.pins)
                         y = row_y + pin_extent + 6
