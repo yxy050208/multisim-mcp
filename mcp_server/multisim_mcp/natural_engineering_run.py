@@ -7,13 +7,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .engineering_task_contract import normalize_task_result, finalize_task_result
-
 from .natural_engineering import parse_natural_request
-from .native_analog_acceptance import evaluate_rc
-from .native_project_run import run_native_project
-from .native_netlist_validation import validate_native_project_netlist
-from .schematic_builder import build_schematic
-from .component_compat import detect_multisim_version, load_manifest_for_version, require_verified_mappings
 
 
 def _write(path: Path, value: Any) -> None:
@@ -34,6 +28,12 @@ def run_natural_engineering(text: str, output: str, *, execute: bool = False,
     if not execute:
         return normalize_task_result({'success': True, 'mode': 'preview', 'output_dir': str(root), 'proposal': proposal,
                 'simulation_started': False, 'verification_status': 'unverified'})
+    from .component_compat import detect_multisim_version, load_manifest_for_version, require_verified_mappings
+    from .native_analog_acceptance import evaluate_rc
+    from .native_netlist_validation import validate_native_project_netlist
+    from .native_project_run import run_native_project
+    from .schematic_builder import build_schematic
+
     root.mkdir(parents=True, exist_ok=False)
     result: dict[str, Any] = {'success': False, 'mode': 'execute', 'output_dir': str(root),
                               'verification_status': 'failed', 'proposal': proposal, 'candidates': []}

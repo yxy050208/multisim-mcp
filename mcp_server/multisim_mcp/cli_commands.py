@@ -88,7 +88,6 @@ from multisim_mcp.provider_config import (
     read_provider_config,
     write_provider_config,
 )
-from multisim_mcp.project_inspection import inspect_project
 from multisim_mcp.spice_adapter import circuit_design_from_spice
 from multisim_mcp.workbench_api import serve_workbench_api
 from multisim_mcp.workbench_app import serve_workbench_app
@@ -940,115 +939,9 @@ def _run_evaluate_design_patch(args: argparse.Namespace) -> dict[str, Any]:
     )
 
 
-def _run_inspect_project(args: argparse.Namespace) -> dict[str, Any]:
-    """Build the bounded, read-only project snapshot used by future UIs."""
-    result = inspect_project(
-        args.root,
-        verify=not args.no_verify,
-        max_entries=args.max_entries,
-        max_depth=args.max_depth,
-    )
-    result["command"] = "inspect-project"
-    result["success"] = result["summary"]["invalid_count"] == 0
-    return result
-
-
 def run_workflow_command(
     args: argparse.Namespace, json_output: bool, parser: argparse.ArgumentParser
 ) -> int:
-    if args.command == "natural-engineering":
-        try:
-            from .natural_engineering_run import run_natural_engineering
-            text = args.text
-            if args.input:
-                input_path = Path(args.input).expanduser().resolve()
-                if not input_path.is_file() or input_path.stat().st_size > 16000:
-                    raise ValueError("input must be a UTF-8 file no larger than 16 KB")
-                text = input_path.read_text(encoding="utf-8-sig")
-            if args.planner == "model":
-                from .model_engineering_run import run_model_engineering
-                result = run_model_engineering(text, args.output, execute=args.execute,
-                    provider_config_path=args.provider_config, provider=args.provider,
-                    timeout=args.model_timeout if args.model_timeout is not None else 60.0)
-            else:
-                if args.provider_config is not None or args.provider is not None or args.model_timeout is not None:
-                    raise ValueError("model options require --planner model")
-                result = run_natural_engineering(text, args.output, execute=args.execute)
-        except (OSError, RuntimeError, TypeError, ValueError) as exc:
-            result = _cli_error("natural-engineering", exc)
-            print(json.dumps(result, ensure_ascii=True, indent=2) if json_output else str(exc))
-            return 2
-        if json_output or result['mode'] == 'preview':
-            print(json.dumps(result, ensure_ascii=True, indent=2))
-        else:
-            print(result['verification_status'])
-            print(result['report'])
-        return 0 if result['success'] else 1
-    if args.command == "native-project-run":
-        try:
-            from .native_project_run import run_native_project
-            request_path = Path(args.request).expanduser().resolve()
-            if not request_path.is_file() or request_path.stat().st_size > 2_000_000:
-                raise ValueError("request must be a JSON file no larger than 2 MB")
-            request = json.loads(request_path.read_text(encoding="utf-8-sig"))
-            parameters = {}
-            for item in args.component_values:
-                refdes, separator, value = item.partition("=")
-                if not separator or refdes.casefold() in {key.casefold() for key in parameters}:
-                    raise ValueError("--set requires unique REF=VALUE pairs")
-                parameters[refdes] = value
-            result = run_native_project(
-                request, args.source, args.output, parameters=parameters, execute=args.execute,
-            )
-        except (OSError, RuntimeError, TypeError, ValueError) as exc:
-            result = _cli_error("native-project-run", exc)
-            if json_output:
-                print(json.dumps(result, ensure_ascii=True, indent=2))
-            else:
-                print(str(exc), file=sys.stderr)
-            return 2
-        if json_output:
-            print(json.dumps(result, ensure_ascii=True, indent=2))
-        else:
-            print(f"{result['mode']}: {result.get('status', 'ready')}")
-            print(result["output_dir"])
-        return 0 if result["success"] else 1
-    if args.command == "inspect-project":
-        try:
-            result = _run_inspect_project(args)
-        except (OSError, RuntimeError, ValueError) as exc:
-            if json_output:
-                print(
-                    json.dumps(
-                        {
-                            **_cli_error("inspect-project", exc),
-                        },
-                        ensure_ascii=False,
-                        indent=2,
-                    )
-                )
-            else:
-                print(f"inspect-project: {exc}", file=sys.stderr)
-            return 2
-        if json_output:
-            print(json.dumps(result, ensure_ascii=False, indent=2))
-        else:
-            summary = result["summary"]
-            limits = result["limits"]
-            print(
-                f"{summary['manifest_count']} manifests, "
-                f"{summary['verified_count']} verified, "
-                f"{summary['invalid_count']} invalid"
-            )
-            if limits["truncated"]:
-                print("snapshot truncated by limits")
-            for entry in result["entries"]:
-                print(
-                    f"{entry['path']}\t"
-                    f"{entry.get('directory_kind', 'invalid')}\t"
-                    f"{entry.get('state', entry['integrity_status'])}"
-                )
-        return 0 if result["success"] else 1
     if args.command == "workbench-api":
         try:
             serve_workbench_api(

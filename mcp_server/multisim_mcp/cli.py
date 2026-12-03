@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any, Sequence
 
-from multisim_mcp import __version__, cli_capabilities, cli_doctor, cli_experiments
+from multisim_mcp import __version__, cli_capabilities, cli_doctor, cli_experiments, cli_projects
 from multisim_mcp.cli_common import SCHEMA_VERSION, _cli_error, _load_module
 # Retain the Python diagnostics interface exposed by earlier CLI versions.
 from multisim_mcp.cli_doctor import (
@@ -284,58 +284,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     cli_capabilities.register_parser(subparsers)
 
-    natural = subparsers.add_parser("natural-engineering", help="plan or execute a bounded natural-language RC design")
-    source = natural.add_mutually_exclusive_group(required=True)
-    source.add_argument("--text", help="natural-language RC requirements")
-    source.add_argument("--input", help="UTF-8 text file containing requirements")
-    natural.add_argument("--output", required=True, help="new evidence directory")
-    natural.add_argument("--execute", action="store_true", help="generate native projects, simulate and select component values")
-    natural.add_argument("--planner", choices=("rules", "model"), default="rules", help="use local rules or a configured model with original-requirement verification")
-    natural.add_argument("--provider-config", help="model provider configuration file; requires --planner model")
-    natural.add_argument("--provider", help="configured model provider ID; default is the active provider")
-    natural.add_argument("--model-timeout", type=float, help="model request timeout in seconds, maximum 120; default 60")
-    natural.add_argument("--json", dest="json_command", action="store_true")
-
-    native_project = subparsers.add_parser(
-        "native-project-run", help="preview or execute an engineering request on a new .ms14 copy",
-    )
-    native_project.add_argument("--request", required=True, help="structured engineering request JSON")
-    native_project.add_argument("--source", required=True, help="existing .ms14 file")
-    native_project.add_argument("--output", required=True, help="new evidence directory")
-    native_project.add_argument("--set", dest="component_values", action="append", default=[], metavar="REF=VALUE")
-    native_project.add_argument("--execute", action="store_true", help="run Multisim; default is read-only preview")
-    native_project.add_argument("--json", dest="json_command", action="store_true")
+    cli_projects.register_engineering_parsers(subparsers)
 
     cli_doctor.register_parser(subparsers)
 
-    inspect = subparsers.add_parser(
-        "inspect-project",
-        help="build a bounded read-only snapshot of manifest-backed project folders",
-    )
-    inspect.add_argument("--root", required=True, help="project/workspace directory")
-    inspect.add_argument(
-        "--max-entries",
-        type=int,
-        default=256,
-        help="maximum manifest entries to inspect (default: 256)",
-    )
-    inspect.add_argument(
-        "--max-depth",
-        type=int,
-        default=5,
-        help="maximum child-directory depth (default: 5)",
-    )
-    inspect.add_argument(
-        "--no-verify",
-        action="store_true",
-        help="load manifests without hashing their referenced artifacts",
-    )
-    inspect.add_argument(
-        "--json",
-        dest="json_command",
-        action="store_true",
-        help="emit a stable JSON result envelope",
-    )
+    cli_projects.register_inspection_parser(subparsers)
 
     cli_experiments.register_waveform_parsers(subparsers)
 
@@ -1272,6 +1225,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cli_capabilities.run(args, json_output)
     if args.command == "doctor":
         return cli_doctor.run(args, json_output)
+    project_command = cli_projects.COMMANDS.get(args.command)
+    if project_command is not None:
+        return project_command(args, json_output)
     if args.command in cli_experiments.COMMANDS:
         return cli_experiments.run(args, json_output)
     if args.command == "config":

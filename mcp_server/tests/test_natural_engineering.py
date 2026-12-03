@@ -9,7 +9,7 @@ from multisim_mcp.natural_engineering_run import run_natural_engineering
 
 class NaturalEngineeringTest(unittest.TestCase):
     def setUp(self):
-        detected = patch('multisim_mcp.natural_engineering_run.detect_multisim_version', return_value='14.3')
+        detected = patch('multisim_mcp.component_compat.detect_multisim_version', return_value='14.3')
         detected.start()
         self.addCleanup(detected.stop)
         no_worker = patch('multisim_mcp.com_worker_client.MultisimWorkerProcess._start_locked',
@@ -73,7 +73,7 @@ class NaturalEngineeringTest(unittest.TestCase):
             self.assertFalse(result['simulation_started'])
 
     def test_failed_native_execution_keeps_failed_evidence(self):
-        with tempfile.TemporaryDirectory() as tmp, patch('multisim_mcp.natural_engineering_run.build_schematic') as build:
+        with tempfile.TemporaryDirectory() as tmp, patch('multisim_mcp.schematic_builder.build_schematic') as build:
             build.side_effect = RuntimeError('template mapping unavailable')
             root = Path(tmp) / 'new'
             result = run_natural_engineering('1kHz RC低通自动选值', str(root), execute=True)
@@ -84,11 +84,11 @@ class NaturalEngineeringTest(unittest.TestCase):
 
     def test_met_reference_but_missed_target_is_not_accepted(self):
         with tempfile.TemporaryDirectory() as tmp, \
-             patch('multisim_mcp.natural_engineering_run.build_schematic') as build, \
+             patch('multisim_mcp.schematic_builder.build_schematic') as build, \
              patch('multisim_mcp.multisim_client.Ms14Codec') as codec, \
-             patch('multisim_mcp.natural_engineering_run.run_native_project') as run, \
-             patch('multisim_mcp.natural_engineering_run.validate_native_project_netlist', return_value={'ok': True}), \
-             patch('multisim_mcp.natural_engineering_run.evaluate_rc') as measure:
+             patch('multisim_mcp.native_project_run.run_native_project') as run, \
+             patch('multisim_mcp.native_netlist_validation.validate_native_project_netlist', return_value={'ok': True}), \
+             patch('multisim_mcp.native_analog_acceptance.evaluate_rc') as measure:
             build.return_value = {'unsupported': [], 'layout_validation': {'status': 'pass'}, 'probes': [{}, {}]}
             def fake_run(request, source, output, **kwargs):
                 Path(output).mkdir()
