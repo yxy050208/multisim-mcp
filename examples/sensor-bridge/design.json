@@ -1,0 +1,39 @@
+{
+  "schema_version": 2,
+  "design_id": "resistive-sensor-bridge",
+  "title": "Loaded 350 ohm sensor bridge",
+  "components": [
+    {"refdes": "V1", "kind": "V", "nodes": ["exc", "0"], "value": "5"},
+    {"refdes": "XREF", "kind": "X", "nodes": ["exc", "ref_mid", "0"], "model": "reference_arm"},
+    {"refdes": "XGAUGE", "kind": "X", "nodes": ["exc", "sense_mid", "0"], "model": "sensor_arm"},
+    {"refdes": "XREAD", "kind": "X", "nodes": ["ref_mid", "sense_mid", "adc_p", "adc_n"], "model": "readout"}
+  ],
+  "modules": [
+    {
+      "name": "reference_arm",
+      "ports": ["high", "mid", "low"],
+      "components": [
+        {"refdes": "R1", "kind": "R", "nodes": ["high", "mid"], "value": "350"},
+        {"refdes": "R2", "kind": "R", "nodes": ["mid", "low"], "value": "350"}
+      ]
+    },
+    {
+      "name": "sensor_arm",
+      "ports": ["high", "mid", "low"],
+      "components": [
+        {"refdes": "R1", "kind": "R", "nodes": ["high", "mid"], "value": "353.5"},
+        {"refdes": "R2", "kind": "R", "nodes": ["mid", "low"], "value": "350"}
+      ]
+    },
+    {
+      "name": "readout",
+      "ports": ["p", "n", "out_p", "out_n"],
+      "components": [
+        {"refdes": "R1", "kind": "R", "nodes": ["p", "out_p"], "value": "1k"},
+        {"refdes": "R2", "kind": "R", "nodes": ["n", "out_n"], "value": "1k"},
+        {"refdes": "R3", "kind": "R", "nodes": ["out_p", "out_n"], "value": "100k"},
+        {"refdes": "C1", "kind": "C", "nodes": ["out_p", "out_n"], "value": "100n"}
+      ]
+    }
+  ]
+}

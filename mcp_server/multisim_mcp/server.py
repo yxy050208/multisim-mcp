@@ -179,6 +179,7 @@ from multisim_mcp.com_worker_client import (
 from multisim_mcp.multisim_client import Ms14Codec
 from multisim_mcp.multisim_backend import MultisimBackend
 from multisim_mcp.ngspice_backend import NgspiceBackend, cancellable_process_runner
+from multisim_mcp.gnucap_backend import GnucapBackend
 from multisim_mcp.kicad_backend import KiCadBackend
 from multisim_mcp import component_placement
 from multisim_mcp.backend_selection import (
@@ -2231,7 +2232,7 @@ def run_spice_netlist(
     backend: str = "multisim",
     engine_version: str | None = None,
 ) -> dict:
-    """Simulate a SPICE string or a serialized CircuitDesign on Multisim or ngspice.
+    """Simulate SPICE or a CircuitDesign on Multisim/ngspice, or a structured linear design on GNUCAP (op).
 
     The default path rejects scripting, shell escapes, file commands, and
     arbitrary command sourcing. Unrestricted engine commands require both the
@@ -2691,7 +2692,9 @@ def _eda_application_service(*, kicad_version: str | None = None) -> EdaApplicat
             MultisimBackend(_create_schematic_impl, _run_spice_netlist_impl),
             NgspiceBackend(),
             KiCadBackend(kicad_version),
-        ]
+            GnucapBackend(),
+        ],
+        fallback_backends=("gnucap",),
     )
 
 

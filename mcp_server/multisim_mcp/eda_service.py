@@ -35,8 +35,9 @@ class BackendCompatibilityError(ValueError):
 class EdaApplicationService:
     """Register EDA backends and validate all cross-boundary dispatch results."""
 
-    def __init__(self, backends: Iterable[EdaBackend] = ()) -> None:
+    def __init__(self, backends: Iterable[EdaBackend] = (), *, fallback_backends: Iterable[str] = ()) -> None:
         self._backends: dict[str, EdaBackend] = {}
+        self._fallback_backends = frozenset(fallback_backends)
         for backend in backends:
             self.register_backend(backend)
 
@@ -75,7 +76,9 @@ class EdaApplicationService:
     ) -> Iterator[tuple[str, BackendCapabilities | None, tuple[BackendDiagnostic, ...]]]:
         if not isinstance(request, BackendCompatibilityRequest):
             raise ValueError("request must be BackendCompatibilityRequest")
-        ids = (request.backend_id,) if request.backend_id else self.backend_ids()
+        ids = (request.backend_id,) if request.backend_id else sorted(
+            self._backends, key=lambda key: (key in self._fallback_backends, key)
+        )
         for backend_id in ids:
             if backend_id not in self._backends:
                 yield backend_id, None, (BackendDiagnostic(
@@ -96,7 +99,7 @@ class EdaApplicationService:
         return self._compatibility_diagnostics(self._profile(backend_id, request), request)
 
     def negotiate(self, request: BackendCompatibilityRequest) -> BackendCapabilities:
-        """Select the first matching profile in stable identifier order."""
+        """Select by stable identifier within each priority group."""
         failures = {}
         for backend_id, profile, issues in self._candidates(request):
             if profile is not None and not issues:

@@ -238,6 +238,17 @@ jobs:
           path: |
             ${{ runner.temp }}/ladder/report.json
             ${{ runner.temp }}/ladder/native/netlist.xml
+      - name: Verify the sensor bridge and its fault cases
+        run: xvfb-run -a python examples/sensor-bridge/verify.py kicad "$RUNNER_TEMP/bridge"
+      - name: Upload the bridge report and native measurements
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bridge-kicad-${{ matrix.series }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/bridge/bridge.json
+            ${{ runner.temp }}/bridge/*/netlist.xml
       - name: Check the routed shift-register board and simulate its native netlist
         working-directory: examples/kicad/shift-register-board
         run: |
@@ -298,8 +309,62 @@ jobs:
             ${{ runner.temp }}/ladder/report.json
             ${{ runner.temp }}/ladder/native/result.raw
 
+      - name: Verify the sensor bridge and its fault cases
+        run: python examples/sensor-bridge/verify.py ngspice "$RUNNER_TEMP/bridge"
+      - name: Upload the bridge report and native measurements
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bridge-ngspice-${{ matrix.os }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/bridge/bridge.json
+            ${{ runner.temp }}/bridge/*/op/result.raw
+            ${{ runner.temp }}/bridge/*/ac/result.raw
+
+  linux-gnucap:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.10"
+      - name: Install GNUCAP with its distribution plugins
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --install-recommends gnucap
+          python -m pip install ./mcp_server
+      - name: Verify linear devices and the shared hierarchy
+        run: |
+          python -m unittest discover -s mcp_server/tests -t mcp_server -p test_gnucap_backend.py -v
+          python -m multisim_mcp.conformance run gnucap "$RUNNER_TEMP/ladder"
+      - name: Upload the native operating-point table
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ladder-gnucap-${{ matrix.os }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/ladder/report.json
+            ${{ runner.temp }}/ladder/native/gnucap-op-*/operating-point.out
+      - name: Verify the sensor bridge and its fault cases
+        run: python examples/sensor-bridge/verify.py gnucap "$RUNNER_TEMP/bridge"
+      - name: Upload the bridge report and native measurements
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bridge-gnucap-${{ matrix.os }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/bridge/bridge.json
+            ${{ runner.temp }}/bridge/*/op/gnucap-op-*/operating-point.out
+
   ladder-conformance:
-    needs: [linux-kicad, linux-ngspice]
+    needs: [linux-kicad, linux-ngspice, linux-gnucap]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -310,10 +375,17 @@ jobs:
         with:
           pattern: ladder-*
           path: ${{ runner.temp }}/evidence
-      - name: Compare all four native runs against the same input
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bridge-*
+          path: ${{ runner.temp }}/evidence
+      - name: Replay and compare all ladder and sensor bridge evidence
         run: |
-          python -m pip install --no-deps ./mcp_server
+          python -m pip install ./mcp_server
           cd "$RUNNER_TEMP/evidence"
           python -m multisim_mcp.conformance check \
             ladder-ngspice-ubuntu-22.04/report.json ladder-ngspice-ubuntu-24.04/report.json \
+            ladder-gnucap-ubuntu-22.04/report.json ladder-gnucap-ubuntu-24.04/report.json \
             ladder-kicad-9.0/report.json ladder-kicad-10.0/report.json
+          python "$GITHUB_WORKSPACE/examples/sensor-bridge/compare.py" \
+            bridge-{ngspice,gnucap}-ubuntu-{22.04,24.04}/bridge.json bridge-kicad-{9.0,10.0}/bridge.json
