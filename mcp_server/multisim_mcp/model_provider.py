@@ -20,12 +20,12 @@ from types import MappingProxyType
 from typing import Any, Callable, Final, Mapping, Protocol, Sequence, runtime_checkable
 from urllib.parse import urlsplit
 
+from .command_defaults import MAX_MESSAGE_CHARS
 from .provider_config import validate_provider, validate_provider_config
 
 MODEL_RUNTIME_SCHEMA_VERSION = 1
 MAX_REQUEST_BYTES: Final = 1_048_576
 MAX_RESPONSE_BYTES: Final = 2_097_152
-MAX_MESSAGE_CHARS: Final = 262_144
 MAX_MESSAGES: Final = 256
 MAX_TOOLS: Final = 128
 MAX_TOOL_SCHEMA_BYTES: Final = 65_536

@@ -23,9 +23,11 @@ ngspice 47 验证了分压器的 3 V 输出和层次电路的 33 个节点。Mul
 
 ### 2 · 拆命令入口
 
-CLI 的 `doctor` 和 `capabilities` 已各自接管参数注册、输出和退出码。主入口保留原命令顺序，选中其余工作流后才加载 `cli_commands.py`。在同一台 Windows 主机上，顶层帮助加载的项目模块从 88 个降到 7 个，能力查询从 88 个降到 26 个。
+CLI 的 `doctor` 和 `capabilities` 已各自接管参数注册、输出和退出码。主入口保留原命令顺序。首次拆分时，在同一台 Windows 主机上，顶层帮助加载的项目模块从 88 个降到 7 个，能力查询从 88 个降到 26 个。
 
 拆分前后比对了全部 33 个子命令的参数和帮助，以及 41 组调用的退出码、标准输出与标准错误。`doctor` 启动独立 worker，JSON 中的 `runtime.worker_pid` 随进程变化。持续回归覆盖中英文输出、严格模式、JSON 参数位置、错误输出和按需导入。[入口兼容性测试](../mcp_server/tests/test_cli_discovery.py)
+
+实验命令 `course-demo`、`behavioral-reference` 和 `execute-handoff` 已独立。准备课程实验包时，当前 Windows 测例加载的项目模块从 91 个降为 10 个，校验交接文件时从 91 个降为 11 个。拆分前后对照了 43 组命令行调用。ngspice 47 的五路波形通过全部 12 项判据，Multisim 14.3 交接样例的两处电压和电源电流均通过工作点校验。[命令回归](../mcp_server/tests/test_cli_experiments.py) · [ngspice 实验回归](../mcp_server/tests/test_real_ngspice.py)
 
 ### 3 · 补 Multisim 版本证据
 
@@ -45,7 +47,7 @@ CLI 的 `doctor` 和 `capabilities` 已各自接管参数注册、输出和退�
 
 在电阻链上，Multisim 和 ngspice 按节点名、单位及既有容差对照 33 个工作点，KiCad 按层次路径和物理引脚对照 69 个器件的连接。第四后端沿用同一条电路。仿真后端先通过工作点数值对照，制图后端先通过原生连接回读，均需对超出能力的请求返回可测试的原因。[接口](EDA_CORE.md) · [兼容矩阵](EDA_COMPATIBILITY.md)
 
-第 2 项下一步拆分实验命令，再整理工程导出命令。每批沿用现有参数与输出契约，CLI 和 MCP 继续共用 `EdaApplicationService`。有授权宿主时第 3 项可以并行，第 4 项可直接使用现有 KiCad Linux 矩阵和数字仿真器。第 5 项复用第 1 项拆出的仿真边界和第 4 项的数字样例。后续芯片、混合信号电路和 PCB 封装按引脚、时序和布局要求逐项加入，每项提供一个通过的例子和一个能被检出的错误。公开布局工作覆盖样板、连通性与几何检查。[开源范围](OPEN_SOURCE_SCOPE.md)
+第 2 项下一批整理工程导出命令。每批沿用现有参数与输出契约，CLI 和 MCP 继续共用 `EdaApplicationService`。有授权宿主时第 3 项可以并行，第 4 项可直接使用现有 KiCad Linux 矩阵和数字仿真器。第 5 项复用第 1 项拆出的仿真边界和第 4 项的数字样例。后续芯片、混合信号电路和 PCB 封装按引脚、时序和布局要求逐项加入，每项提供一个通过的例子和一个能被检出的错误。公开布局工作覆盖样板、连通性与几何检查。[开源范围](OPEN_SOURCE_SCOPE.md)
 
 ## 如何判断进展
 
