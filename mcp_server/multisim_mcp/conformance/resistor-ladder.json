@@ -1,0 +1,43 @@
+{
+  "schema_version": 2,
+  "design_id": "ladder",
+  "title": "Nested resistor ladder",
+  "components": [
+    {"refdes": "V1", "kind": "V", "nodes": ["vin", "0"], "value": "10"},
+    {"refdes": "XA", "kind": "X", "nodes": ["vin", "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9", "n10", "n11", "n12", "n13", "n14", "n15", "n16", "n17"], "model": "bank"},
+    {"refdes": "XB", "kind": "X", "nodes": ["n17", "n18", "n19", "n20", "n21", "n22", "n23", "n24", "n25", "n26", "n27", "n28", "n29", "n30", "n31", "n32", "n33", "0"], "model": "BANK"}
+  ],
+  "modules": [
+    {
+      "name": "bank",
+      "ports": ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10", "p11", "p12", "p13", "p14", "p15", "p16", "p17"],
+      "components": [
+        {"refdes": "X0", "kind": "X", "nodes": ["p0", "p1"], "model": "cell"},
+        {"refdes": "X1", "kind": "X", "nodes": ["p1", "p2"], "model": "cell"},
+        {"refdes": "X2", "kind": "X", "nodes": ["p2", "p3"], "model": "cell"},
+        {"refdes": "X3", "kind": "X", "nodes": ["p3", "p4"], "model": "cell"},
+        {"refdes": "X4", "kind": "X", "nodes": ["p4", "p5"], "model": "cell"},
+        {"refdes": "X5", "kind": "X", "nodes": ["p5", "p6"], "model": "cell"},
+        {"refdes": "X6", "kind": "X", "nodes": ["p6", "p7"], "model": "cell"},
+        {"refdes": "X7", "kind": "X", "nodes": ["p7", "p8"], "model": "cell"},
+        {"refdes": "X8", "kind": "X", "nodes": ["p8", "p9"], "model": "cell"},
+        {"refdes": "X9", "kind": "X", "nodes": ["p9", "p10"], "model": "cell"},
+        {"refdes": "X10", "kind": "X", "nodes": ["p10", "p11"], "model": "cell"},
+        {"refdes": "X11", "kind": "X", "nodes": ["p11", "p12"], "model": "cell"},
+        {"refdes": "X12", "kind": "X", "nodes": ["p12", "p13"], "model": "cell"},
+        {"refdes": "X13", "kind": "X", "nodes": ["p13", "p14"], "model": "cell"},
+        {"refdes": "X14", "kind": "X", "nodes": ["p14", "p15"], "model": "cell"},
+        {"refdes": "X15", "kind": "X", "nodes": ["p15", "p16"], "model": "cell"},
+        {"refdes": "X16", "kind": "X", "nodes": ["p16", "p17"], "model": "cell"}
+      ]
+    },
+    {
+      "name": "cell",
+      "ports": ["a", "b"],
+      "components": [
+        {"refdes": "R1", "kind": "R", "nodes": ["a", "middle"], "value": "1k"},
+        {"refdes": "R2", "kind": "R", "nodes": ["middle", "b"], "value": "1k"}
+      ]
+    }
+  ]
+}

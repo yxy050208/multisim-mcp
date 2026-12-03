@@ -48,6 +48,7 @@ namespaces = false
 multisim_mcp = [
     "templates/*.json",
     "compatibility/*.json",
+    "conformance/resistor-ladder.json",
     "harness_skills/manifest.json",
     "harness_skills/*/SKILL.md",
 ]

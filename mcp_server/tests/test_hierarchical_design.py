@@ -4,37 +4,18 @@ from dataclasses import replace
 import unittest
 from unittest.mock import Mock
 
+from multisim_mcp.conformance import load_ladder
 from multisim_mcp.eda_backend import BackendCompatibilityRequest, SimulationRequest
-from multisim_mcp.eda_core import CircuitComponent, CircuitDesign, CircuitModule
+from multisim_mcp.eda_core import CircuitComponent, CircuitDesign
 from multisim_mcp.eda_service import EdaApplicationService
 from multisim_mcp.multisim_backend import MultisimBackend
 from multisim_mcp.ngspice_backend import NgspiceBackend
 from multisim_mcp.spice_adapter import circuit_design_to_spice
 
 
-def ladder() -> CircuitDesign:
-    # Two independent 17-section ladders. Local middle nets and R1/R2 recur in every section.
-    c = CircuitComponent
-    cell = CircuitModule("cell", ("a", "b"), (
-        c("R1", "R", ("a", "middle"), value="1k"),
-        c("R2", "R", ("middle", "b"), value="1k"),
-    ))
-    pins = tuple(f"p{i}" for i in range(18))
-    bank = CircuitModule("bank", pins, tuple(
-        c(f"X{i}", "X", pins[i:i + 2], model="cell") for i in range(17)
-    ))
-    nodes = ("vin", *(f"n{i}" for i in range(1, 34)), "0")
-    return CircuitDesign(
-        "ladder", "Nested resistor ladder", schema_version=2, modules=(bank, cell),
-        components=(c("V1", "V", ("vin", "0"), value="10"),
-                    c("XA", "X", nodes[:18], model="bank"),
-                    c("XB", "X", nodes[17:], model="BANK")),
-    )
-
-
 class HierarchicalDesignTest(unittest.TestCase):
     def test_nested_scopes_preserve_pin_order_and_shared_deck(self):
-        design = ladder()
+        design = load_ladder()
         self.assertEqual(CircuitDesign.from_dict(design.to_dict()), design)
         deck = circuit_design_to_spice(design)
         self.assertEqual(deck.casefold().count(".subckt"), 2)
@@ -50,7 +31,7 @@ class HierarchicalDesignTest(unittest.TestCase):
 
     def test_flattened_references_survive_multisim_number_normalization(self):
         from multisim_mcp.schematic_builder import parse_netlist
-        parsed = parse_netlist(circuit_design_to_spice(ladder()))
+        parsed = parse_netlist(circuit_design_to_spice(load_ladder()))
         self.assertEqual(parsed.unsupported, [])
         flattened = [c.refdes for c in parsed.components]
         self.assertEqual(len(set(flattened)), 69)
@@ -63,7 +44,7 @@ class HierarchicalDesignTest(unittest.TestCase):
             self.assertNotRegex(name, r"[A-Za-z]0[0-9]+$")
 
     def test_reject_unresolved_references_bad_arity_and_cycles(self):
-        design = ladder()
+        design = load_ladder()
         x = design.components[-1]
         for changes, message in (({"model": "absent"}, "undefined"), ({"nodes": ("0",)}, "port count")):
             with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, message):
@@ -83,7 +64,7 @@ class HierarchicalDesignTest(unittest.TestCase):
         with patch.object(server, "client") as client, patch.object(server, "_run_spice_netlist_impl") as run:
             client.connect.return_value = {"version": "Multisim 14.0"}
             with self.assertRaisesRegex(ValueError, "installed Multisim version"):
-                server.run_spice_netlist(ladder().to_dict(), "op", engine_version="14.3")
+                server.run_spice_netlist(load_ladder().to_dict(), "op", engine_version="14.3")
             run.assert_not_called()
 
     def test_real_profiles_do_not_borrow_version_evidence(self):
