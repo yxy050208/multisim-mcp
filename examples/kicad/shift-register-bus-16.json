@@ -1,0 +1,44 @@
+{
+  "schema_version": 2,
+  "design_id": "shift-register-bus-16",
+  "title": "Sixteen-bit shift register link across hierarchical sheets",
+  "annotations": {
+    "kicad_buses": ["DATA[0..15]"],
+    "kicad_sheet_buses": {"WriteBank": ["DATA[0..15]"], "ReadBank": ["DATA[0..15]"]}
+  },
+  "components": [
+    {"refdes": "XWRITE", "kind": "X", "nodes": ["serial", "sclk", "latch", "DATA0", "DATA1", "DATA2", "DATA3", "DATA4", "DATA5", "DATA6", "DATA7", "DATA8", "DATA9", "DATA10", "DATA11", "DATA12", "DATA13", "DATA14", "DATA15", "vcc", "tail"], "model": "WriteBank"},
+    {"refdes": "XREAD", "kind": "X", "nodes": ["DATA0", "DATA1", "DATA2", "DATA3", "DATA4", "DATA5", "DATA6", "DATA7", "DATA8", "DATA9", "DATA10", "DATA11", "DATA12", "DATA13", "DATA14", "DATA15", "rclk", "load", "q", "qbar", "vcc", "tail", "qbar_low"], "model": "ReadBank"},
+    {"refdes": "V1", "kind": "V", "nodes": ["vcc", "0"], "value": "4.5", "annotations": {"kicad_power_source": true}},
+    {"refdes": "R1", "kind": "R", "nodes": ["sclk", "0"], "value": "10k"},
+    {"refdes": "R2", "kind": "R", "nodes": ["latch", "0"], "value": "10k"},
+    {"refdes": "R3", "kind": "R", "nodes": ["serial", "0"], "value": "10k"},
+    {"refdes": "R4", "kind": "R", "nodes": ["load", "vcc"], "value": "10k"},
+    {"refdes": "R5", "kind": "R", "nodes": ["rclk", "0"], "value": "10k"},
+    {"refdes": "R6", "kind": "R", "nodes": ["q", "0"], "value": "10k"},
+    {"refdes": "R7", "kind": "R", "nodes": ["qbar", "0"], "value": "10k"},
+    {"refdes": "R8", "kind": "R", "nodes": ["qbar_low", "0"], "value": "10k"}
+  ],
+  "modules": [
+    {
+      "name": "WriteBank",
+      "ports": ["serial", "sclk", "latch", "DATA0", "DATA1", "DATA2", "DATA3", "DATA4", "DATA5", "DATA6", "DATA7", "DATA8", "DATA9", "DATA10", "DATA11", "DATA12", "DATA13", "DATA14", "DATA15", "vcc", "tail"],
+      "components": [
+        {"refdes": "U1", "kind": "IC", "nodes": ["DATA1", "DATA2", "DATA3", "DATA4", "DATA5", "DATA6", "DATA7", "0", "write_next", "vcc", "sclk", "latch", "0", "serial", "DATA0", "vcc"], "model": "SN74HC595DWR"},
+        {"refdes": "U2", "kind": "IC", "nodes": ["DATA9", "DATA10", "DATA11", "DATA12", "DATA13", "DATA14", "DATA15", "0", "tail", "vcc", "sclk", "latch", "0", "write_next", "DATA8", "vcc"], "model": "SN74HC595DWR"},
+        {"refdes": "C1", "kind": "C", "nodes": ["vcc", "0"], "value": "100n"},
+        {"refdes": "C2", "kind": "C", "nodes": ["vcc", "0"], "value": "100n"}
+      ]
+    },
+    {
+      "name": "ReadBank",
+      "ports": ["DATA0", "DATA1", "DATA2", "DATA3", "DATA4", "DATA5", "DATA6", "DATA7", "DATA8", "DATA9", "DATA10", "DATA11", "DATA12", "DATA13", "DATA14", "DATA15", "rclk", "load", "q", "qbar", "vcc", "tail", "qbar_low"],
+      "components": [
+        {"refdes": "U3", "kind": "IC", "nodes": ["load", "rclk", "DATA4", "DATA5", "DATA6", "DATA7", "qbar_low", "0", "read_next", "tail", "DATA0", "DATA1", "DATA2", "DATA3", "0", "vcc"], "model": "SN74HC165DBR"},
+        {"refdes": "U4", "kind": "IC", "nodes": ["load", "rclk", "DATA12", "DATA13", "DATA14", "DATA15", "qbar", "0", "q", "read_next", "DATA8", "DATA9", "DATA10", "DATA11", "0", "vcc"], "model": "SN74HC165DBR"},
+        {"refdes": "C3", "kind": "C", "nodes": ["vcc", "0"], "value": "100n"},
+        {"refdes": "C4", "kind": "C", "nodes": ["vcc", "0"], "value": "100n"}
+      ]
+    }
+  ]
+}

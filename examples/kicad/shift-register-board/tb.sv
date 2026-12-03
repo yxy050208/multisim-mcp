@@ -1,13 +1,13 @@
 // Board transactions are driven and observed at J1. The two extra instances
 // expose the control pins that have fixed straps on the physical fixture.
 `timescale 1ns/1ps
-module tb #(parameter LIMIT=0);
+module tb #(parameter LIMIT=0, WIDTH=8);
     reg serial=0, sclk=0, latch=0, load_n=1, read_clk=0;
-    wire q, qbar;
-    wire [7:0] data;
-    fixture #(LIMIT) board(serial, sclk, latch, load_n, read_clk, q, qbar, data);
-    reg [7:0] previous;
-    integer transactions=0;
+    wire q, qbar, low_qbar;
+    wire [WIDTH-1:0] data;
+    fixture #(LIMIT) board(serial, sclk, latch, load_n, read_clk, q, qbar, data, low_qbar);
+    reg [WIDTH-1:0] previous;
+    integer transactions=0, reads_before=0, reads_after=0;
 
     // Check board stimulus at connector edges. These checks are explicit
     // because simulators need not implement Verilog specify timing checks.
@@ -34,30 +34,44 @@ module tb #(parameter LIMIT=0);
     always @(posedge read_clk)
         if ($time-load_end < 16) $fatal(1,"load release to CLK below 16 ns");
 
-    task automatic transfer(input [7:0] word_in);
+    task automatic read_word(input [WIDTH-1:0] expected, input tail);
         integer bit_no;
-        for (bit_no=7; bit_no>=0; bit_no=bit_no-1) begin
+        reg tap_mismatch;
+        tap_mismatch=0;
+        #50 load_n=0;
+        #50 load_n=1;
+        for (bit_no=WIDTH-1; bit_no>=0; bit_no=bit_no-1) begin
+            #50;
+            if ({q,qbar} !== {expected[bit_no],~expected[bit_no]})
+                $fatal(1,"readback mismatch word=%h bit=%0d",expected,bit_no);
+            if (WIDTH==16 && bit_no>=8 && low_qbar !== ~expected[bit_no-8])
+                tap_mismatch=1;
+            read_clk=1;
+            #50 read_clk=0;
+        end
+        if (tap_mismatch) $fatal(1,"low-byte diagnostic tap mismatch word=%h",expected);
+        #50;
+        if ({q,qbar} !== {tail,~tail}) $fatal(1,"cascade mismatch");
+    endtask
+
+    task automatic transfer(input [WIDTH-1:0] word_in);
+        integer bit_no;
+        for (bit_no=WIDTH-1; bit_no>=0; bit_no=bit_no-1) begin
             serial=word_in[bit_no];
             #50 sclk=1;
             #50 sclk=0;
             if (transactions && data !== previous)
                 $fatal(1,"storage changed before latch");
         end
+        if (WIDTH==16 && transactions) begin
+            read_word(previous, word_in[WIDTH-1]);
+            reads_before=reads_before+1;
+        end
         #50 latch=1;
         #50 latch=0;
         if (data !== word_in) $fatal(1,"parallel mismatch word=%h bus=%h",word_in,data);
-        #50 load_n=0;
-        #50 load_n=1;
-        for (bit_no=7; bit_no>=0; bit_no=bit_no-1) begin
-            #50;
-            if ({q,qbar} !== {word_in[bit_no],~word_in[bit_no]})
-                $fatal(1,"readback mismatch word=%h bit=%0d",word_in,bit_no);
-            read_clk=1;
-            #50 read_clk=0;
-        end
-        // Eight read clocks replace the complete 165 word with U1's QH'.
-        #50;
-        if ({q,qbar} !== {word_in[7],~word_in[7]}) $fatal(1,"cascade mismatch");
+        read_word(word_in, word_in[WIDTH-1]);
+        reads_after=reads_after+1;
         previous=word_in;
         transactions=transactions+1;
     endtask
@@ -128,7 +142,18 @@ module tb #(parameter LIMIT=0);
             #5 sclk=1;
             #50 $fatal(1,"missed intentional setup violation");
         end
-        for (i=0;i<256;i=i+1) transfer(i[7:0]);
+        if (WIDTH==8) begin
+            for (i=0;i<256;i=i+1) transfer(i[7:0]);
+        end else begin
+            transfer(16'h0000); transfer(16'hffff);
+            transfer(16'haaaa); transfer(16'h5555);
+            transfer(16'h0080); transfer(16'h0100); transfer(16'h0180); transfer(16'ha53c);
+            for (i=0;i<16;i=i+1) begin
+                transfer(16'h0001 << i);
+                transfer(~(16'h0001 << i));
+            end
+            $display("READS before=%0d after=%0d",reads_before,reads_after);
+        end
         $display("PASS %0d board words, corner=%0d",transactions,LIMIT);
         $finish;
     end

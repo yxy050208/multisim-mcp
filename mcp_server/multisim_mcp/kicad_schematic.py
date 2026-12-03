@@ -6,6 +6,7 @@ import json
 import math
 import re
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
@@ -13,6 +14,9 @@ from uuid import NAMESPACE_URL, uuid5
 from .eda_core import CircuitDesign
 from .kicad_footprints import PATTERNS
 from .kicad_symbols import EFFECTS, LIBRARY, mm, quote, symbol_value
+
+
+_VECTOR = re.compile(r"([A-Za-z][A-Za-z0-9_]{0,31})\[(0|[1-9]\d{0,2})\.\.(0|[1-9]\d{0,2})\]")
 
 
 @dataclass
@@ -40,6 +44,25 @@ def _at(x: int, y: int, angle: int = 0) -> str:
 
 def _file(path: Path, body: str) -> None:
     path.write_text(body + "\n", encoding="utf-8", newline="\n")
+
+
+def _vector_members(vectors, labels: dict[str, str]) -> dict[str, str]:
+    if not isinstance(vectors, (tuple, list)):
+        raise ValueError("KiCad bus declarations must be an array of vector labels")
+    members = {}
+    for vector in vectors:
+        match = _VECTOR.fullmatch(vector) if isinstance(vector, str) else None
+        if not match:
+            raise ValueError(f"Invalid KiCad vector bus {vector!r}")
+        base, low, high = match[1], int(match[2]), int(match[3])
+        if not 2 <= high - low + 1 <= 32 or base.casefold() in labels:
+            raise ValueError(f"Invalid vector width or conflicting scalar name for {vector}")
+        for bit in range(low, high + 1):
+            member = f"{base}{bit}"
+            if labels.get(member.casefold()) != member or member in members:
+                raise ValueError(f"Missing, mis-cased or overlapping bus member {member}")
+            members[member] = vector
+    return members
 
 
 class KiCadProject:
@@ -72,22 +95,18 @@ class KiCadProject:
         unattached = [node for node in design.nets if node.casefold() not in self.labels[""]]
         if unattached:
             raise ValueError(f"KiCad export requires a terminal for each declared net: {unattached[:8]}")
-        self.bus_by_net = {}
-        vectors = design.annotations.get("kicad_buses", ())
-        if not isinstance(vectors, (tuple, list)):
-            raise ValueError("kicad_buses must be an array of top-level vector labels")
-        for vector in vectors:
-            match = re.fullmatch(r"([A-Za-z][A-Za-z0-9_]{0,31})\[(0|[1-9]\d{0,2})\.\.(0|[1-9]\d{0,2})\]", vector) if isinstance(vector, str) else None
-            if not match:
-                raise ValueError(f"Invalid KiCad vector bus {vector!r}")
-            base, low, high = match[1], int(match[2]), int(match[3])
-            if not 2 <= high - low + 1 <= 32 or base.casefold() in self.labels[""]:
-                raise ValueError(f"Invalid vector width or conflicting scalar name for {vector}")
-            for bit in range(low, high + 1):
-                member = f"{base}{bit}"
-                if self.labels[""].get(member.casefold()) != member or member in self.bus_by_net:
-                    raise ValueError(f"Missing, mis-cased or overlapping bus member {member}")
-                self.bus_by_net[member] = vector
+        self.bus_members = {"": _vector_members(design.annotations.get("kicad_buses", ()), self.labels[""])}
+        sheet_buses = design.annotations.get("kicad_sheet_buses", {})
+        if not isinstance(sheet_buses, Mapping) or set(sheet_buses) - {m.name for m in design.modules}:
+            raise ValueError("kicad_sheet_buses must map declared module names to vectors")
+        for key, module in self.modules.items():
+            members = _vector_members(sheet_buses.get(module.name, ()), self.labels[key])
+            if not members.keys() <= set(module.ports):
+                raise ValueError(f"{module.name}: every sheet bus member must be a module port")
+            connected = {node.casefold() for part in module.components for node in part.nodes}
+            if any(member.casefold() not in connected for member in members):
+                raise ValueError(f"{module.name}: sheet bus members need connected terminals")
+            self.bus_members[key] = members
         self.instances: dict[str, list[Instance]] = defaultdict(list)
         self.components: dict[str, dict] = {}
         self.nets: dict[str, set[tuple[str, str]]] = defaultdict(set)
@@ -96,6 +115,10 @@ class KiCadProject:
         self._reserved = {c.refdes.upper() for c in design.components if c.kind.upper() != "X"}
         self._sequence: Counter[str] = Counter()
         self._visit("", "/" + self.uid("document", ""), "", {})
+        # Vector sheets expose their named lanes and often reuse control names.
+        # Keep those root signals local so all inter-sheet connections use pins.
+        self.vector_sheet_names = {name for key in self.instances if key and self.bus_members[key]
+                                   for name in self.labels[key]}
 
     def uid(self, *parts: object) -> str:
         key = json.dumps(["multisim-mcp/kicad", self.design.design_id, *parts], ensure_ascii=False)
@@ -162,15 +185,46 @@ class KiCadProject:
         for scope in self.instances:
             _file(directory / self.files[scope], self.render_sheet(scope))
 
-    def _draw_vector_buses(self, terminals: list[Terminal], wire) -> list[str]:
+    def _sheet_pins(self, scope, module, nodes):
+        """Collapse declared scalar ports into one native sheet pin per vector."""
+        child_members = self.bus_members[module.name.casefold()]
+        pins = []
+        drawn = set()
+        for port, node in zip(module.ports, nodes):
+            vector = child_members.get(port)
+            if vector is None:
+                pins.append((port, node))
+            else:
+                if node != port or self.bus_members[scope].get(node) != vector:
+                    raise ValueError(f"{module.name}: sheet bus {vector} requires {port} on its matching parent lane")
+                if vector not in drawn:
+                    pins.append((vector, vector))
+                    drawn.add(vector)
+        return pins
+
+    def _draw_vector_buses(self, scope, terminals: list[Terminal], sheet_pins: list[Terminal], wire) -> list[str]:
         """Break each member wire into its vector and join adjacent facing trunks."""
         objects = []
         groups = defaultdict(list)
         bus_ends = {}
+        members = self.bus_members[scope]
+        ports = set(members.values()) if scope else set()
+
+        def uid(*parts):
+            return self.uid(scope, *parts) if scope else self.uid(*parts)
+
+        def bus(x, y, end_x, end_y, key):
+            objects.append(f'(bus (pts (xy {mm(x)} {mm(y)}) (xy {mm(end_x)} {mm(end_y)}))'
+                           f' (stroke (width 0) (type default)) (uuid {key}))')
+
+        for pin in sheet_pins:
+            end_x = pin.x + pin.side * 5
+            bus(pin.x, pin.y, end_x, pin.y, uid("sheet-bus", pin.owner, pin.net))
+            bus_ends[pin.column, pin.y, pin.side, pin.net] = end_x
         for pin in terminals:
             groups[pin.owner, pin.side].append(pin)
         for (owner, side), pins in groups.items():
-            vectors = {self.bus_by_net[t.net] for t in pins}
+            vectors = {members[t.net] for t in pins}
             if len(vectors) != 1:
                 raise ValueError(f"{owner}: a symbol side can carry one vector bus")
             vector = vectors.pop()
@@ -185,36 +239,44 @@ class KiCadProject:
                 align = "left" if side > 0 else "right"
                 objects.append(f'(label {quote(t.net)} {_at(t.x, t.y, 0 if side > 0 else 180)}'
                                f' (effects (font (size 1.27 1.27)) (justify {align} bottom))'
-                               f' (uuid {self.uid("bus", owner, "member", side, t.y)}))')
+                               f' (uuid {uid("bus", owner, "member", side, t.y)}))')
                 objects.append(f'(bus_entry (at {mm(end_x)} {mm(t.y)}) (size {mm(side * 2)} {mm(-2)})'
-                               f' (stroke (width 0) (type default)) (uuid {self.uid("bus", owner, "entry", side, t.y)}))')
+                               f' (stroke (width 0) (type default)) (uuid {uid("bus", owner, "entry", side, t.y)}))')
             points = [ys[0] - 3, *ys]
             for start, stop in zip(points, points[1:]):
-                objects.append(f'(bus (pts (xy {mm(bus_x)} {mm(start)}) (xy {mm(bus_x)} {mm(stop)}))'
-                               f' (stroke (width 0) (type default)) (uuid {self.uid("bus", owner, "bus", side, start)}))')
+                bus(bus_x, start, bus_x, stop, uid("bus", owner, "bus", side, start))
             bus_ends[pins[0].column, points[0], side, vector] = bus_x
         for (column, y, side, vector), bus_x in bus_ends.items():
             neighbor = bus_ends.get((column + side, y, -side, vector))
             if neighbor is not None:
                 if side < 0:
                     continue
-                objects.append(f'(bus (pts (xy {mm(bus_x)} {mm(y)}) (xy {mm(neighbor)} {mm(y)}))'
-                               f' (stroke (width 0) (type default)) (uuid {self.uid("bus-link", bus_x, y)}))')
-            objects.append(f'(label {quote(vector)} {_at(bus_x, y)}'
-                           f' (effects (font (size 1.27 1.27)) (justify left bottom))'
-                           f' (uuid {self.uid("vector", bus_x, y)}))')
+                bus(bus_x, y, neighbor, y, uid("bus-link", bus_x, y))
+            if vector in ports:
+                ports.remove(vector)
+                objects.append(f'(hierarchical_label {quote(vector)} (shape passive) {_at(bus_x, y)}'
+                               f' (effects (font (size 1.27 1.27)) (justify left))'
+                               f' (uuid {uid("vector", bus_x, y)}))')
+            else:
+                objects.append(f'(label {quote(vector)} {_at(bus_x, y)}'
+                               f' (effects (font (size 1.27 1.27)) (justify left bottom))'
+                               f' (uuid {uid("vector", bus_x, y)}))')
+        if ports:
+            raise ValueError(f"{scope}: sheet buses have no terminals: {sorted(ports)}")
         return objects
 
     def render_sheet(self, scope: str) -> str:
         parts = self.parts[scope]
         ports = self.modules[scope].ports if scope else ()
-        available_ports = {p.casefold() for p in ports}
+        members = self.bus_members[scope]
+        available_ports = {p.casefold() for p in ports if p not in members}
         objects = []
         used_symbols = {}
         terminals = []
+        sheet_buses = []
         width = max(60, 38 + 2 * max(map(len, self.labels[scope].values()), default=0))
-        if not scope and self.bus_by_net:
-            width = max(width, 70 + 2 * max(map(len, self.bus_by_net.values())))
+        if members:
+            width = max(width, 70 + 2 * max(map(len, members.values())))
         for part in parts:
             if part.kind.upper() == "X":
                 port_width = max(map(len, self.modules[part.model.casefold()].ports))
@@ -229,20 +291,22 @@ class KiCadProject:
                 uid = self.uid("item", scope, part.refdes)
                 if part.kind.upper() == "X":
                     module = self.modules[part.model.casefold()]
-                    half = (len(module.ports) + 1) // 2
-                    half_width = max(13, 5 + max(map(len, module.ports)))
+                    bindings = self._sheet_pins(scope, module, label_names)
+                    half = (len(bindings) + 1) // 2
+                    half_width = max(13, 5 + max(len(port) for port, _ in bindings))
                     box_height = 4 * (half + 1)
                     top = row_y
                     left = x - half_width
                     pins = []
-                    for i, (port, net) in enumerate(zip(module.ports, label_names)):
+                    for i, (port, net) in enumerate(bindings):
                         side = -1 if i < half else 1
                         px, py = x + side * half_width, top + 4 * (i % half + 1)
                         align = "left" if side < 0 else "right"
                         pins.append(f"(pin {quote(port)} passive {_at(px, py, 180 if side < 0 else 0)}"
                                     f" (effects (font (size 1.27 1.27)) (justify {align}))"
                                     f" (uuid {self.uid(uid, 'pin', i)}))")
-                        terminals.append(Terminal(net, px, py, side, column, part.refdes))
+                        target = sheet_buses if "[" in port else terminals
+                        target.append(Terminal(net, px, py, side, column, part.refdes))
                     paths = " ".join(f'(path "{i.path}" (page "{i.children[part.refdes]}"))'
                                      for i in self.instances[scope])
                     objects.append(
@@ -259,10 +323,11 @@ class KiCadProject:
                     used_symbols[symbol.name] = symbol
                     y = row_y + 4
                     field_y = y - 6
-                    if symbol.package:
-                        y = row_y + 20
+                    if symbol.package and len(symbol.pins) > 2:
+                        pin_extent = max(abs(pin.y) for pin in symbol.pins)
+                        y = row_y + pin_extent + 6
                         field_y = row_y - 1
-                        height = max(height, 44)
+                        height = max(height, 2 * pin_extent + 16)
                     refs = self.instances[scope]
                     paths = " ".join(f'(path "{i.path}" (reference {quote(i.refs[part.refdes])}) (unit 1))'
                                      for i in refs)
@@ -284,7 +349,7 @@ class KiCadProject:
             row_y += height
 
         def label(net: str, x: int, y: int, side: int) -> None:
-            if net == "0" or not scope:
+            if net == "0" or (not scope and net.casefold() not in self.vector_sheet_names):
                 kind = "global_label"
             elif net.casefold() in available_ports:
                 kind = "hierarchical_label"
@@ -303,10 +368,10 @@ class KiCadProject:
             objects.append(f"(wire (pts (xy {mm(x)} {mm(y)}) (xy {mm(end_x)} {mm(end_y)}))"
                            f" (stroke (width 0) (type default)) (uuid {self.uid(scope, 'wire', x, y, end_x, end_y)}))")
 
-        if not scope and self.bus_by_net:
-            bus_pins = [t for t in terminals if t.net in self.bus_by_net]
-            objects.extend(self._draw_vector_buses(bus_pins, wire))
-            terminals = [t for t in terminals if t.net not in self.bus_by_net]
+        if members:
+            bus_pins = [t for t in terminals if t.net in members]
+            objects.extend(self._draw_vector_buses(scope, bus_pins, sheet_buses, wire))
+            terminals = [t for t in terminals if t.net not in members]
         left_pins = {(t.column, t.y, t.net): t for t in terminals if t.side == -1}
         joined = set()
         for terminal in terminals:

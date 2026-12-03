@@ -178,7 +178,7 @@ class KiCadBackend:
             supports_editable_schematic=True, supports_vendor_models=False, supports_batch=True,
             engine_versions=RECORDED_VERSIONS, design_schema_versions=(1, 2),
             features=("batch", "editable-schematic", "hierarchical-schematic", "native-netlist-readback",
-                      "vector-bus", "project-footprints"),
+                      "vector-bus", "hierarchical-vector-bus", "project-footprints"),
             metadata={"cli_required_for": ["native verification", "PDF preview"],
                       "symbol_kinds": sorted((*SYMBOLS, "IC")), "ic_models": sorted(ICS), "native_format": "20231120"},
         )

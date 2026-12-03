@@ -43,8 +43,9 @@ def request(design, path, **options):
     return SchematicRequest(design, str(path), file_stem=design.design_id, **options)
 
 
-def register_fixture():
-    path = Path(__file__).resolve().parents[2] / "examples/kicad/shift-register-bus.json"
+def register_fixture(width=8):
+    name = "shift-register-bus.json" if width == 8 else "shift-register-bus-16.json"
+    path = Path(__file__).resolve().parents[2] / "examples/kicad" / name
     return CircuitDesign.from_dict(json.loads(path.read_text(encoding="utf-8")))
 
 
@@ -62,6 +63,27 @@ class KiCadContractTest(unittest.TestCase):
         typo = replace(design.components[0], model="SN74HC595N")
         with self.assertRaisesRegex(ValueError, "unlisted"):
             KiCadProject(replace(design, components=(typo, *design.components[1:])), "invalid")
+
+    def test_hierarchical_vectors_require_matching_ports_and_ordered_bindings(self):
+        design = register_fixture(16)
+        project = KiCadProject(design, "registers16")
+        root = project.render_sheet("")
+        self.assertEqual(root.count('(pin "DATA[0..15]"'), 2)
+        for bank in ("writebank", "readbank"):
+            sheet = project.render_sheet(bank)
+            self.assertEqual(sheet.count('(hierarchical_label "DATA[0..15]"'), 1)
+            self.assertEqual(sheet.count("(bus_entry "), 16)
+        self.assertEqual(project.nets["/DATA7"], {("U1", "7"), ("U3", "6")})
+        self.assertEqual(project.nets["/DATA8"], {("U2", "15"), ("U4", "11")})
+        for sheet_buses in (["DATA[0..15]"], {"Missing": ["DATA[0..15]"]}, {"ReadBank": ["DATA[0..16]"]}):
+            with self.subTest(declaration=sheet_buses), self.assertRaises(ValueError):
+                KiCadProject(replace(design, annotations={**design.annotations, "kicad_sheet_buses": sheet_buses}), "bad")
+        writer, reader, *rest = design.components
+        swapped = tuple({"DATA7": "DATA8", "DATA8": "DATA7"}.get(n, n) for n in reader.nodes)
+        with self.assertRaisesRegex(ValueError, "matching parent lane"):
+            bad = replace(design, components=(writer, replace(reader, nodes=swapped), *rest))
+            KiCadProject(bad, "bad").render_sheet("")
+
     def test_offline_generation_is_deterministic_and_preserves_existing_output(self):
         backend = KiCadBackend()
         with TemporaryDirectory() as tmp, patch("multisim_mcp.kicad_backend.resolve_kicad_cli") as cli:
@@ -264,6 +286,31 @@ class KiCadNativeTest(unittest.TestCase):
             self.assertFalse(result.success)
             erc = json.loads((target / "erc.json").read_text(encoding="utf-8"))
             self.assertIn("net_not_bus_member", {v["type"] for s in erc["sheets"] for v in s["violations"]})
+
+    def test_native_cross_sheet_register_chain_through_public_export(self):
+        from multisim_mcp.server import export_kicad_schematic
+
+        with TemporaryDirectory() as tmp:
+            target = Path(tmp) / "chain"
+            result = export_kicad_schematic(register_fixture(16).to_dict(), str(target), "chain",
+                                            engine_version=self.version, render_pdf=False)
+            report = result["payload"]
+            self.assertTrue(result["success"], report)
+            self.assertTrue(report["native_verified"])
+            self.assertEqual(report["erc_violations"], {})
+            self.assertEqual(tuple(report["topology"][k] for k in ("sheet_instances", "components", "nets", "pins")),
+                             (3, 17, 29, 90))
+            doc = ET.parse(target / "netlist.xml")
+            nets = {n.get("name"): {(p.get("ref"), p.get("pin")) for p in n.findall("node")}
+                    for n in doc.findall("nets/net")}
+            for bit in range(16):
+                bank, lane = divmod(bit, 8)
+                self.assertEqual(nets[f"/DATA{bit}"], {
+                    (f"U{1+bank}", str((15, 1, 2, 3, 4, 5, 6, 7)[lane])),
+                    (f"U{3+bank}", str((11, 12, 13, 14, 3, 4, 5, 6)[lane])),
+                })
+            self.assertEqual(nets["/XWRITE/write_next"], {("U1", "9"), ("U2", "14")})
+            self.assertEqual(nets["/XREAD/read_next"], {("U3", "9"), ("U4", "10")})
 
     @unittest.skipUnless(resolve_ngspice_executable(required=False), "ngspice is not installed")
     def test_native_ladder_spice_satisfies_all_node_voltages(self):
