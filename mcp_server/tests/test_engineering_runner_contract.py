@@ -1,19 +1,22 @@
 import hashlib
-import importlib
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
+from multisim_mcp import component_compat, natural_opamp_run, natural_rlc_run, schematic_builder
 from multisim_mcp.engineering_task_contract import finalize_task_result, normalize_task_result
+from multisim_mcp.natural_engineering_run import run_natural_engineering
 
 
 class RunnerContractTest(unittest.TestCase):
     CASES = (
-        ('natural_engineering_run', 'run_natural_engineering', 'RC R=1k C=100nF'),
-        ('natural_rlc_run', 'run_natural_rlc_engineering', 'design 1kHz RLC low-pass, L=10mH, C=2.5uF, automatic select'),
-        ('natural_opamp_run', 'run_natural_opamp_engineering', '设计增益 11 的非反相运放'),
+        (run_natural_engineering, 'RC R=1k C=100nF', schematic_builder, component_compat),
+        (natural_rlc_run.run_natural_rlc_engineering,
+         'design 1kHz RLC low-pass, L=10mH, C=2.5uF, automatic select', natural_rlc_run, natural_rlc_run),
+        (natural_opamp_run.run_natural_opamp_engineering, '设计增益 11 的非反相运放',
+         natural_opamp_run, natural_opamp_run),
     )
 
     def check_envelope(self, result):
@@ -22,25 +25,23 @@ class RunnerContractTest(unittest.TestCase):
             self.assertIn(key, result)
 
     def test_all_previews_are_side_effect_free(self):
-        for module, function, text in self.CASES:
-            with self.subTest(module=module), tempfile.TemporaryDirectory() as tmp:
-                mod = importlib.import_module('multisim_mcp.' + module)
+        for run, text, builder, _ in self.CASES:
+            with self.subTest(runner=run.__name__), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp) / 'preview'
-                with patch.object(mod, 'build_schematic', side_effect=AssertionError('unexpected build')):
-                    result = getattr(mod, function)(text, str(root))
+                with patch.object(builder, 'build_schematic', side_effect=AssertionError('unexpected build')):
+                    result = run(text, str(root))
                 self.check_envelope(result)
                 self.assertEqual(result['stage'], 'preview')
                 self.assertIsNone(result['measurement_acceptance'])
                 self.assertFalse(root.exists())
 
     def test_all_build_failures_persist_same_envelope_and_valid_hashes(self):
-        for module, function, text in self.CASES:
-            with self.subTest(module=module), tempfile.TemporaryDirectory() as tmp:
-                mod = importlib.import_module('multisim_mcp.' + module)
+        for run, text, builder, version_detector in self.CASES:
+            with self.subTest(runner=run.__name__), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp) / 'failed'
-                with patch.object(mod, 'detect_multisim_version', return_value='14.3'), \
-                     patch.object(mod, 'build_schematic', side_effect=RuntimeError('injected failure')):
-                    result = getattr(mod, function)(text, str(root), execute=True)
+                with patch.object(version_detector, 'detect_multisim_version', return_value='14.3'), \
+                     patch.object(builder, 'build_schematic', side_effect=RuntimeError('injected failure')):
+                    result = run(text, str(root), execute=True)
                 self.check_envelope(result)
                 self.assertEqual(result['stage'], 'failed')
                 self.assertEqual(result, json.loads((root / 'acceptance.json').read_text(encoding='utf-8')))

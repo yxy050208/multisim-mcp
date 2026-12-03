@@ -13,7 +13,6 @@ from collections import Counter, deque
 from pathlib import Path
 from typing import Any
 
-from .simulation_approvals import validate_experiment_approval_provenance
 from .workspace_manifest import (
     DIRECTORY_MANIFEST_NAME,
     DirectoryManifest,
@@ -67,6 +66,8 @@ def _approval_provenance_view(
     raw = manifest.metadata.get("approval_provenance")
     if raw is None:
         return None, "absent"
+    from .simulation_approvals import validate_experiment_approval_provenance
+
     try:
         return validate_experiment_approval_provenance(raw), "verified"
     except (TypeError, ValueError):

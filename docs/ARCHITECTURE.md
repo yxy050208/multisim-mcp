@@ -12,7 +12,9 @@ A design enters as a constrained SPICE netlist or a structured `CircuitDesign`. 
 | `multisim_catalog.py`, `multisim_templates.py`, `schematic_builder.py` | Describe native families and pin maps, read the user's local templates, and build editable Multisim XML. The schematic builder clones templates before changing IDs, connectivity or geometry. The deck compiler reuses read-only carrier templates within one preparation. |
 | `multisim_backend.py`, `ngspice_backend.py`, `kicad_backend.py` | Execute the supported validation, simulation or schematic export for one backend. ngspice imports the deck compiler directly. The original `schematic_builder.prepare_simulation_netlist` import remains available. |
 | `cli.py`, `cli_doctor.py`, `cli_capabilities.py` | Preserve the public CLI and client configuration. Each discovery command owns its arguments, output and exit codes. |
-| `cli_experiments.py`, `cli_commands.py` | The experiment module handles `course-demo`, `behavioral-reference` and `execute-handoff`. A course bundle can be prepared and a handoff validated before loading the simulator. Other workflow commands load their handlers from `cli_commands.py`. |
+| `cli_experiments.py` | Handle `course-demo`, `behavioral-reference` and `execute-handoff`. A course bundle can be prepared and a handoff validated before loading the simulator. |
+| `cli_projects.py` | Handle `natural-engineering`, `native-project-run` and `inspect-project`. The CLI delegates RC planning, native project runs and directory manifest snapshots to their existing services. Rule-based RC previews defer schematic construction until execution. |
+| `cli_commands.py` | Handle the remaining workflows, including the model provider, design patch and Workbench commands. |
 | `server.py`, `workbench_api.py` | Expose MCP operations and the optional local HTTP API. |
 
 ## Native Multisim execution
