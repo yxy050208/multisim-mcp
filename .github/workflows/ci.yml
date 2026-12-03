@@ -233,6 +233,24 @@ jobs:
           xvfb-run -a python verify_board.py "$RUNNER_TEMP/register-board"
           python simulate.py "$RUNNER_TEMP/register-board/netlist.xml" "$RUNNER_TEMP/register-timing"
 
+      - name: Verify the hierarchical 16-bit board and simulate its native netlist
+        working-directory: examples/kicad/shift-register-board
+        run: |
+          xvfb-run -a python verify_board.py "$RUNNER_TEMP/register16-board" --width 16
+          python simulate.py "$RUNNER_TEMP/register16-board/netlist.xml" "$RUNNER_TEMP/register16-timing" \
+            --width 16 --swapped-netlist "$RUNNER_TEMP/register16-board/swapped.xml"
+      - name: Upload 16-bit netlists, rule checks and timing traces
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: register16-kicad-${{ matrix.series }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/register16-board/
+            ${{ runner.temp }}/register16-timing/*.json
+            ${{ runner.temp }}/register16-timing/*.log
+            ${{ runner.temp }}/register16-timing/*.vcd
+
   linux-ngspice:
     strategy:
       fail-fast: false

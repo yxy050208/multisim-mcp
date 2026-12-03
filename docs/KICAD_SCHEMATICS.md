@@ -49,9 +49,23 @@ Pass the [parallel shift-register example](../examples/kicad/shift-register-bus.
 | `SN74HC595DWR` | Serial input, eight three-state parallel outputs | `MultisimMCP:DW0016A`, wide SOIC-16 | 1.27 / 9.30 mm | 2.00 × 0.60 mm [TI pin table and DW land pattern](https://www.ti.com/lit/ds/symlink/sn74hc595.pdf) |
 | `SN74HC165DBR` | Eight parallel inputs, serial output | `MultisimMCP:DB0016A`, SSOP-16 | 0.65 / 7.00 mm | 1.85 × 0.45 mm [TI pin table and DB land pattern](https://www.ti.com/lit/ds/symlink/sn74hc165.pdf) |
 
-Put `"kicad_buses": ["DATA[0..7]"]` in the design's `annotations`. Each member must be an existing, case-matched top-level net. Vector declarations support ascending ranges of 2–32 members and one vector per side of each symbol or sheet instance. KiCad draws member wires, diagonal bus entries and blue bus segments. Facing groups on adjacent symbols are connected directly. An ordinary DC source can declare `"kicad_power_source": true` in its component annotations when it drives both supply rails. The chip symbols declare input, output, three-state and power-input pin types used by ERC.
+Put `"kicad_buses": ["DATA[0..7]"]` in the design's `annotations`. Each member must be an existing, case-matched top-level net. Vector declarations support ascending ranges of 2–32 members. Scalar pins on the same side of a symbol or sheet instance can break out onto one vector. KiCad draws member wires, diagonal bus entries and blue bus segments. Facing groups on adjacent symbols are connected directly. An ordinary DC source can declare `"kicad_power_source": true` in its component annotations when it drives both supply rails. The chip symbols declare input, output, three-state and power-input pin types used by ERC.
 
 The project includes `fp-lib-table` and a movable `circuit-footprints.pretty` library. On verified exports, KiCad reads the symbol-to-footprint assignment, resaves the footprint library in a temporary directory and checks pad numbers, coordinates, sizes and copper, paste and mask layers. The BOM includes footprint IDs. Both KiCad 9.0.9 and 10.0.8 verified the example's 52 connected pins, 18 nets and two 16-pad footprints. Replacing the vector name with a mismatched name produced a native ERC bus-membership finding. The [routed board and timing fixture](../examples/kicad/shift-register-board/README.md) replaces the ideal source with a host header and verifies the populated board, schematic parity and digital timing for the two ICs.
+
+For a native vector connection between hierarchical sheets, declare the parent vector and list it under each participating module name. Keep the individual scalar ports in the structured design so connectivity can be checked by physical pin. Each child member must connect to the matching parent lane with the same spelling and range. Export rejects missing lanes, permuted bindings and unknown module names. [16-bit design input](../examples/kicad/shift-register-bus-16.json)
+
+```json
+{
+  "kicad_buses": ["DATA[0..15]"],
+  "kicad_sheet_buses": {
+    "WriteBank": ["DATA[0..15]"],
+    "ReadBank": ["DATA[0..15]"]
+  }
+}
+```
+
+The exporter writes one vector pin per sheet instance and a hierarchical bus label in each child. The two pairs of ICs break out all 16 data lanes on their respective sheets. The source design has 90 physical pins with its voltage source, and the board has 98 with its ten-pin host header. [Routed 16-bit board and native checks](../examples/kicad/shift-register-board/README.md#16-bit-hierarchical-board)
 
 Neighboring terminals on a shared horizontal run use wires. Other connections use net labels. Module boundaries use sheet pins and hierarchical labels. Internal nets remain local to their instance. Ground `0` is global. The layout uses up to three items per row and selects A5 or A4 where the contents fit. Larger sheets can use a custom size up to 1200 mm per side. Projects are bounded at 1,000 sheet instances, 10,000 expanded parts and 32 hierarchy levels including the root. [KiCad schematic file format](https://dev-docs.kicad.org/en/file-formats/sexpr-schematic/)
 
