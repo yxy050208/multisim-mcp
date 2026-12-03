@@ -77,8 +77,8 @@ def _gnucap_runtime() -> dict[str, Any]:
     return {"available": version is not None, "version": version}
 
 
-_STATUS = frozenset({"runtime_status"})
-_EXPERIMENTS = _STATUS | {
+_SHARED = frozenset({"runtime_status", "design_bridge_preamplifier"})
+_EXPERIMENTS = _SHARED | {
     "lookup_component_mapping", "run_spice_netlist", "run_circuit_experiment",
     "run_verified_circuit_experiment", "register_experiment_artifacts",
     "list_experiment_artifacts", "read_experiment_artifact", "export_experiment_artifact",
@@ -103,7 +103,7 @@ PLATFORM_PROFILES = {
     ),
     "kicad": PlatformProfile(
         "Export editable KiCad projects and check their physical pins, ERC, BOM and PDF with the local KiCad CLI.",
-        _STATUS | {"export_kicad_schematic", "lookup_component_mapping"},
+        _SHARED | {"export_kicad_schematic", "lookup_component_mapping"},
         _kicad_runtime,
         ("MULTISIM_MCP_KICAD_CLI",),
     ),
@@ -115,7 +115,7 @@ PLATFORM_PROFILES = {
     ),
     "gnucap": PlatformProfile(
         "Run a structured linear DC operating point with the local Linux GNUCAP executable.",
-        _STATUS | {"run_spice_netlist"},
+        _SHARED | {"run_spice_netlist"},
         _gnucap_runtime,
         ("MULTISIM_MCP_GNUCAP", "GNUCAP_PLUGPATH"),
     ),

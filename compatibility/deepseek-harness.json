@@ -38,9 +38,9 @@
     "bundle_path": "integrations/deepseek-harness",
     "tool_profiles": {
       "core": 36,
-      "experiment": 94,
+      "experiment": 95,
       "optimization": 73,
-      "full": 125
+      "full": 126
     },
     "skills": [
       "multisim-create-experiment",

@@ -344,7 +344,7 @@ class KiCadProject:
                                  ' (effects (font (size 1.27 1.27)) (hide yes)))') if symbol.package else ""
                     objects.append(
                         f'(symbol (lib_id "{LIBRARY}:{symbol.name}") {_at(x, y)} (unit 1)'
-                        f' (in_bom yes) (on_board yes) (uuid {uid})\n'
+                        f' {symbol.assembly_flags} (uuid {uid})\n'
                         f' (property "Reference" {quote(refs[0].refs[part.refdes])} {_at(x, field_y)} {EFFECTS})\n'
                         f' (property "Value" {quote(value)} {_at(x, field_y + 2)} {EFFECTS})\n'
                         f' {datasheet} {footprint} {pins} (instances (project {quote(self.name)} {paths})))'

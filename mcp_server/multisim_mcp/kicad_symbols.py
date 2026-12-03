@@ -47,6 +47,12 @@ class Symbol:
     graphic: str
     datasheet: str = ""
     package: str = ""
+    simulation_only: bool = False
+
+    @property
+    def assembly_flags(self) -> str:
+        flag = "no" if self.simulation_only else "yes"
+        return f"(in_bom {flag}) (on_board {flag})"
 
     def definition(self, embedded: bool) -> str:
         name = f"{LIBRARY}:{self.name}" if embedded else self.name
@@ -57,12 +63,13 @@ class Symbol:
                 f"(pin {pin.electrical} line (at {mm(pin.x)} {mm(pin.y)} {direction}) (length 5.08)"
                 f" (name {quote(pin.name)} {EFFECTS}) (number {quote(pin.number)} {EFFECTS}))"
             )
-        pin_display = '(pin_names (offset 0.508))' if self.package else '(pin_names (offset 0) hide) (pin_numbers hide)'
+        pin_display = ('(pin_names (offset 0.508))' if self.package or self.simulation_only
+                       else '(pin_names (offset 0) hide) (pin_numbers hide)')
         footprint = f'{LIBRARY}:{self.package}' if self.package else ""
         ref_y, value_y = (26.67, 24.13) if self.package else (6.35, 3.81)
         return (
             f'(symbol {quote(name)} {pin_display}'
-            f' (in_bom yes) (on_board yes)\n'
+            f' {self.assembly_flags}\n'
             f' (property "Reference" "{self.prefix}" (at 0 {ref_y} 0) {EFFECTS})\n'
             f' (property "Value" {quote(self.name)} (at 0 {value_y} 0) {EFFECTS})\n'
             f' (property "Footprint" {quote(footprint)} (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))\n'
@@ -79,6 +86,11 @@ _COIL = " ".join(
     for start in (-2.54, -1.27, 0, 1.27)
 )
 SYMBOLS = {
+    # Linear SPICE E source: output pair first, controlling voltage second.
+    "E": Symbol("VCVS", "E", (Pin("1", "OUT+", 10, 2), Pin("2", "OUT-", 10, -2),
+                              Pin("3", "IN+", -10, 2), Pin("4", "IN-", -10, -2)),
+                f"(rectangle (start -7.62 4.445) (end 7.62 -4.445) {STROKE} {NO_FILL})",
+                simulation_only=True),
     "R": Symbol("R", "R", _PAIR, f"(rectangle (start -2.54 1.016) (end 2.54 -1.016) {STROKE} {NO_FILL})"),
     "C": Symbol("C", "C", _PAIR, " ".join((
         _line((-2.54, 0), (-0.635, 0)), _line((-0.635, 1.905), (-0.635, -1.905)),

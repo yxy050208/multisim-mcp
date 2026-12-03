@@ -35,6 +35,7 @@ Set `engine_version` to an exact installed release to pin execution. The executa
 | --- | --- | --- |
 | `R`, `C`, `L` | First, second | R, C, L with pins 1, 2 |
 | `V`, `I` | Positive, negative | Independent DC source with pins 1, 2 |
+| `E` | Output+, output−, control+, control− | Linear voltage-controlled voltage source with pins 1–4 in SPICE order. KiCad excludes this simulation symbol from the BOM and board. |
 | `D` with `model="1N4001GP"` | Anode, cathode | A is 2 and K is 1 in the project symbol. The band identifies the cathode. [Vishay datasheet](https://www.vishay.com/docs/88504/1n4001gp.pdf) |
 | `QNPN` with `model="2N3904"` | Collector, base, emitter | C is 3, B is 2 and E is 1 for the documented onsemi package. [onsemi datasheet](https://www.onsemi.com/pdf/datasheet/2n3904-d.pdf) |
 

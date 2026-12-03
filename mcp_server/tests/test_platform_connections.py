@@ -43,6 +43,14 @@ class PlatformConnectionTest(unittest.IsolatedAsyncioTestCase):
             async with Client(stdio_client(params)) as session:
                 tools = {tool.name: tool for tool in (await session.list_tools()).tools}
                 self.assertEqual(set(tools), profile.tools)
+                plan = await session.call_tool("design_bridge_preamplifier", {
+                    "design": load_ladder().to_dict(), "positive_node": "n1", "negative_node": "n2",
+                    "positive_v": 2.51, "negative_v": 2.5, "corner": "maximum",
+                })
+                self.assertFalse(plan.is_error, plan.content)
+                preamp = plan.structured_content or json.loads(plan.content[0].text)
+                self.assertEqual(preamp["selected"], preamp["error_budget"]["maximum"])
+                self.assertEqual(preamp["design"]["components"][-1]["nodes"][:2], ["n1", "n2"])
                 status = await session.call_tool("runtime_status", {"backend_requirements": {"backend_id": other}})
                 self.assertFalse(status.is_error, status.content)
                 result = status.structured_content or json.loads(status.content[0].text)

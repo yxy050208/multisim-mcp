@@ -3176,6 +3176,30 @@ def plan_natural_analog_frontend(text: str) -> dict[str, Any]:
     return parse_natural_analog_frontend(text)
 
 
+@mcp.tool(com_serialized=False)
+def design_bridge_preamplifier(
+    design: dict[str, Any], positive_v: float, negative_v: float,
+    positive_node: str = "adc_p", negative_node: str = "adc_n",
+    gain: float = 101, reference_v: float = 1.65, input_offset_uv: float = 50,
+    gain_resistor_percent: float = 0.1, subtractor_ratio_percent: float = 0.1,
+    reference_mv: float = 2, corner: str = "nominal",
+) -> dict[str, Any]:
+    """Attach a three-op-amp instrumentation amplifier to a structured bridge.
+
+    Supply both input DC voltages for the operating point to analyze. Gain is
+    2–1001 V/V. The four nonnegative tolerances are independent ± bounds.
+    The report covers finite DC gain, input buffer and 3.3 V ADC headroom,
+    and an output error budget. Choose nominal, minimum or maximum to obtain
+    an executable CircuitDesign for that output corner. Use run_spice_netlist
+    for native measurements or export_kicad_schematic for schematic ERC.
+    """
+    from multisim_mcp.bridge_preamplifier import Errors, plan
+
+    return plan(CircuitDesign.from_dict(design), positive_node, negative_node, positive_v,
+                negative_v, gain, reference_v,
+                Errors(input_offset_uv, gain_resistor_percent, subtractor_ratio_percent, reference_mv), corner)
+
+
 @mcp.tool()
 def run_natural_analog_frontend(text: str, output_dir: str, execute: bool = False) -> dict[str, Any]:
     """Generate and verify a sensor front end from Chinese/English requirements."""

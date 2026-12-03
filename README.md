@@ -27,7 +27,7 @@ GNUCAP 是第四个 EDA 后端，可在 Linux 上求解分层线性电路的直�
 [`需求契约审查`](docs/REQUIREMENT_ENGINEERING.md)。
 开发分支还新增 `bind_requirement_review_to_design`，把契约绑定到已有设计快照并报告
 缺失信号与可优化参数，以及 `snapshot_open_circuit` 的 COM 导入快照入口；已发布的
-`v1.2.0` 提供 78 个工具。当前源码的 `full` profile 提供 125 个工具。用 `lookup_component_mapping` 查询指定平台和版本的料号与引脚依据，用 `export_kicad_schematic` 生成可编辑的 KiCad 分层原理图，并逐网核对实际引脚。[KiCad 导出与验收](docs/KICAD_SCHEMATICS.md)
+`v1.2.0` 提供 78 个工具。当前源码的 `full` profile 提供 126 个工具。用 `lookup_component_mapping` 查询指定平台和版本的料号与引脚依据，用 `export_kicad_schematic` 生成可编辑的 KiCad 分层原理图。四种平台连接都能用 `design_bridge_preamplifier` 为已有电桥添加前置放大器，计算增益、摆幅和直流误差预算。[KiCad 导出与验收](docs/KICAD_SCHEMATICS.md) · [传感器测量前端](examples/sensor-bridge/README.md#三运放前置放大器)
 
 开发分支已提供 [自然语言 RC/RLC/OPAMP 工程入口](docs/NATURAL_ENGINEERING.md)：从明确的中文/英文需求生成
 可编辑 Multisim 工程，原生仿真并比较 E24 候选，导出带验收状态的报告。当前为有限规则解析，

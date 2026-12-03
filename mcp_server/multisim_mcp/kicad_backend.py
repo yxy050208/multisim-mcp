@@ -76,7 +76,7 @@ def verify_native_netlist(project: KiCadProject, path: Path) -> dict:
     if refs != Counter(project.components.keys()):
         problems.append("Missing, duplicate or unexpected component references")
     for symbol in project.symbols.values():
-        if symbol.package:
+        if symbol.package or symbol.simulation_only:
             pins = document.findall(f"libparts/libpart[@lib='{LIBRARY}'][@part='{symbol.name}']/pins/pin")
             actual_pins = Counter((pin.get("num"), pin.get("name"), pin.get("type")) for pin in pins)
             if actual_pins != Counter((pin.number, pin.name, pin.electrical) for pin in symbol.pins):
@@ -94,6 +94,10 @@ def verify_native_netlist(project: KiCadProject, path: Path) -> dict:
             problems.append(f"{ref}: symbol, value or sheet path differs from {expected['source']}")
         if component.findtext("footprint", "") != expected.get("footprint", ""):
             problems.append(f"{ref}: footprint assignment differs from {expected['source']}")
+        if project.symbols[expected["symbol"]].simulation_only:
+            properties = {prop.get("name") for prop in component.findall("property")}
+            if not {"exclude_from_bom", "exclude_from_board"} <= properties:
+                problems.append(f"{ref}: simulation source is included in assembly")
     actual = {}
     for net in document.findall("nets/net"):
         name = net.get("name")

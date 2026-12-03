@@ -29,6 +29,48 @@ python examples/sensor-bridge/compare.py out/ms/bridge.json out/ng/bridge.json o
 
 各宿主的 `bridge.json` 与报告引用的原生产物可以一起复制，在另一台机器上重新核对输入与文件的 SHA-256、故障定位和差分读数。公开 CI 在两个 Ubuntu 版本运行 GNUCAP、ngspice，在 KiCad 9 和 10 上验证连接。[验收程序](verify.py) · [跨宿主复核](compare.py) · [四后端电阻链基准](../../docs/EDA_LADDER_CONFORMANCE.md)
 
+## 三运放前置放大器
+
+`design_bridge_preamplifier` 在给定电桥后增加一个仪表放大器子页。默认增益为 101 V/V，前两级各用一个 10 kΩ 反馈电阻，共用一个 200 Ω 增益电阻。末级通过四个标称 10 kΩ 的电阻作差，并以 1.65 V 为输出基准。三个运放用开环增益 100000 的线性受控电压源表示。桥上原有的输入负载与差分电容继续参与仿真。[三运放拓扑和内部摆幅原理](https://www.analog.com/media/en/training-seminars/tutorials/mt-063.pdf)
+
+从原电路的直流工作点取两端电压，将它们与原始 `CircuitDesign` 一起传给 MCP 工具。两端电压供解析计算使用，返回的电路会接到指定的真实网络。以下 Python 调用与四种平台连接中的同名 MCP 工具共用实现。在仓库根目录执行。
+
+```python
+import json
+from pathlib import Path
+from multisim_mcp.server import design_bridge_preamplifier
+
+bridge = json.loads(Path("examples/sensor-bridge/design.json").read_text(encoding="utf-8"))
+result = design_bridge_preamplifier(bridge, positive_v=2.49985721247, negative_v=2.48770508239)
+print(result["nominal"]["differential_gain_v_per_v"], result["error_budget"]["output_range_v"])
+```
+
+输入节点默认取 `adc_p`、`adc_n`，可通过 `positive_node`、`negative_node` 改为电路的其他顶层网络。`gain` 支持 2 至 1001 V/V。`corner` 可取 `nominal`、`minimum`、`maximum`。将结果的 `design` 传给 `run_spice_netlist` 的 `netlist` 参数运行工作点，或传给 `export_kicad_schematic` 导出五页可编辑工程。KiCad 中的三个 VCVS 保留可核对的四个端子，并从物料表和 PCB 中排除。
+
+| 本例的原生测量 | 结果 |
+| --- | --- |
+| 平衡、传感臂 +1%、−1% | 输出依次为 1.64997、2.87607、0.41152 V。用正、负工况的实测差分输入与输出求得增益 100.896 V/V。 |
+| 传感臂 +1% 和 −1% 的误差边界 | +1% 对应 2.86709 至 2.88506 V，−1% 对应 0.40313 至 0.41990 V。两种极性各有两份边界电路可复算。 |
+| 差分输入反接 | +1% 工况降为 0.42386 V。KiCad 网表可定位前置级的 `VOS.2` 和 `E2.3`。 |
+| 增益误设为 201 或输入共模抬至 5 V | 前者的线性输出要求超出 ADC 窗口。后者在 ADC 端仍读到约 1.65 V，但两个前级缓冲输出均超过 4.9 V。 |
+| 输入失调限值从 50 增至 300 µV | +1% 最大输出达到 2.91032 V，触发本例的 12 mV 输出误差限值。 |
+| 跨线电容从 100 nF 增至 1 µF | 完整前端的 −3 dB 带宽从约 692.2 Hz 降至 69.2 Hz。每次 AC 扫描从 10 Hz 到 100 kHz，共 81 个复数采样点。 |
+
+误差预算默认计入四个独立范围，即等效输入失调 ±50 µV、增益电阻 ±0.1%、减法器参考侧电阻比 ±0.1%、输出基准 ±2 mV。报告分别给出各误差源单独作用时的输出偏差、有限开环增益导致的标称误差，以及四项同时作用的 16 个边界组合。固定其余参数时，输出对每个变量均为线性或分母为正的线性分式，因此可用端点求出该模型的上下界。增益级反馈电阻按理想匹配处理。
+
+每个边界同时检查两个前级输出的 0.1 至 4.9 V 窗口，以及 3.3 V ADC 端的 0.1 至 3.2 V 窗口。`swing.worst_margin_v` 为负表示该节点可能超限。越界电压是保持线性所需的摆幅。模型的频响由桥上 RC 网络决定，选定实际运放与 ADC 后还需验证器件的增益带宽、输入共模范围、输出驱动、采样建立时间、温漂和噪声。
+
+```sh
+python examples/sensor-bridge/preamplifier.py run multisim out/afe-ms --engine-version 14.3
+python examples/sensor-bridge/preamplifier.py run ngspice out/afe-ng
+python examples/sensor-bridge/preamplifier.py run gnucap out/afe-gc
+python examples/sensor-bridge/preamplifier.py run kicad out/afe-k9 --engine-version 9.0.9
+python examples/sensor-bridge/preamplifier.py run kicad out/afe-k10 --engine-version 10.0.8
+python examples/sensor-bridge/preamplifier.py check out/afe-ms/preamplifier.json out/afe-ng/preamplifier.json out/afe-gc/preamplifier.json out/afe-k9/preamplifier.json out/afe-k10/preamplifier.json
+```
+
+三个求解器各运行 13 个直流工况，Multisim 与 ngspice 另测两个交流工况。KiCad 导出正常接线和反接两个工程，每份核对 5 个页实例、22 个器件、15 条网络、50 个端子和 ERC。跨宿主复核只需报告及其引用的原生文件，程序重读这些文件、校验 SHA-256 并比较三个求解器的输出电压，容差为 5 µV。[验收与复核程序](preamplifier.py)
+
 ## 在自己的电路上使用 GNUCAP
 
 把结构化 `CircuitDesign` 传给 MCP 工具 `run_spice_netlist`，指定 `backend="gnucap"`、`commands="op"`。本版支持固定标量的 R、C、L、V、I、E、G 以及嵌套的本地 X 模块，读取所有顶层非地节点电压。运行环境从 PATH 或 `MULTISIM_MCP_GNUCAP` 定位可执行文件。每次调用在输出目录下创建单独的运行子目录，返回 `native_output`、标准化 SPICE3 `raw` 和 `csv` 路径。GNUCAP 使用 12 位输出精度和 10⁻¹⁵ S 的最小电导。通过 `runtime_status` 请求 GNUCAP 的 `tran` 分析，可检查 `analysis-unsupported` 诊断。[GNUCAP 工作点与探针手册](https://www.gnu.org/software/gnucap/gnucap-man.pdf)
