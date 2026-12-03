@@ -25,6 +25,7 @@ from multisim_mcp.command_defaults import (
     DEFAULT_WORKBENCH_API_PORT,
 )
 from multisim_mcp.tool_profiles import TOOL_PROFILE_ENV, TOOL_PROFILES
+from multisim_mcp.platform_profiles import PLATFORM_ENV, PLATFORM_PROFILES, connection_name
 
 
 CLIENTS = ("claude-desktop", "codex", "deepseek-harness", "generic")
@@ -40,11 +41,12 @@ def _server_spec(
     work_dir: str | None,
     tool_profile: str | None,
     artifact_export_dir: str | None,
+    runtime_environment: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     def normalize(value: str) -> str:
         return os.path.abspath(os.path.expanduser(value))
 
-    environment: dict[str, str] = {}
+    environment = dict(runtime_environment or {})
     if worker_python:
         from .com_worker_client import WORKER_PYTHON_ENV
 
@@ -123,17 +125,23 @@ def _render_deepseek_harness_config(
 
 def render_client_config(
     client: str,
-    server_name: str = "multisim",
+    server_name: str | None = None,
     python_executable: str | None = None,
     worker_python: str | None = None,
     template_dir: str | None = None,
     work_dir: str | None = None,
     tool_profile: str | None = None,
     artifact_export_dir: str | None = None,
+    runtime_environment: dict[str, str] | None = None,
+    platform: str | None = None,
 ) -> str:
     """Render a copy-pasteable MCP client configuration fragment."""
     if client not in CLIENTS:
         raise ValueError(f"unsupported client: {client}")
+    if platform is not None and platform not in ("all", *PLATFORM_PROFILES):
+        raise ValueError(f"unsupported EDA platform: {platform}")
+    if server_name is None:
+        server_name = connection_name(platform)
     if not _SERVER_NAME_RE.fullmatch(server_name):
         raise ValueError(
             "server name may contain only letters, digits, dot, underscore, and hyphen"
@@ -147,6 +155,7 @@ def render_client_config(
         work_dir,
         tool_profile,
         artifact_export_dir,
+        {**(runtime_environment or {}), PLATFORM_ENV: platform} if platform else runtime_environment,
     )
     if client == "deepseek-harness":
         return _render_deepseek_harness_config(server_name, spec)
@@ -280,7 +289,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command")
 
-    subparsers.add_parser("serve", help="start the MCP stdio server")
+    serve = subparsers.add_parser("serve", help="start the MCP stdio server")
+    serve.add_argument("--platform", choices=("all", *PLATFORM_PROFILES), help="select the EDA connection")
 
     cli_capabilities.register_parser(subparsers)
 
@@ -971,7 +981,8 @@ def build_parser() -> argparse.ArgumentParser:
         "config", help="generate an MCP client configuration fragment"
     )
     config.add_argument("--client", choices=CLIENTS, required=True)
-    config.add_argument("--name", default="multisim", help="MCP server name")
+    config.add_argument("--name", help="MCP server name (defaults to the selected connection name)")
+    config.add_argument("--platform", choices=("all", *PLATFORM_PROFILES), help="select the EDA connection")
     config.add_argument(
         "--python", default=sys.executable, help="MCP frontend Python executable"
     )
@@ -1216,6 +1227,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     if args.command == "serve":
+        if args.platform:
+            os.environ[PLATFORM_ENV] = args.platform
         _run_server()
         return 0
     if args.command is None:
@@ -1241,6 +1254,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 work_dir=args.work_dir,
                 tool_profile=args.tool_profile,
                 artifact_export_dir=args.artifact_export_dir,
+                platform=args.platform,
             )
             output = (
                 _write_config(args.output, content, args.force) if args.output else None
@@ -1266,7 +1280,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         "command": "config",
                         "success": True,
                         "client": args.client,
-                        "server_name": args.name,
+                        "server_name": args.name if args.name is not None else connection_name(args.platform),
                         "output": str(output) if output else None,
                         "content": content,
                     },

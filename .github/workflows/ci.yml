@@ -224,7 +224,8 @@ jobs:
         run: |
           sudo add-apt-repository --yes "ppa:kicad/kicad-${KICAD_SERIES}-releases"
           sudo apt-get install --yes --no-install-recommends kicad ngspice iverilog xvfb xauth
-          python -m pip install ./mcp_server
+          python install.py kicad --client generic --output-dir "$RUNNER_TEMP/connections"
+          EDA_MCP_TEST_CONFIG="$RUNNER_TEMP/connections/eda-kicad.json" xvfb-run -a python -m unittest discover -s mcp_server/tests -t mcp_server -p test_platform_connections.py -k test_kicad
           xvfb-run -a python -c 'import os; from multisim_mcp.kicad_backend import resolve_kicad_cli; assert resolve_kicad_cli()[1].startswith(os.environ["KICAD_SERIES"] + ".")'
           xvfb-run -a python -m unittest discover -s mcp_server/tests -t mcp_server -p test_kicad_backend.py -v
       - name: Verify the shared ladder from the installed package
@@ -288,7 +289,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes ngspice
-          python -m pip install ./mcp_server
+          python install.py ngspice --client generic --output-dir "$RUNNER_TEMP/connections"
+          EDA_MCP_TEST_CONFIG="$RUNNER_TEMP/connections/eda-ngspice.json" python -m unittest discover -s mcp_server/tests -t mcp_server -p test_platform_connections.py -k test_ngspice
           python -m pip check
       - name: Verify real ngspice backend and complete experiment pipeline
         run: >-
@@ -337,7 +339,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --install-recommends gnucap
-          python -m pip install ./mcp_server
+          python install.py gnucap --client generic --output-dir "$RUNNER_TEMP/connections"
+          EDA_MCP_TEST_CONFIG="$RUNNER_TEMP/connections/eda-gnucap.json" python -m unittest discover -s mcp_server/tests -t mcp_server -p test_platform_connections.py -k test_gnucap
       - name: Verify linear devices and the shared hierarchy
         run: |
           python -m unittest discover -s mcp_server/tests -t mcp_server -p test_gnucap_backend.py -v

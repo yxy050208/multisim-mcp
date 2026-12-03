@@ -181,6 +181,7 @@ from multisim_mcp.multisim_backend import MultisimBackend
 from multisim_mcp.ngspice_backend import NgspiceBackend, cancellable_process_runner
 from multisim_mcp.gnucap_backend import GnucapBackend
 from multisim_mcp.kicad_backend import KiCadBackend
+from multisim_mcp.platform_profiles import PLATFORM_PROFILES, connection_name, selected_platform
 from multisim_mcp import component_placement
 from multisim_mcp.backend_selection import (
     EXPERIMENT_BACKEND_ENV,
@@ -239,6 +240,9 @@ _WORKER_EXECUTOR = ThreadPoolExecutor(
     thread_name_prefix="multisim-worker",
 )
 _TOOL_PROFILE = selected_tool_profile()
+_PLATFORM_ID = selected_platform()
+_PLATFORM = PLATFORM_PROFILES.get(_PLATFORM_ID)
+_DEFAULT_SPICE_BACKEND = _PLATFORM_ID if _PLATFORM and "run_spice_netlist" in _PLATFORM.tools else "multisim"
 
 
 # Preserve deliberate tool errors so clients receive the actionable message
@@ -275,6 +279,16 @@ def _invoke_tool_on_worker_thread(function: Any, args: tuple, kwargs: dict) -> A
 class MultisimMCPServer(MCPServer):
     """MCPServer that serializes calls to the isolated Multisim worker."""
 
+    def resource(self, uri: str, **kwargs: Any) -> Any:
+        if _PLATFORM and not (_PLATFORM.supports_experiments and uri.startswith("multisim://experiments/")):
+            return lambda function: function
+        return super().resource(uri, **kwargs)
+
+    def prompt(self, *args: Any, **kwargs: Any) -> Any:
+        if _PLATFORM:
+            return lambda function: function
+        return super().prompt(*args, **kwargs)
+
     async def list_tools(self) -> list[Any]:
         """List tools with schemas normalized for the DSH registration subset."""
         tools = await super().list_tools()
@@ -290,7 +304,8 @@ class MultisimMCPServer(MCPServer):
         register = super().tool(*decorator_args, **decorator_kwargs)
 
         def decorator(function: Any) -> Any:
-            if not tool_enabled(function.__name__, _TOOL_PROFILE):
+            name = function.__name__
+            if not tool_enabled(name, _TOOL_PROFILE) or (_PLATFORM and name not in _PLATFORM.tools):
                 # Keep the original callable available to internal code and unit
                 # tests while omitting it from MCP tools/list for this process.
                 return function
@@ -318,9 +333,9 @@ class MultisimMCPServer(MCPServer):
 
 
 mcp = MultisimMCPServer(
-    "multisim",
+    connection_name(_PLATFORM_ID),
     version=__version__,
-    instructions=(
+    instructions=_PLATFORM.instructions if _PLATFORM else (
         "Generate editable Multisim circuits, run validated experiments, and "
         "read completed experiment artifacts through multisim:// resources. "
         "Use submit_circuit_experiment for resilient long runs and "
@@ -740,6 +755,21 @@ def connect() -> dict:
     return client.connect()
 
 
+def _backend_status(service: EdaApplicationService, requirements: dict[str, Any] | None) -> dict:
+    status = {"eda_backends": [profile.to_dict() for profile in service.discover_backends()]}
+    if requirements is not None:
+        request = BackendCompatibilityRequest.from_dict(requirements)
+        try:
+            selected = service.negotiate(request)
+            status["backend_selection"] = {"selected": selected.to_dict(), "diagnostics": {}}
+        except BackendCompatibilityError as exc:
+            status["backend_selection"] = {
+                "selected": None,
+                "diagnostics": {key: [item.to_dict() for item in items] for key, items in exc.diagnostics.items()},
+            }
+    return status
+
+
 @mcp.tool()
 def runtime_status(
     target_version: str | None = None,
@@ -747,6 +777,17 @@ def runtime_status(
 ) -> dict:
     """Check local EDA runtime compatibility without starting Multisim."""
     profile = tool_profile_status(_TOOL_PROFILE)
+    if _PLATFORM:
+        profile["tool_count"] = sum(tool_enabled(name, _TOOL_PROFILE) for name in _PLATFORM.tools)
+        requirements = backend_requirements
+        if target_version and not (requirements or {}).get("engine_version"):
+            requirements = {**(requirements or {}), "engine_version": target_version}
+        return {
+            "platform": _PLATFORM_ID,
+            "tool_profile": profile,
+            "native_runtime": _PLATFORM.probe(),
+            **_backend_status(_eda_application_service(), requirements),
+        }
     contract = build_capabilities(
         server_version=__version__, tool_profile=profile,
         target_version=target_version,
@@ -770,21 +811,7 @@ def runtime_status(
     result["tool_profile"] = profile
     result["api_contract"] = contract
     result["engineering_runtime"] = engineering_runtime_readiness(result)
-    eda_service = _eda_application_service()
-    result["eda_backends"] = [
-        capabilities.to_dict()
-        for capabilities in eda_service.discover_backends()
-    ]
-    if backend_requirements is not None:
-        requirements = BackendCompatibilityRequest.from_dict(backend_requirements)
-        try:
-            selected = eda_service.negotiate(requirements)
-            result["backend_selection"] = {"selected": selected.to_dict(), "diagnostics": {}}
-        except BackendCompatibilityError as exc:
-            result["backend_selection"] = {
-                "selected": None,
-                "diagnostics": {key: [d.to_dict() for d in items] for key, items in exc.diagnostics.items()},
-            }
+    result.update(_backend_status(_eda_application_service(), backend_requirements))
     result["ngspice_runtime"] = NgspiceBackend().probe_runtime()
     result["experiment_backend"] = {
         "selected": selected_experiment_backend(),
@@ -1437,6 +1464,8 @@ def retry_experiment_job(job_id: str) -> JobSubmission:
 @mcp.tool()
 def lookup_component_mapping(part_number: str, backend: str, target_version: str) -> dict:
     """Look up exact parts, functional substitutes or behavioral references for one EDA version."""
+    if _PLATFORM and backend.strip().casefold() != _PLATFORM_ID:
+        raise ValueError(f"This connection uses {_PLATFORM_ID}.")
     return _lookup_component_mapping(part_number, backend, target_version)
 
 
@@ -2229,7 +2258,7 @@ def run_spice_netlist(
     max_points: int = 2000,
     unsafe_commands: bool = False,
     overwrite: bool = False,
-    backend: str = "multisim",
+    backend: str = _DEFAULT_SPICE_BACKEND,
     engine_version: str | None = None,
 ) -> dict:
     """Simulate SPICE or a CircuitDesign on Multisim/ngspice, or a structured linear design on GNUCAP (op).
@@ -2238,6 +2267,9 @@ def run_spice_netlist(
     arbitrary command sourcing. Unrestricted engine commands require both the
     ``unsafe_commands`` argument and an explicit server-side environment flag.
     """
+    backend_id = backend.strip().casefold()
+    if _PLATFORM and backend_id != _PLATFORM_ID:
+        raise ValueError(f"This connection uses {_PLATFORM_ID}.")
     if isinstance(netlist, dict):
         design = CircuitDesign.from_dict(netlist)
         netlist = circuit_design_to_spice(design)
@@ -2245,7 +2277,6 @@ def run_spice_netlist(
         design = circuit_design_from_spice(
             netlist, title="Standalone SPICE simulation", allow_unsupported=True
         )
-    backend_id = backend.strip().casefold()
     service = _eda_application_service()
     if engine_version is not None:
         required = BackendCompatibilityRequest(
@@ -2687,13 +2718,14 @@ def _create_schematic_impl(
 
 def _eda_application_service(*, kicad_version: str | None = None) -> EdaApplicationService:
     """Build the compatibility service without retaining MCP/COM transport state."""
+    adapters = (
+        MultisimBackend(_create_schematic_impl, _run_spice_netlist_impl),
+        NgspiceBackend(),
+        KiCadBackend(kicad_version),
+        GnucapBackend(),
+    )
     return EdaApplicationService(
-        [
-            MultisimBackend(_create_schematic_impl, _run_spice_netlist_impl),
-            NgspiceBackend(),
-            KiCadBackend(kicad_version),
-            GnucapBackend(),
-        ],
+        (adapter for adapter in adapters if not _PLATFORM or adapter.backend_id == _PLATFORM_ID),
         fallback_backends=("gnucap",),
     )
 

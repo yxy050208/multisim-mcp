@@ -1,0 +1,36 @@
+# 按 EDA 平台安装 MCP 接入
+
+从仓库根目录运行下表中的一条命令。使用 Python 3.10 或更高版本的虚拟环境。安装器用当前解释器安装仓库中的 Python 包，为选定的平台生成 stdio 客户端配置。四种接入共用一个 wheel，已有的 EDA 软件继续由用户管理。
+
+| 需要的接入 | 仓库内安装命令 | 可以做什么 |
+| --- | --- | --- |
+| 通用 | `python install.py` | 使用完整工具集，按操作选择后端 |
+| Multisim | `python install.py multisim` | 在已授权的 Windows 主机上生成、打开和仿真原理图，读取实验结果 |
+| KiCad | `python install.py kicad` | 生成可编辑原理图，使用本机 KiCad 9/10 检查引脚、运行 ERC、导出 BOM 和 PDF |
+| ngspice | `python install.py ngspice` | SPICE 仿真、完整电路实验与波形测量 |
+| GNUCAP | `python install.py gnucap` | 在 Linux 上运行结构化线性电路的直流工作点分析 |
+
+组合安装只运行一次前端 pip 安装。下面的命令为 Codex 生成两条独立的连接。
+
+```sh
+python install.py kicad ngspice --client codex
+```
+
+安装命令打印配置文件的路径。默认生成 Claude Desktop 的 `mcpServers` JSON，目录为 `.multisim-mcp/connections/claude-desktop/`。将所选文件里的条目加入客户端现有配置，重启客户端即可使用。`--client` 也支持 `codex`、`deepseek-harness` 和 `generic`。通用连接名为 `eda`，各平台分别使用 `eda-kicad` 等名字。重复安装可以复用相同的配置。用 `--output-dir` 指定其他目录，或用 `--force` 更新安装器生成的片段。
+
+## 复用本机软件
+
+- **Multisim** 接入使用 Windows 上的 32 位 COM worker。可直接用装有 pywin32 的 32 位 Python 运行安装命令。64 位前端可以用 `python install.py multisim --worker-python "C:\path\to\python32\python.exe"` 同时安装 worker 的 Python 包。配置会记录这个解释器的位置。需要生成原理图时，按原有流程从本机授权安装创建模板包。[Multisim 安装说明](MULTI_CLIENT_INSTALL.md)
+- **KiCad** 接入可在没有 CLI 时生成原理图。原生引脚、ERC、BOM 和 PDF 检查需要本机 `kicad-cli`。安装器识别显式设置的 `MULTISIM_MCP_KICAD_CLI`，服务也支持从 PATH 和常见安装目录查找。[KiCad 导出说明](KICAD_SCHEMATICS.md)
+- **ngspice** 接入使用 PATH 中的 `ngspice` 或 `MULTISIM_MCP_NGSPICE` 指向的可执行文件。该连接中的 `run_spice_netlist` 和 `run_circuit_experiment` 都使用 ngspice。[ngspice 实验说明](OPEN_EDA_BACKENDS.md)
+- **GNUCAP** 接入使用 Linux 上带发行版插件的 `gnucap`。自定义安装可以设置 `MULTISIM_MCP_GNUCAP` 和 `GNUCAP_PLUGPATH`。[支持的器件和分析](EDA_COMPATIBILITY.md)
+
+安装前设置的上述后端路径会写入对应的客户端片段，供从桌面启动的客户端使用。在客户端调用 `runtime_status` 可以查看连接选择的平台和 `native_runtime.available`。原生电路验证使用同一份分层电阻链。[各平台的验收命令](EDA_LADDER_CONFORMANCE.md)
+
+已有的 `multisim-mcp` 启动命令和 MCP 注册标识继续可用。仓库源码安装也支持直接启动，例如 `multisim-mcp serve --platform kicad`。高级设计、跨平台比较和完整的实验提示使用通用连接。PyPI 上已发布的 1.3.1 使用其原有安装方式，本文的平台命令随当前源码提供。
+
+DeepSeek Harness 插件市场继续使用 `multisim-mcp-dsh-plugin` 和仓库的 `integrations/deepseek-harness` 目录。固定版本的安装命令是 `dsh plugin --profile web add "multisim-mcp-dsh-plugin@1.3.1"`。原有插件的默认工具配置为 `experiment`。[插件安装说明](../integrations/deepseek-harness/README.md)
+
+## 接入下一个平台
+
+在应用服务注册后端，在 `PLATFORM_PROFILES` 添加同名条目，列出能执行的工具、本机探测方法和可传递给客户端的运行时环境变量。安装器、CLI 和工具发现都会读取这份目录。提供完整电路实验的平台还需接入实验执行器。给新操作添加真实的 MCP 调用测试，并根据它支持的操作通过共享电阻链的仿真或引脚验收。[平台目录](../mcp_server/multisim_mcp/platform_profiles.py) · [后端验收约定](EDA_LADDER_CONFORMANCE.md)
