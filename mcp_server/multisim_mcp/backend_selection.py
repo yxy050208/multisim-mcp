@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 
+from .platform_profiles import selected_platform
+
 
 EXPERIMENT_BACKEND_ENV = "MULTISIM_MCP_EXPERIMENT_BACKEND"
 EXPERIMENT_BACKENDS = ("multisim", "ngspice")
@@ -24,6 +26,9 @@ def selected_experiment_backend(
     environment: Mapping[str, str] | None = None,
 ) -> str:
     source = os.environ if environment is None else environment
+    platform = selected_platform(source)
+    if platform in EXPERIMENT_BACKENDS:
+        return platform
     return normalize_experiment_backend(source.get(EXPERIMENT_BACKEND_ENV))
 
 

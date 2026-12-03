@@ -1,0 +1,65 @@
+"""Regression checks for single- and multi-platform source installation."""
+
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import runpy
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from multisim_mcp.platform_profiles import PLATFORM_ENV
+
+
+ROOT = Path(__file__).resolve().parents[2]
+with patch.object(sys, "path", sys.path.copy()):
+    install = runpy.run_path(str(ROOT / "install.py"))["main"]
+
+
+class SourceInstallTest(unittest.TestCase):
+    def test_combined_install_only_provisions_python_and_scopes_runtime_paths(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("subprocess.run") as run, redirect_stdout(StringIO()):
+            args = ["kicad", "ngspice", "ngspice", "--output-dir", tmp]
+            with patch.dict(os.environ, {"MULTISIM_MCP_KICAD_CLI": "kc", "MULTISIM_MCP_NGSPICE": "ng"}):
+                self.assertEqual(install(args), 0)
+                self.assertEqual(install(args), 0)
+            self.assertEqual(len(run.call_args_list), 2)
+            for call in run.call_args_list:
+                self.assertEqual(call.args[0], [sys.executable, "-m", "pip", "install", str(ROOT / "mcp_server")])
+            paths = sorted(Path(tmp).glob("*.json"))
+            self.assertEqual([p.stem for p in paths], ["eda-kicad", "eda-ngspice"])
+            for path, key, value, other in (
+                (paths[0], "MULTISIM_MCP_KICAD_CLI", "kc", "MULTISIM_MCP_NGSPICE"),
+                (paths[1], "MULTISIM_MCP_NGSPICE", "ng", "MULTISIM_MCP_KICAD_CLI"),
+            ):
+                spec = json.loads(path.read_text(encoding="utf-8"))["mcpServers"][path.stem]
+                self.assertEqual(spec["command"], sys.executable)
+                self.assertEqual(spec["env"][PLATFORM_ENV], path.stem[4:])
+                self.assertEqual(spec["env"][key], value)
+                self.assertNotIn(other, spec["env"])
+
+    def test_universal_is_default_and_existing_client_edits_survive(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("subprocess.run") as run:
+            args = ["--output-dir", tmp, "--client", "generic"]
+            with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                self.assertEqual(install(args), 0)
+                path = Path(tmp) / "eda.json"
+                self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["env"][PLATFORM_ENV], "all")
+                path.write_text("local configuration", encoding="utf-8")
+                with self.assertRaises(SystemExit) as error:
+                    install(args)
+                self.assertEqual(error.exception.code, 1)
+                run.assert_called_once()
+                self.assertEqual(path.read_text(encoding="utf-8"), "local configuration")
+                self.assertEqual(install([*args, "--force"]), 0)
+                self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["env"][PLATFORM_ENV], "all")
+
+    def test_invalid_selection_does_not_run_pip(self):
+        with patch("subprocess.run") as run, redirect_stderr(StringIO()):
+            with self.assertRaises(SystemExit) as error:
+                install(["unknown"])
+            self.assertEqual(error.exception.code, 2)
+            run.assert_not_called()

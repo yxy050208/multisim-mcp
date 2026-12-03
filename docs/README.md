@@ -4,7 +4,7 @@
 
 | 我想做什么 | 从这里开始 | 可运行的样例或验证记录 |
 | --- | --- | --- |
-| 安装、连接客户端、诊断运行环境 | [客户端设置](MULTI_CLIENT_INSTALL.md) · [运行时验证](REAL_RUNTIME_VALIDATION.md) | [实验流程](VERIFIED_WORKFLOW.md) |
+| 安装、连接客户端、诊断运行环境 | [选择 EDA 平台](EDA_INSTALL.md) · [客户端设置](MULTI_CLIENT_INSTALL.md) · [运行时验证](REAL_RUNTIME_VALIDATION.md) | [实验流程](VERIFIED_WORKFLOW.md) |
 | 判断某个 EDA 版本能做什么 | [后端操作与版本](EDA_COMPATIBILITY.md) · [Multisim 实机矩阵](COMPATIBILITY.md) | [组件覆盖](COMPONENT_COVERAGE.md) · [版本证据清单](../compatibility/) |
 | 增加器件、模型或模板 | [器件适配器](COMPONENT_ADAPTERS.md) · [原生器件接入](NATIVE_COMPONENT_INTEGRATION_GUIDE.md) | [可分发适配器样例](component-adapter.example.json) · [模型来源与限制](SPICE_COMPATIBILITY_AND_PROVENANCE.md) |
 | 验证模拟电路和布局 | [组合模拟工作流](COMPOSED_ANALOG_WORKFLOW.md) · [单板布局](SINGLE_BOARD_LAYOUT_OPTIMIZATION.md) | [LM324AJ](THESIS_PLUGIN_ACCEPTANCE_20260909.md) · [2N3904](COMMON_EMITTER_NATIVE_ACCEPTANCE.md) · [桥式整流](RECTIFIER_NATIVE_ACCEPTANCE.md) · [电容优化](RECTIFIER_OPTIMIZATION.md) |

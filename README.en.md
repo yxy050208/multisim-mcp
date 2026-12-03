@@ -9,6 +9,10 @@ An unofficial local MCP server that lets an AI agent generate editable NI
 Multisim circuits from constrained SPICE input, run experiments, export data,
 and create reproducible reports.
 
+## Install for your EDA platform
+
+From a source checkout, run `python install.py` for the universal MCP connection. Choose a single platform with `python install.py kicad`, `python install.py multisim`, `python install.py ngspice` or `python install.py gnucap`. For example, `python install.py kicad ngspice --client codex` installs the shared Python server once and writes two independent client entries. Add the printed snippets to your MCP client. Each connection uses your existing EDA installation. [Platform setup](docs/EDA_INSTALL.md)
+
 MCP Core **1.3.1** is available on GitHub, PyPI and the official MCP Registry. The DeepSeek Harness plugin is distributed separately through npm. [Release](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.1) · [PyPI](https://pypi.org/project/multisim-mcp/1.3.1/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.1) · [npm](https://www.npmjs.com/package/multisim-mcp-dsh-plugin/v/1.3.1) · [1.3.1 release notes](docs/RELEASE_NOTES_v1.3.1.md)
 
 The current source supports native Multisim 14.3 schematic round trips, hierarchical ngspice simulation, and editable schematics in KiCad 9.0.9 and 10.0.8. The SN74HC595/165 example includes a routed board, native DRC and digital timing checks. The full MCP profile exposes 125 tools. [Documentation index](docs/README.md) · [Compatibility by operation](docs/EDA_COMPATIBILITY.md) · [Board and timing example](examples/kicad/shift-register-board/README.md) · [Development roadmap](docs/ROADMAP_TO_2.0.md)

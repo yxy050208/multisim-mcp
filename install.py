@@ -1,0 +1,100 @@
+"""Install the shared MCP package and write a client connection for each selected EDA."""
+
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parent
+PACKAGE = ROOT / "mcp_server"
+sys.path.insert(0, str(PACKAGE))
+
+from multisim_mcp.cli import CLIENTS, render_client_config
+from multisim_mcp.platform_profiles import PLATFORM_PROFILES, connection_name
+
+
+def write_connection(path: Path, content: str, replace: bool) -> None:
+    """Publish a complete snippet once and allow identical installs to be repeated."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            stream.write(content.encode("utf-8"))
+        if replace:
+            os.replace(temporary, path)
+            return
+        try:
+            if os.name == "nt":
+                temporary.rename(path)  # On Windows an existing destination is never replaced.
+            else:
+                os.link(temporary, path)
+        except FileExistsError:
+            if path.read_text(encoding="utf-8") != content:
+                raise FileExistsError(f"Existing connection differs: {path}. Use --force to replace it.") from None
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    options = ("all", *PLATFORM_PROFILES)
+    parser.add_argument("platforms", nargs="*", metavar="PLATFORM",
+                        help=f"one or more of {', '.join(options)} (default: all, a single universal connection)")
+    parser.add_argument("--client", choices=CLIENTS, default="claude-desktop",
+                        help="client configuration format (default: claude-desktop JSON)")
+    parser.add_argument("--output-dir", type=Path, help="directory for generated client snippets")
+    parser.add_argument("--force", action="store_true", help="replace conflicting generated snippets")
+    parser.add_argument("--worker-python", type=Path, help="also install the Multisim MCP worker in this 32-bit Windows Python")
+    args = parser.parse_args(argv)
+    selected = dict.fromkeys(args.platforms or ["all"])
+    unknown = selected.keys() - set(options)
+    if unknown:
+        parser.error(f"unknown platform: {', '.join(sorted(unknown))}. Choose from {', '.join(options)}.")
+    if args.worker_python and (os.name != "nt" or selected.keys().isdisjoint({"all", "multisim"})):
+        parser.error("--worker-python requires a Multisim or universal connection on Windows")
+    worker = args.worker_python.resolve() if args.worker_python else None
+    directory = args.output_dir or ROOT / ".multisim-mcp" / "connections" / args.client
+    extension = {"codex": "toml", "deepseek-harness": "yaml"}.get(args.client, "json")
+    snippets = {}
+    for platform in selected:
+        name = connection_name(platform)
+        profiles = PLATFORM_PROFILES.values() if platform == "all" else [PLATFORM_PROFILES[platform]]
+        runtime = {key: os.environ[key] for profile in profiles
+                   for key in profile.runtime_variables if os.environ.get(key)}
+        snippets[directory / f"{name}.{extension}"] = render_client_config(
+            args.client, server_name=name, python_executable=sys.executable,
+            tool_profile="full", platform=platform,
+            runtime_environment=runtime,
+            worker_python=str(worker) if worker and platform in ("all", "multisim") else None,
+        )
+    try:
+        for path, content in snippets.items():
+            if not args.force and path.exists() and path.read_text(encoding="utf-8") != content:
+                raise FileExistsError(f"Existing connection differs: {path}. Use --force to replace it.")
+        interpreters = [Path(sys.executable)]
+        if worker:
+            subprocess.run([str(worker), "-c",
+                            "import struct, sys; sys.exit(0 if struct.calcsize('P') == 4 and sys.version_info >= (3, 10) "
+                            "else 'The Multisim worker requires 32-bit Python 3.10 or newer.')"], check=True)
+            if not worker.samefile(sys.executable):
+                interpreters.append(worker)
+        for python in interpreters:
+            subprocess.run([str(python), "-m", "pip", "install", str(PACKAGE)], check=True)
+        for path, content in snippets.items():
+            write_connection(path, content, args.force)
+            print(path.resolve())
+    except subprocess.CalledProcessError as exc:
+        return exc.returncode
+    except (OSError, UnicodeError) as exc:
+        parser.exit(1, f"{exc}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

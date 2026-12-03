@@ -8,6 +8,10 @@
 让 AI Agent 根据实验要求自动生成 Multisim 电路、运行仿真、提取实验数据，并导出
 电路图、CSV、波形图和实验报告。
 
+## 按 EDA 平台安装
+
+从仓库根目录运行 `python install.py` 安装通用 MCP 接入。只用一个平台时，运行 `python install.py kicad`、`python install.py multisim`、`python install.py ngspice` 或 `python install.py gnucap`。也可以用 `python install.py kicad ngspice --client codex` 一次生成两条独立连接。安装器复用本机已有的 EDA 软件，并打印客户端配置片段的位置。[安装与首次验证](docs/EDA_INSTALL.md)
+
 ## 开源发布状态
 
 稳定版 MCP Core 1.3.1 已发布，包含 Python MCP 服务、CLI、EDA 核心和 Issue #41 修复。DeepSeek Harness 插件单独以 npm 包发行。安装稳定版可查对应发布说明，跟进主干开发可看路线图。[GitHub Release](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.1) · [PyPI](https://pypi.org/project/multisim-mcp/1.3.1/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.1) · [npm](https://www.npmjs.com/package/multisim-mcp-dsh-plugin/v/1.3.1) · [1.3.1 发布说明](docs/RELEASE_NOTES_v1.3.1.md)

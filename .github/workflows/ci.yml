@@ -5,6 +5,49 @@ on:
   pull_request:
 
 jobs:
+  universal-install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Install the published universal package and save its client entry
+        run: |
+          python -m pip install --index-url https://pypi.org/simple "multisim-mcp==1.3.1"
+          python -m pip check
+          multisim-mcp config --client generic --output "${{ runner.temp }}/published.json"
+      - name: Upgrade from the checkout and generate the universal connection
+        run: |
+          python install.py --client generic --output-dir "${{ runner.temp }}/connections"
+          python -m pip check
+          multisim-mcp config --client generic --output "${{ runner.temp }}/existing-client.json"
+      - name: Connect through the published configuration and the new universal entry
+        shell: python
+        run: |
+          import asyncio
+          import json
+          import os
+          from pathlib import Path
+          from mcp import Client
+          from mcp.client.stdio import StdioServerParameters, stdio_client
+          from multisim_mcp.platform_profiles import PLATFORM_ENV
+          root = Path(os.environ["RUNNER_TEMP"])
+          published = json.loads((root / "published.json").read_text(encoding="utf-8"))
+          assert published == json.loads((root / "existing-client.json").read_text(encoding="utf-8"))
+          universal = json.loads((root / "connections/eda.json").read_text(encoding="utf-8"))
+          assert universal["env"][PLATFORM_ENV] == "all"
+          async def check():
+              for spec in (published, universal):
+                  async with Client(stdio_client(StdioServerParameters(**spec))) as client:
+                      names = {tool.name for tool in (await client.list_tools()).tools}
+                      assert len(names) == 125 and {"connect", "export_kicad_schematic", "run_spice_netlist"} <= names
+          asyncio.run(check())
+
   checks:
     runs-on: windows-latest
     steps:
@@ -207,28 +250,41 @@ jobs:
           PY
 
   linux-kicad:
+    name: linux-kicad (${{ matrix.series }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        series: ["9.0", "10.0"]
+        include:
+          - series: "9.0"
+            version: "9.0.9"
+            image: ghcr.io/kicad/kicad@sha256:e638b79b0321f29395a5b783e94bb9f3c73303e8da15da27b8f5cb4b67a37729
+          - series: "10.0"
+            version: "10.0.8"
+            image: ghcr.io/kicad/kicad@sha256:3f4a01786dfbe803a65f345c3342b765db9add913f5e9448f8356793714ddc34
+    container:
+      image: ${{ matrix.image }}
+      options: --user 0
     env:
-      KICAD_SERIES: ${{ matrix.series }}
-      MULTISIM_MCP_KICAD_CLI: /usr/bin/kicad-cli
+      KICAD_VERSION: ${{ matrix.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: "3.10"
-      - name: Install KiCad and verify native connectivity and ERC
+      - name: Set up the Python environment and board verification tools
         run: |
-          sudo add-apt-repository --yes "ppa:kicad/kicad-${KICAD_SERIES}-releases"
-          sudo apt-get install --yes --no-install-recommends kicad ngspice iverilog xvfb xauth
-          python -m pip install ./mcp_server
-          xvfb-run -a python -c 'import os; from multisim_mcp.kicad_backend import resolve_kicad_cli; assert resolve_kicad_cli()[1].startswith(os.environ["KICAD_SERIES"] + ".")'
+          apt-get -o Acquire::Retries=3 update
+          apt-get install --yes --no-install-recommends python3-venv iverilog xvfb xauth
+          python3 -m venv "$RUNNER_TEMP/eda-venv"
+          mkdir -p "$GITHUB_WORKSPACE/ci-evidence"
+          echo "$RUNNER_TEMP/eda-venv/bin" >> "$GITHUB_PATH"
+          echo "MULTISIM_MCP_KICAD_CLI=$(command -v kicad-cli)" >> "$GITHUB_ENV"
+      - name: Verify native connectivity and ERC through the installed connection
+        run: |
+          python install.py kicad --client generic --output-dir "$RUNNER_TEMP/connections"
+          xvfb-run -a python -c 'import os; from multisim_mcp.kicad_backend import resolve_kicad_cli; print(resolve_kicad_cli(os.environ["KICAD_VERSION"]))'
+          EDA_MCP_TEST_CONFIG="$RUNNER_TEMP/connections/eda-kicad.json" xvfb-run -a python -m unittest discover -s mcp_server/tests -t mcp_server -p test_platform_connections.py -k test_kicad
           xvfb-run -a python -m unittest discover -s mcp_server/tests -t mcp_server -p test_kicad_backend.py -v
       - name: Verify the shared ladder from the installed package
-        run: xvfb-run -a python -m multisim_mcp.conformance run kicad "$RUNNER_TEMP/ladder"
+        run: xvfb-run -a python -m multisim_mcp.conformance run kicad "$GITHUB_WORKSPACE/ci-evidence/ladder"
       - name: Upload the native ladder evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -236,10 +292,10 @@ jobs:
           retention-days: 14
           if-no-files-found: error
           path: |
-            ${{ runner.temp }}/ladder/report.json
-            ${{ runner.temp }}/ladder/native/netlist.xml
+            ci-evidence/ladder/report.json
+            ci-evidence/ladder/native/netlist.xml
       - name: Verify the sensor bridge and its fault cases
-        run: xvfb-run -a python examples/sensor-bridge/verify.py kicad "$RUNNER_TEMP/bridge"
+        run: xvfb-run -a python examples/sensor-bridge/verify.py kicad "$GITHUB_WORKSPACE/ci-evidence/bridge"
       - name: Upload the bridge report and native measurements
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -247,20 +303,20 @@ jobs:
           retention-days: 14
           if-no-files-found: error
           path: |
-            ${{ runner.temp }}/bridge/bridge.json
-            ${{ runner.temp }}/bridge/*/netlist.xml
+            ci-evidence/bridge/bridge.json
+            ci-evidence/bridge/*/netlist.xml
       - name: Check the routed shift-register board and simulate its native netlist
         working-directory: examples/kicad/shift-register-board
         run: |
-          xvfb-run -a python verify_board.py "$RUNNER_TEMP/register-board"
-          python simulate.py "$RUNNER_TEMP/register-board/netlist.xml" "$RUNNER_TEMP/register-timing"
+          xvfb-run -a python verify_board.py "$GITHUB_WORKSPACE/ci-evidence/register-board"
+          python simulate.py "$GITHUB_WORKSPACE/ci-evidence/register-board/netlist.xml" "$GITHUB_WORKSPACE/ci-evidence/register-timing"
 
       - name: Verify the hierarchical 16-bit board and simulate its native netlist
         working-directory: examples/kicad/shift-register-board
         run: |
-          xvfb-run -a python verify_board.py "$RUNNER_TEMP/register16-board" --width 16
-          python simulate.py "$RUNNER_TEMP/register16-board/netlist.xml" "$RUNNER_TEMP/register16-timing" \
-            --width 16 --swapped-netlist "$RUNNER_TEMP/register16-board/swapped.xml"
+          xvfb-run -a python verify_board.py "$GITHUB_WORKSPACE/ci-evidence/register16-board" --width 16
+          python simulate.py "$GITHUB_WORKSPACE/ci-evidence/register16-board/netlist.xml" "$GITHUB_WORKSPACE/ci-evidence/register16-timing" \
+            --width 16 --swapped-netlist "$GITHUB_WORKSPACE/ci-evidence/register16-board/swapped.xml"
       - name: Upload 16-bit netlists, rule checks and timing traces
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -268,10 +324,10 @@ jobs:
           retention-days: 14
           if-no-files-found: error
           path: |
-            ${{ runner.temp }}/register16-board/
-            ${{ runner.temp }}/register16-timing/*.json
-            ${{ runner.temp }}/register16-timing/*.log
-            ${{ runner.temp }}/register16-timing/*.vcd
+            ci-evidence/register16-board/
+            ci-evidence/register16-timing/*.json
+            ci-evidence/register16-timing/*.log
+            ci-evidence/register16-timing/*.vcd
 
   linux-ngspice:
     strategy:
@@ -288,7 +344,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes ngspice
-          python -m pip install ./mcp_server
+          python install.py ngspice --client generic --output-dir "$RUNNER_TEMP/connections"
+          EDA_MCP_TEST_CONFIG="$RUNNER_TEMP/connections/eda-ngspice.json" python -m unittest discover -s mcp_server/tests -t mcp_server -p test_platform_connections.py -k test_ngspice
           python -m pip check
       - name: Verify real ngspice backend and complete experiment pipeline
         run: >-
@@ -337,7 +394,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --install-recommends gnucap
-          python -m pip install ./mcp_server
+          python install.py gnucap --client generic --output-dir "$RUNNER_TEMP/connections"
+          EDA_MCP_TEST_CONFIG="$RUNNER_TEMP/connections/eda-gnucap.json" python -m unittest discover -s mcp_server/tests -t mcp_server -p test_platform_connections.py -k test_gnucap
       - name: Verify linear devices and the shared hierarchy
         run: |
           python -m unittest discover -s mcp_server/tests -t mcp_server -p test_gnucap_backend.py -v

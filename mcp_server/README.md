@@ -2,6 +2,10 @@
 
 <!-- mcp-name: io.github.yxy050208/multisim-mcp -->
 
+From the source repository, `python install.py` configures a universal MCP connection.
+Append `multisim`, `kicad`, `ngspice` or `gnucap` to install the connection for a locally available platform.
+[Platform installation guide](https://github.com/yxy050208/multisim-mcp/blob/main/docs/EDA_INSTALL.md)
+
 Unofficial Windows MCP server for creating NI Multisim schematics, running
 experiments, exporting data, and generating reproducible reports.
 
