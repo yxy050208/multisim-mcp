@@ -157,7 +157,10 @@ with deterministic no-COM executors on Python 3.10 and 32-bit Python 3.12.
 
 The public compatibility surface keeps Multisim as its default.
 `create_schematic_from_netlist` and `run_spice_netlist` are routed through the
-application service; the latter can select Multisim or ngspice. The explicit
+application service. The latter can select Multisim, ngspice or GNUCAP. GNUCAP
+supports DC bias for structured linear circuits. [GNUCAP scope and sensor bridge](../examples/sensor-bridge/README.md)
+
+The explicit
 SPICE adapter preserves a validated source netlist as authoritative and only
 compiles its documented structured subset when requested; unsupported or
 incomplete constructs fail closed instead of being guessed. Unsafe command

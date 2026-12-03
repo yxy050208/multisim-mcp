@@ -6,7 +6,7 @@ Use the MCP tool `runtime_status` with optional `backend_requirements` to query 
 {"backend_requirements":{"operation":"simulate","analysis":"op","required_platform":"linux","design_schema_version":2,"required_features":["hierarchical-simulation"]}}
 ```
 
-Read `backend_selection.selected` for the matching profile and its backend ID. Rejections include a diagnostic code and requested/supported values per candidate. The service orders matching profiles by backend ID. Capability matching describes adapter support. Runtime readiness is reported separately. Pass the chosen backend explicitly to `run_spice_netlist`. To pin execution, supply `engine_version` as well. The tool checks the installed solver before starting the analysis.
+Read `backend_selection.selected` for the matching profile and its backend ID. Rejections include a diagnostic code and requested/supported values per candidate. Automatic selection preserves the established adapters' priority, in backend ID order. The linear GNUCAP adapter is a fallback. Set `backend_id` to select it directly. Capability matching describes adapter support. Runtime readiness is reported separately. Pass the chosen backend explicitly to `run_spice_netlist`. To pin execution, supply `engine_version` as well. The tool checks the installed solver before starting the analysis.
 
 ## Version profiles
 
@@ -16,6 +16,7 @@ Read `backend_selection.selected` for the matching profile and its backend ID. R
 | Multisim 14.0 | The reviewed 14.0 profile admits v1 validation and command-engine simulation. ReportNetlist and ReportBOM were denied on the tested installation. Editable round-trip and hierarchical simulation are outside this profile. |
 | ngspice | The installed executable supplies its version on explicit version queries. The batch adapter supports v1/v2 designs and OP/DC/AC/transient simulation. |
 | KiCad 9.0.9 and 10.0.8 | Editable flat and hierarchical projects, native XML pin readback, ERC, BOM and PDF. Coverage and a runnable MCP request are in [KiCad schematics](KICAD_SCHEMATICS.md). |
+| GNUCAP 2017.10.03 | Linux batch OP for structured v1/v2 fixed-value R, L, C, V, I, E, G devices and nested local X instances. The native transcript records the engine version and top-level node voltages. |
 | Other engine versions | An explicit version requires a matching declaration or a successful version probe. |
 
 See [the native compatibility matrix](COMPATIBILITY.md) for version-specific evidence. The discovery envelope stays at version 1. Extension data lives under `metadata.eda_compatibility`, which older decoders can preserve. Existing third-party backends default to design schema 1 and can optionally implement `capabilities_for_version(version)`.
@@ -61,6 +62,6 @@ topology comparison.
 
 `run_spice_netlist` and `create_schematic_from_netlist` accept SPICE text or a serialized `CircuitDesign`. The schematic tool applies its existing parser, component mapping, and verification gates to the compiled deck. Schema 1 retains its original JSON representation. Schema 2 describes a structured top level and a nonempty `modules` array. Each module contains a unique name, ordered ports, and scoped components. An instance has kind `X`, an X-prefixed reference, an ordered node list, and the module name in `model`. The compiler emits one SPICE definition per module and preserves internal nodes across repeated instances. Net `0` is global ground. Undefined modules, port-count mismatches, duplicate local names, and recursive dependencies produce errors before solver execution.
 
-The installed package includes one two-level resistor ladder for all three backends. Multisim and ngspice check 33 DC junction voltages. KiCad reads back every sheet path, component and physical pin from its exported netlist. New adapters use the same input, numerical tolerance and connectivity reference. [Circuit input](../mcp_server/multisim_mcp/conformance/resistor-ladder.json) · [Run the benchmark and add a backend](EDA_LADDER_CONFORMANCE.md)
+The installed package includes one two-level resistor ladder for all four backends. Multisim, ngspice and GNUCAP check 33 DC junction voltages. KiCad reads back every sheet path, component and physical pin from its exported netlist. A loaded sensor bridge additionally measures differential output, input loading and bandwidth across component and wiring faults. [Circuit input](../mcp_server/multisim_mcp/conformance/resistor-ladder.json) · [Run the benchmark and add a backend](EDA_LADDER_CONFORMANCE.md) · [Sensor bridge](../examples/sensor-bridge/README.md)
 
 On the licensed Multisim 14.3 host, the same design produced a 5 V midpoint and a maximum absolute error of 4.0e-14 V across 33 junctions in the command engine. Opening the generated MS14 and exporting its connectivity verified 69 components and 68 non-ground nets. Pin comparison passed for all 69 components. These checks cover this ladder and the local 14.3 template pack.

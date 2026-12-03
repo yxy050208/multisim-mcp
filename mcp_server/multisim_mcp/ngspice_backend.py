@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import shutil
 import subprocess
@@ -21,23 +20,16 @@ from .eda_backend import (
     SchematicRequest,
     SimulationRequest,
 )
-from .eda_core import DESIGN_SCHEMA_VERSIONS, Artifact, ArtifactSet, CircuitDesign, _derived_identifier
+from .eda_core import DESIGN_SCHEMA_VERSIONS, CircuitDesign
 from .spice_provenance import parse_solver_version
 from .safety import validate_analysis_commands, validate_spice_netlist
+from .simulation_artifacts import simulation_artifact_set
 from .simulation_netlist import prepare_simulation_netlist
 from .spice_adapter import circuit_design_to_spice
 from .spice_raw import limit_points, parse_raw, summarize_columns, write_ascii_raw, write_csv
 
 
 NGSPICE_EXECUTABLE_ENV = "MULTISIM_MCP_NGSPICE"
-_ARTIFACT_TYPES = {
-    ".cir": ("netlist", "text/x-spice"),
-    ".csv": ("data", "text/csv"),
-    ".log": ("log", "text/plain"),
-    ".raw": ("simulation-data", "application/octet-stream"),
-    ".txt": ("commands", "text/plain"),
-}
-
 ProcessRunner = Callable[[list[str], Path, float], subprocess.CompletedProcess[str]]
 
 
@@ -226,40 +218,6 @@ def _require_output_directory(value: str | None) -> tuple[Path, bool]:
     return root, False
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _artifact_set(design: CircuitDesign, root: Path, paths: list[Path]) -> ArtifactSet:
-    artifacts: list[Artifact] = []
-    for index, path in enumerate(sorted(paths, key=lambda item: item.name), start=1):
-        if not path.is_file():
-            continue
-        kind, media_type = _ARTIFACT_TYPES.get(path.suffix.casefold(), ("artifact", "application/octet-stream"))
-        artifacts.append(
-            Artifact(
-                artifact_id=_derived_identifier(design.design_id, "simulate", index),
-                name=path.name,
-                kind=kind,
-                location=str(path),
-                media_type=media_type,
-                size=path.stat().st_size,
-                sha256=_sha256(path),
-            )
-        )
-    return ArtifactSet(
-        artifact_set_id=_derived_identifier(design.design_id, "simulate", hashlib.sha256(str(root).encode()).hexdigest()[:12]),
-        design_id=design.design_id,
-        producer="ngspice",
-        artifacts=tuple(artifacts),
-        metadata={"output_directory": str(root), "storage_location": str(root)},
-    )
-
-
 class NgspiceBackend:
     """Cross-platform simulation backend using a local ngspice process."""
 
@@ -441,7 +399,7 @@ class NgspiceBackend:
             backend_id=self.backend_id,
             operation="simulate",
             success=success,
-            artifacts=_artifact_set(request.design, root, paths),
+            artifacts=simulation_artifact_set(self.backend_id, request.design, root, paths),
             diagnostics=tuple(diagnostics),
             payload={
                 "compatibility_result": compatibility_result,

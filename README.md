@@ -14,6 +14,8 @@
 
 主干已验证 Multisim 14.3 的原生保存重开、分层电路的 ngspice 仿真，以及 KiCad 9.0.9 和 10.0.8 的可编辑原理图。两款移位寄存器另有整板 DRC 与时序样例。其他 Multisim 版本按操作分别记录支持范围。[文档导航](docs/README.md) · [兼容矩阵](docs/EDA_COMPATIBILITY.md) · [整板样例](examples/kicad/shift-register-board/README.md) · [开发路线图](docs/ROADMAP_TO_2.0.md)
 
+GNUCAP 是第四个 EDA 后端，可在 Linux 上求解分层线性电路的直流工作点。传感器电桥样例使用同一份设计，跨工具复核毫伏级输出、输入负载、滤波带宽和原理图引脚。[测量桥与复测命令](examples/sensor-bridge/README.md)
+
 本项目由社区独立维护。Multisim 原生操作需要本机授权安装，COM 在独立的 32 位 Python worker 中运行，MCP 前端可用 32 或 64 位 Python。通过 `tools/bootstrap_local_component_pack.py` 从自己的安装生成模板包。NI 模板、原始工程与实验输出保存在本地。[公开工件范围](docs/OPEN_SOURCE_SCOPE.md) · [发布流程](docs/PUBLISHING.md)
 
 开发分支新增只读的 `review_design_requirements` 需求契约审查：在基线实验前区分硬约束、

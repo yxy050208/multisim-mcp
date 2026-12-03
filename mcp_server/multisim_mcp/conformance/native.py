@@ -1,4 +1,4 @@
-"""Read native artifacts for the three reference adapters."""
+"""Read native artifacts for the reference adapters."""
 
 from __future__ import annotations
 
@@ -7,12 +7,18 @@ import re
 from xml.etree import ElementTree as ET
 
 from ..eda_core import CircuitDesign
+from ..gnucap_backend import GnucapBackend, read_gnucap_op
 from ..kicad_schematic import project_uuid
 from ..spice_raw import parse_raw
 
 
-def read_op(raw_path: Path) -> dict:
-    raw = parse_raw(str(raw_path))
+def read_op(raw_path: Path, *, gnucap_version: str | None = None) -> dict:
+    if gnucap_version is None:
+        raw = parse_raw(str(raw_path))
+    else:
+        raw = read_gnucap_op(raw_path)
+        if raw["header"]["engine_version"] != gnucap_version:
+            raise ValueError("GNUCAP version in the native transcript differs from the report")
     if (raw["header"]["plotname"].strip().casefold() not in {"operating point", "dc operating point"}
             or raw["n_points"] != 1 or raw["value_representation"] != "real"
             or "real" not in raw["header"].get("flags", "").casefold().split()):
@@ -57,10 +63,22 @@ def read_kicad(xml_path: Path, design: CircuitDesign) -> dict:
     return {"sheets": sheets, "components": list(origins.values()), "nets": nets}
 
 
-def run_native(backend: str, design: CircuitDesign, target: Path, required_version: str | None):
-    from .. import server
+def probe_solver_version(backend: str) -> str | None:
     from ..ngspice_backend import NgspiceBackend
     from ..spice_provenance import parse_solver_version
+
+    if backend == "gnucap":
+        return GnucapBackend().probe_version()
+    if backend == "ngspice":
+        return parse_solver_version(backend, NgspiceBackend().probe_runtime()["version"])[0]
+    if backend == "multisim":
+        from .. import server
+        return parse_solver_version(backend, server.client.connect()["version"])[0]
+    raise ValueError(f"Unknown simulation backend {backend!r}")
+
+
+def run_native(backend: str, design: CircuitDesign, target: Path, required_version: str | None):
+    from .. import server
 
     if backend == "kicad":
         result = server.export_kicad_schematic(design.to_dict(), str(target), design.design_id,
@@ -72,13 +90,13 @@ def run_native(backend: str, design: CircuitDesign, target: Path, required_versi
         operation, observed = "connectivity", read_kicad(artifact, design)
         negative = {"operation": "simulate"}
     else:
+        version = probe_solver_version(backend)
         if backend == "multisim":
-            banner = server.client.connect()["version"]
             negative = {"operation": "simulate", "analysis": "op", "required_platform": "linux"}
+        elif backend == "gnucap":
+            negative = {"operation": "simulate", "analysis": "tran"}
         else:
-            banner = NgspiceBackend().probe_runtime()["version"]
             negative = {"operation": "schematic"}
-        version, _ = parse_solver_version(backend, banner)
         if not version or (required_version is not None and version != required_version):
             raise ValueError(f"{backend}: observed engine version {version!r}, requested {required_version!r}")
         result = server.run_spice_netlist(design.to_dict(), "op", output_dir=str(target),
@@ -86,8 +104,8 @@ def run_native(backend: str, design: CircuitDesign, target: Path, required_versi
         if not result["success"]:
             raise ValueError(f"{backend} OP failed: {result.get('error') or result.get('diagnostics')}")
         # Multisim also returns its private working path. Read the published copy.
-        artifact = target / "result.raw"
-        operation, observed = "op", read_op(artifact)
+        artifact = Path(result["native_output"]) if backend == "gnucap" else target / "result.raw"
+        operation, observed = "op", read_op(artifact, gnucap_version=version if backend == "gnucap" else None)
 
     request = {"backend_id": backend, "engine_version": version, "design_schema_version": design.schema_version,
                **negative}

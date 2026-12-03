@@ -10,12 +10,12 @@ Multisim 执行实验，并导出 `.ms14`、原理图、raw、CSV、SVG 和 Mark
 
 MCP Core 1.3.1 is available on PyPI and the official MCP Registry. The package provides the Python server, CLI and optional loopback APIs for local clients. Native Multisim operations require a licensed local installation and a 32-bit COM worker. The MCP frontend supports 32-bit or 64-bit Python. [PyPI](https://pypi.org/project/multisim-mcp/1.3.1/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.1) · [Documentation](https://github.com/yxy050208/multisim-mcp/tree/main/docs)
 
-Linux and Docker do not run Multisim COM. With a local ngspice installation they
-can run safe SPICE simulation, complete experiments, verification, and the same
-optimization/correction services; otherwise they retain MCP initialization,
-tool discovery, and `runtime_status` diagnostics. COM-backed operations still
-fail closed outside Windows. The minimal non-root image contains no EDA runtime,
-NI software, samples, licenses, or extracted templates.
+Linux hosts with ngspice can run SPICE simulation, complete experiments,
+verification and optimization/correction services. The source tree also supports
+GNUCAP for structured linear DC operating points through `run_spice_netlist`
+with `backend="gnucap"`. The minimal non-root Docker image provides MCP
+initialization, tool discovery and `runtime_status` diagnostics. Native
+Multisim COM operations require Windows. [Sensor bridge example](https://github.com/yxy050208/multisim-mcp/tree/main/examples/sensor-bridge)
 
 ## Current capability
 

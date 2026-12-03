@@ -22,7 +22,7 @@ def run(backend: str, output: Path, engine_version: str | None) -> dict:
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     version, operation, artifact, observed, unsupported = run_native(backend, design, output / "native", engine_version)
-    native_format = "kicad-xml" if operation == "connectivity" else "spice3-ascii"
+    native_format = {"kicad": "kicad-xml", "gnucap": "gnucap-op"}.get(backend, "spice3-ascii")
     evidence = {"format": native_format, "path": artifact.relative_to(output).as_posix(), "sha256": _sha256(artifact)}
     report = {"schema_version": 1, "backend": backend, "engine_version": version,
               "design_sha256": design_sha256(design), "operation": operation, "observed": observed,
@@ -46,8 +46,11 @@ def check(paths: list[Path]) -> dict:
         if _sha256(native) != artifact["sha256"]:
             raise ValueError(f"{path}: native artifact path or SHA-256 differs")
         backend = report["backend"]
-        if report["operation"] == "op" and artifact["format"] == "spice3-ascii":
-            observed = read_op(native)
+        if backend == "gnucap" and artifact["format"] != "gnucap-op":
+            raise ValueError("GNUCAP acceptance requires its native operating-point transcript")
+        if report["operation"] == "op" and artifact["format"] in {"spice3-ascii", "gnucap-op"}:
+            version = report["engine_version"] if artifact["format"] == "gnucap-op" else None
+            observed = read_op(native, gnucap_version=version)
             if observed != report["observed"]:
                 raise ValueError(f"{path}: voltages differ from the native artifact")
         elif report["operation"] == "connectivity" and artifact["format"] == "kicad-xml":
@@ -75,7 +78,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     native = commands.add_parser("run", help="run one installed reference engine")
-    native.add_argument("backend", choices=("multisim", "ngspice", "kicad"))
+    native.add_argument("backend", choices=("multisim", "ngspice", "kicad", "gnucap"))
     native.add_argument("output", type=Path, help="new output directory")
     native.add_argument("--engine-version", help="require an exact installed version")
     verify = commands.add_parser("check", help="verify one or more portable report bundles")
