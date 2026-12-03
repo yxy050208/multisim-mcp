@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any, Sequence
 
-from multisim_mcp import __version__, cli_capabilities, cli_doctor
+from multisim_mcp import __version__, cli_capabilities, cli_doctor, cli_experiments
 from multisim_mcp.cli_common import SCHEMA_VERSION, _cli_error, _load_module
 # Retain the Python diagnostics interface exposed by earlier CLI versions.
 from multisim_mcp.cli_doctor import (
@@ -337,123 +337,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="emit a stable JSON result envelope",
     )
 
-    course_demo = subparsers.add_parser(
-        "course-demo",
-        help=(
-            "build the bilingual five-waveform course-design contract and, "
-            "optionally, run its verified reference experiment"
-        ),
-    )
-    course_demo.add_argument(
-        "--output",
-        required=True,
-        help="bundle directory for the manifest, spec, netlist, and commands",
-    )
-    course_demo.add_argument(
-        "--netlist",
-        help="optional custom netlist file; default is the behavioral reference",
-    )
-    course_demo.add_argument(
-        "--commands",
-        help="optional analysis-command file; default is tran 50n 400u",
-    )
-    course_demo.add_argument(
-        "--netlist-kind",
-        choices=("behavioral-reference", "native-multisim", "user-supplied"),
-        default="behavioral-reference",
-        help="evidence scope label recorded in the manifest",
-    )
-    course_demo.add_argument(
-        "--backend-note",
-        default="Requires a real local simulator for measured evidence.",
-        help="bounded evidence note recorded in the manifest",
-    )
-    course_demo.add_argument(
-        "--component-evidence",
-        help=(
-            "JSON object with HE555, 74LS74, LM324, and 1N4007 identity, "
-            "license, backend, and artifact hashes"
-        ),
-    )
-    course_demo.add_argument(
-        "--experiment-evidence",
-        help=(
-            "previously exported course experiment evidence JSON; cannot be "
-            "combined with --run"
-        ),
-    )
-    course_demo.add_argument(
-        "--run",
-        action="store_true",
-        help="run the verified experiment after creating the bundle",
-    )
-    course_demo.add_argument(
-        "--experiment-output",
-        help="separate output directory for run artifacts (default: OUTPUT/experiment)",
-    )
-    course_demo.add_argument(
-        "--timeout",
-        type=float,
-        default=120.0,
-        help="simulation timeout in seconds when --run is used (default: 120)",
-    )
-    course_demo.add_argument(
-        "--max-points",
-        type=int,
-        default=20_000,
-        help="maximum exported points when --run is used (default: 20000)",
-    )
-    course_demo.add_argument(
-        "--overwrite",
-        action="store_true",
-        help="allow writing into a non-empty bundle/output directory",
-    )
-    course_demo.add_argument(
-        "--json",
-        dest="json_command",
-        action="store_true",
-        help="emit a stable JSON result envelope",
-    )
-
-    behavioral_reference = subparsers.add_parser(
-        "behavioral-reference",
-        help=(
-            "convert a supported native DFF carrier and run its explicit "
-            "ngspice behavioral reference"
-        ),
-    )
-    behavioral_reference.add_argument(
-        "--netlist", required=True, help="UTF-8 native DFF carrier netlist file"
-    )
-    behavioral_reference.add_argument(
-        "--commands", required=True, help="UTF-8 safe ngspice analysis command file"
-    )
-    behavioral_reference.add_argument(
-        "--output", required=True, help="directory for ngspice artifacts"
-    )
-    behavioral_reference.add_argument(
-        "--timeout",
-        type=float,
-        default=120.0,
-        help="simulation timeout in seconds (default: 120)",
-    )
-    behavioral_reference.add_argument(
-        "--max-points",
-        type=int,
-        default=2000,
-        help="maximum returned waveform points (default: 2000)",
-    )
-    behavioral_reference.add_argument(
-        "--overwrite",
-        action="store_true",
-        help="allow overwriting existing output artifacts",
-    )
-    behavioral_reference.add_argument(
-        "--json",
-        dest="json_command",
-        action="store_true",
-        help="emit a stable JSON result envelope",
-    )
+    cli_experiments.register_waveform_parsers(subparsers)
 
     workbench_api = subparsers.add_parser(
         "workbench-api",
@@ -551,54 +435,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="emit one JSON startup envelope before serving",
     )
 
-    execute_handoff_parser = subparsers.add_parser(
-        "execute-handoff",
-        help=(
-            "validate a workbench controlled-execution handoff; use --confirm "
-            "to run schematic generation followed by verified simulation"
-        ),
-    )
-    execute_handoff_parser.add_argument(
-        "--handoff", required=True, help="JSON handoff downloaded from the workbench"
-    )
-    execute_handoff_parser.add_argument(
-        "--root",
-        required=True,
-        help="project root containing the handoff's relative output directory",
-    )
-    execute_handoff_parser.add_argument(
-        "--confirm",
-        action="store_true",
-        help="explicitly execute both steps after validation (default is dry-run validation)",
-    )
-    execute_handoff_parser.add_argument(
-        "--submit",
-        action="store_true",
-        help="after schematic generation, enqueue the simulation in the durable worker",
-    )
-    execute_handoff_parser.add_argument(
-        "--job-timeout",
-        type=float,
-        default=600.0,
-        help="maximum durable-job runtime in seconds when --submit is used (default: 600)",
-    )
-    execute_handoff_parser.add_argument(
-        "--heartbeat-timeout",
-        type=float,
-        default=180.0,
-        help="worker heartbeat timeout in seconds when --submit is used (default: 180)",
-    )
-    execute_handoff_parser.add_argument(
-        "--allow-overwrite",
-        action="store_true",
-        help="allow the handoff to overwrite existing artifacts; otherwise fail closed",
-    )
-    execute_handoff_parser.add_argument(
-        "--json",
-        dest="json_command",
-        action="store_true",
-        help="emit a stable JSON result envelope",
-    )
+    cli_experiments.register_handoff_parser(subparsers)
 
     deterministic_diagnosis = subparsers.add_parser(
         "diagnose-design",
@@ -1435,6 +1272,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cli_capabilities.run(args, json_output)
     if args.command == "doctor":
         return cli_doctor.run(args, json_output)
+    if args.command in cli_experiments.COMMANDS:
+        return cli_experiments.run(args, json_output)
     if args.command == "config":
         try:
             content = render_client_config(

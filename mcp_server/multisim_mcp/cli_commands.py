@@ -11,17 +11,12 @@ import webbrowser
 from pathlib import Path
 from typing import Any
 
-from multisim_mcp.cli_common import SCHEMA_VERSION, _cli_error, _load_module
+from multisim_mcp.cli_common import SCHEMA_VERSION, _cli_error, _load_module, _read_bounded_utf8
 from multisim_mcp.agent_audit import (
     AgentAuditTrail,
     validate_agent_audit_output,
 )
 from multisim_mcp.agent_runtime import BoundedToolLoop
-from multisim_mcp.course_demo import (
-    build_course_demo_spec,
-    load_course_experiment_evidence,
-    write_course_demo_bundle,
-)
 from multisim_mcp.correction_benchmarks import (
     run_standard_benchmarks,
     validate_standard_benchmarks,
@@ -76,12 +71,6 @@ from multisim_mcp.experiment_resources import (
     summarize_experiment,
 )
 from multisim_mcp.harness_skills import install_harness_skills
-from multisim_mcp.handoff_execution import (
-    execute_handoff,
-    load_handoff,
-    submit_handoff,
-    validate_handoff,
-)
 from multisim_mcp.model_provider import (
     MAX_MESSAGE_CHARS,
     ModelMessage,
@@ -256,24 +245,6 @@ def _print_provider_human(result: dict[str, Any]) -> None:
     for probe in result["probes"]:
         state = "OK" if probe["success"] else "FAIL"
         print(f"[{state}] {probe['provider']}: {probe['status']}")
-
-
-def _read_bounded_utf8(path: str, field_name: str) -> str:
-    source = Path(path).expanduser().resolve()
-    try:
-        with source.open("rb") as handle:
-            raw = handle.read(MAX_MESSAGE_CHARS * 4 + 1)
-    except OSError as exc:
-        raise ValueError(f"cannot read {field_name}: {exc}") from exc
-    if len(raw) > MAX_MESSAGE_CHARS * 4:
-        raise ValueError(f"{field_name} exceeds the size limit")
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeError as exc:
-        raise ValueError(f"{field_name} must be UTF-8") from exc
-    if len(text) > MAX_MESSAGE_CHARS:
-        raise ValueError(f"{field_name} exceeds the size limit")
-    return text
 
 
 def _read_model_input(args: argparse.Namespace) -> str:
@@ -982,213 +953,6 @@ def _run_inspect_project(args: argparse.Namespace) -> dict[str, Any]:
     return result
 
 
-def _summarize_course_demo_experiment(execution: dict[str, Any]) -> dict[str, Any]:
-    """Keep CLI JSON bounded while leaving complete artifacts on disk."""
-
-    summary: dict[str, Any] = {
-        key: execution[key]
-        for key in (
-            "success",
-            "experiment_id",
-            "resources",
-            "report",
-            "plot",
-            "output_dir",
-            "backend_id",
-            "verification",
-            "verification_path",
-            "spice_compatibility_path",
-        )
-        if key in execution
-    }
-    schematic = execution.get("schematic")
-    if isinstance(schematic, dict):
-        summary["schematic"] = {
-            key: schematic[key]
-            for key in ("success", "ms14", "image", "xml", "maturity")
-            if key in schematic
-        }
-    simulation = execution.get("simulation")
-    if isinstance(simulation, dict):
-        summary["simulation"] = {
-            key: simulation[key]
-            for key in (
-                "success",
-                "backend_id",
-                "n_points",
-                "columns",
-                "csv",
-                "raw",
-                "netlist",
-                "commands",
-                "log",
-                "output_dir",
-            )
-            if key in simulation
-        }
-    if not execution.get("success") and isinstance(execution.get("error"), dict):
-        summary["error"] = execution["error"]
-    return summary
-
-
-def _run_course_demo(args: argparse.Namespace) -> dict[str, Any]:
-    """Build the bounded five-waveform course demo and optionally run it."""
-
-    def read_evidence(path: str | None, label: str) -> dict[str, Any] | None:
-        if not path:
-            return None
-        text = _read_bounded_utf8(path, label)
-
-        def strict_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-            result: dict[str, Any] = {}
-            for key, value in pairs:
-                if key in result:
-                    raise ValueError(f"{label} contains duplicate field: {key}")
-                result[key] = value
-            return result
-
-        try:
-            payload = json.loads(
-                text,
-                object_pairs_hook=strict_object,
-                parse_constant=lambda value: (_ for _ in ()).throw(
-                    ValueError(f"non-finite number: {value}")
-                ),
-            )
-        except (json.JSONDecodeError, RecursionError, TypeError, ValueError) as exc:
-            raise ValueError(f"invalid {label} JSON: {exc}") from exc
-        if not isinstance(payload, dict):
-            raise ValueError(f"{label} JSON must contain one object")
-        return payload
-
-    netlist = (
-        Path(args.netlist).expanduser().read_text(encoding="utf-8")
-        if args.netlist
-        else None
-    )
-    commands = (
-        Path(args.commands).expanduser().read_text(encoding="utf-8")
-        if args.commands
-        else None
-    )
-    component_evidence = read_evidence(
-        args.component_evidence, "course component evidence"
-    )
-    experiment_evidence = read_evidence(
-        args.experiment_evidence, "course experiment evidence"
-    )
-    if args.run and experiment_evidence is not None:
-        raise ValueError("--experiment-evidence cannot be combined with --run")
-    result = write_course_demo_bundle(
-        args.output,
-        netlist=netlist,
-        commands=commands,
-        netlist_kind=args.netlist_kind,
-        backend_note=args.backend_note,
-        component_evidence=component_evidence,
-        experiment_evidence=experiment_evidence,
-        overwrite=args.overwrite,
-    )
-    if not args.run:
-        return {"command": "course-demo", "success": True, **result}
-
-    from multisim_mcp import server
-
-    output_dir = Path(args.output).expanduser().resolve()
-    experiment_output = (
-        Path(args.experiment_output).expanduser().resolve()
-        if args.experiment_output
-        else output_dir / "experiment"
-    )
-    spec = build_course_demo_spec(netlist, commands)
-    execution = server.run_verified_circuit_experiment(
-        spec,
-        str(experiment_output),
-        timeout=args.timeout,
-        max_points=args.max_points,
-        overwrite=args.overwrite,
-    )
-    if execution.get("success"):
-        experiment_evidence = load_course_experiment_evidence(experiment_output)
-        result = write_course_demo_bundle(
-            args.output,
-            netlist=netlist,
-            commands=commands,
-            netlist_kind=args.netlist_kind,
-            backend_note=args.backend_note,
-            component_evidence=component_evidence,
-            experiment_evidence=experiment_evidence,
-            overwrite=True,
-        )
-    return {
-        "command": "course-demo",
-        "success": bool(execution.get("success")),
-        **result,
-        "experiment": _summarize_course_demo_experiment(execution),
-    }
-
-
-def _run_execute_handoff(args: argparse.Namespace) -> dict[str, Any]:
-    """Validate and, only after explicit confirmation, execute a UI handoff."""
-    payload = load_handoff(args.handoff)
-    handoff = validate_handoff(payload, args.root)
-    overwrite_requested = bool(
-        handoff.schematic.get("overwrite") or handoff.simulation.get("overwrite")
-    )
-    if overwrite_requested and not args.allow_overwrite:
-        raise ValueError(
-            "handoff requests overwrite; repeat with --allow-overwrite only after reviewing the target"
-        )
-    if args.submit and not args.confirm:
-        raise ValueError("--submit requires --confirm")
-    result: dict[str, Any] = {
-        "command": "execute-handoff",
-        "success": True,
-        "mode": "execute" if args.confirm else "validate",
-        "project_root": str(handoff.project_root),
-        "output_dir": str(handoff.output_dir),
-        "approval_identity": handoff.approval_identity,
-        "simulation_started": False,
-    }
-    if not args.confirm:
-        result["next_step"] = (
-            "review the handoff and repeat with --confirm to execute schematic then simulation"
-        )
-        return result
-    execution = (
-        submit_handoff(
-            handoff,
-            allow_overwrite=bool(args.allow_overwrite),
-            job_timeout=args.job_timeout,
-            heartbeat_timeout=args.heartbeat_timeout,
-        )
-        if args.submit
-        else execute_handoff(
-            handoff,
-            allow_overwrite=bool(args.allow_overwrite),
-        )
-    )
-    result.update(execution)
-    return result
-
-
-def _run_behavioral_reference(args: argparse.Namespace) -> dict[str, Any]:
-    """Run one explicit native-DFF-to-ngspice behavioral reference experiment."""
-    from multisim_mcp import server
-
-    netlist = _read_bounded_utf8(args.netlist, "behavioral-reference netlist")
-    commands = _read_bounded_utf8(args.commands, "behavioral-reference commands")
-    result = server.run_behavioral_reference(
-        netlist,
-        commands,
-        output_dir=str(Path(args.output).expanduser().resolve()),
-        timeout=args.timeout,
-        max_points=args.max_points,
-        overwrite=args.overwrite,
-    )
-    return {"command": "behavioral-reference", **result}
-
-
 def run_workflow_command(
     args: argparse.Namespace, json_output: bool, parser: argparse.ArgumentParser
 ) -> int:
@@ -1285,93 +1049,6 @@ def run_workflow_command(
                     f"{entry.get('state', entry['integrity_status'])}"
                 )
         return 0 if result["success"] else 1
-    if args.command == "execute-handoff":
-        try:
-            result = _run_execute_handoff(args)
-        except (OSError, RuntimeError, ValueError) as exc:
-            if json_output:
-                print(
-                    json.dumps(
-                        {
-                            **_cli_error("execute-handoff", exc),
-                        },
-                        ensure_ascii=False,
-                        indent=2,
-                    )
-                )
-            else:
-                print(f"execute-handoff: {exc}", file=sys.stderr)
-            return 2
-        if json_output:
-            print(json.dumps(result, ensure_ascii=False, indent=2))
-        else:
-            print(result["mode"])
-            print(result["output_dir"])
-            if result.get("mode") == "validate":
-                print(result["next_step"])
-            else:
-                print("succeeded" if result.get("success") else "failed")
-                print(f"simulation_started={result.get('simulation_started', False)}")
-                if result.get("stage") == "queue" and isinstance(result.get("job"), dict):
-                    print(result["job"].get("job_id", ""))
-                    print(result["job"].get("status_uri", ""))
-        return 0 if result.get("success") else 1
-    if args.command == "course-demo":
-        try:
-            result = _run_course_demo(args)
-        except (OSError, RuntimeError, ValueError) as exc:
-            if json_output:
-                print(
-                    json.dumps(
-                        {
-                            **_cli_error("course-demo", exc),
-                        },
-                        ensure_ascii=False,
-                        indent=2,
-                    )
-                )
-            else:
-                print(f"course-demo: {exc}", file=sys.stderr)
-            return 2
-        if json_output:
-            print(json.dumps(result, ensure_ascii=False, indent=2))
-        else:
-            print(result["output_dir"])
-            print(result["requirement_count"])
-            if args.run:
-                experiment = result.get("experiment", {})
-                print(
-                    experiment.get("verification", {}).get(
-                        "overall_status", "unverified"
-                    )
-                )
-                print(experiment.get("report", ""))
-        return 0 if result.get("success") else 1
-    if args.command == "behavioral-reference":
-        try:
-            result = _run_behavioral_reference(args)
-        except (OSError, RuntimeError, ValueError) as exc:
-            if json_output:
-                print(
-                    json.dumps(
-                        {
-                            **_cli_error("behavioral-reference", exc),
-                        },
-                        ensure_ascii=False,
-                        indent=2,
-                    )
-                )
-            else:
-                print(f"behavioral-reference: {exc}", file=sys.stderr)
-            return 2
-        if json_output:
-            print(json.dumps(result, ensure_ascii=False, indent=2))
-        else:
-            print("PASS" if result.get("success") else "FAIL")
-            print(result.get("output_dir", ""))
-            if result.get("raw"):
-                print(result["raw"])
-        return 0 if result.get("success") else 1
     if args.command == "workbench-api":
         try:
             serve_workbench_api(

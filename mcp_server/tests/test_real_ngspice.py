@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -31,6 +33,25 @@ C1 out 0 1u
 
 @unittest.skipUnless(NGSPICE_AVAILABLE, "ngspice is not installed")
 class RealNgspiceTest(unittest.TestCase):
+    def test_course_demo_cli_writes_verified_waveform_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "course"
+            result = subprocess.run(
+                [sys.executable, "-X", "utf8", "-m", "multisim_mcp", "course-demo",
+                 "--output", str(output), "--run", "--json"],
+                cwd=Path(multisim_mcp.__file__).resolve().parents[1],
+                env={**os.environ, EXPERIMENT_BACKEND_ENV: "ngspice"},
+                capture_output=True, timeout=150,
+            )
+            self.assertEqual(result.returncode, 0, (result.stderr, result.stdout[-2000:]))
+            experiment = json.loads(result.stdout)["experiment"]
+            self.assertEqual(experiment["verification"]["counts"], {"pass": 12, "fail": 0, "unverified": 0})
+            verification = Path(experiment["verification_path"]).read_bytes()
+            evidence = json.loads((output / "course-experiment-evidence.json").read_bytes())
+            self.assertEqual(evidence["backend_id"], "ngspice")
+            self.assertEqual(evidence["artifact_sha256"], hashlib.sha256(verification).hexdigest())
+            self.assertTrue(evidence["integrity"]["matches_manifest"])
+
     def test_template_free_operating_point_in_a_fresh_interpreter(self) -> None:
         program = r"""
 import sys
