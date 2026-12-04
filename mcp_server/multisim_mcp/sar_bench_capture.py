@@ -10,6 +10,8 @@ import re
 import struct
 import wave
 
+from .sar_logic_capture import LOGIC_FORMATS, read_logic_capture, status_error
+
 
 def finite(value, name):
     if type(value) not in (float, int) or not -1e308 < value < 1e308:
@@ -64,18 +66,17 @@ def read_csv(raw, encoding, start, count):
         if frame != first + index:
             raise ValueError(f"Missing, repeated or out-of-order frame on CSV line {index+2}")
         values = []
-        for lane, cell in enumerate(row[1:]):
+        for cell in row[1:]:
             if not re.fullmatch(r"(?:[0-9]+|0[xX][a-fA-F0-9]+)", cell):
                 raise ValueError(f"Invalid sample at frame {frame}")
             code = int(cell, 16 if cell[:2].lower() == "0x" else 10)
-            if words:
-                # AD7866 Table III: 0, RANGE=0, A0=0, and ADC A/B in bit 12.
-                if code >> 12 != lane:
-                    raise ValueError(f"Wrong DOUT lane, range or channel status at frame {frame}")
-                code &= 0xfff
-            if code > 4095:
+            if not words and code > 4095:
                 raise ValueError(f"Sample at frame {frame} is outside the 12-bit ADC range")
             values.append(code)
+        if words:
+            if status_error(values[0] >> 12, values[1] >> 12):
+                raise ValueError(f"Wrong DOUT lane, range or channel status at frame {frame}")
+            values = [word & 0xfff for word in values]
         if index >= start and (count is None or index < start+count):
             a.append(values[0])
             b.append(values[1])
@@ -90,11 +91,17 @@ def read_capture(root, spec, rate):
     start = offset(spec, "start", 0)
     count = offset(spec, "count", 0) if "count" in spec else None
     path = root / name
-    raw = path.read_bytes()
-    digest = hashlib.sha256(raw).hexdigest()
+    details = {}
+    if encoding in LOGIC_FORMATS:
+        a, b, digest, details["logic_trace"] = read_logic_capture(path, spec, rate, start, count)
+    else:
+        raw = path.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
     if "sha256" in spec and spec["sha256"] != digest:
         raise ValueError(f"Raw capture SHA-256 mismatch for {name}")
-    if encoding == "pcm16_wav":
+    if encoding in LOGIC_FORMATS:
+        first, rails = start, (0, 4095)
+    elif encoding == "pcm16_wav":
         try:
             with wave.open(io.BytesIO(raw), "rb") as wav:
                 if (wav.getnchannels(), wav.getsampwidth(), wav.getcomptype()) != (2, 2, "NONE") or wav.getframerate() != rate:
@@ -122,13 +129,13 @@ def read_capture(root, spec, rate):
             raise ValueError(f"Invalid paired CSV in {name}") from exc
         rails = (0, 4095)
     else:
-        raise ValueError("Capture format must be ad7866_words, adc12_codes or pcm16_wav")
+        raise ValueError("Capture format must be ad7866_words, adc12_codes, pcm16_wav, ad7866_vcd or ad7866_digital_csv")
     if not a or (count is not None and len(a) != count):
         raise ValueError(f"Empty or incomplete frame window in {name}")
     if any(min(ch) <= rails[0] or max(ch) >= rails[1] for ch in (a, b)):
         raise ValueError(f"ADC rail code in {name}. Repeat with headroom on both channels")
     info = {"file": name, "sha256": digest, "format": encoding, "start": start, "frames": len(a),
-            "first_frame": first, "last_frame": first+len(a)-1, "sample_rate_hz": rate}
+            "first_frame": first, "last_frame": first+len(a)-1, "sample_rate_hz": rate, **details}
     pcm = bytearray(4*len(a))
     for i, (left, right) in enumerate(zip(a, b)):
         struct.pack_into("<hh", pcm, 4*i, left, right)

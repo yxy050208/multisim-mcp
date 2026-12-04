@@ -3193,7 +3193,8 @@ def generate_functional_board(
     simultaneous board, supply board_id, resistance_error_pct, capacitance_error_pct,
     and channels A and B with base_ohm and cap_nf to populate the two trim resistors.
     To retest an existing simultaneous SAR board, supply its description, bench_manifest
-    and simulation_dir. The manifest can also request DC noise, sine SINAD/ENOB and reference traces.
+    and simulation_dir. The manifest accepts four-probe AD7866 VCD and digital CSV
+    and can request DC noise, sine SINAD/ENOB and reference traces.
     Optional bench_report saves the measurement JSON to a new file.
     """
     if any(v is not None for v in (bench_manifest, simulation_dir, bench_report)):

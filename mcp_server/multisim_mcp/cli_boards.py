@@ -88,7 +88,12 @@ def run(args, json_output):
                 summary += f", contract: {'passed' if passed else 'failed'}"
     except (OSError, ValueError, KeyError, ParseError, RuntimeError, subprocess.SubprocessError) as exc:
         if json_output:
-            print(json.dumps(_cli_error("board", exc), ensure_ascii=False, indent=2))
+            from .sar_logic_capture import LogicCaptureError
+
+            error = _cli_error("board", exc)
+            if isinstance(exc, LogicCaptureError):
+                error["error"]["details"] = exc.details
+            print(json.dumps(error, ensure_ascii=False, indent=2))
         else:
             print(f"board: {exc}", file=sys.stderr)
         return 2
