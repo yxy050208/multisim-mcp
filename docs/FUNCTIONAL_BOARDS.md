@@ -2,6 +2,10 @@
 
 `multisim-mcp board design` 接受中文或英文需求。省略 `--output` 时只生成方案。给出新的输出目录时，它会交付可编辑的 KiCad 原理图、PCB、工程库和 `board-report.json`，并调用本机 KiCad 做 ERC、整板 DRC 和原理图一致性检查。MCP 工具名为 `generate_functional_board`。通用连接和 KiCad 连接均可调用。
 
+## 双通道同步采样板
+
+“生成一块双通道同步采样板”选用 OPA2192ID 与 AD7866BRUZ，每个 CS 下降沿同时采集 VA1 和 VB1。两路各为 20 kS/s，使用独立的数据输出。传入 TI 模型后可复算 ADC 孔径时差、输入滤波器容差带来的相位失配，以及单路激励时另一保持电容上的串扰。[接线、命令与验收结果](../examples/simultaneous-acquisition/README.md)
+
 ## 双通道轮询采集板
 
 “用OPA2192ID和MCP3202-BI/SN生成双通道轮询采集板”会生成两路低通与跟随器、复用 SAR ADC 和主机 SPI 接口。KiCad 9/10 可核对全部 54 个焊盘及两层电源平面。传入 TI 模型后，还会测量通道切换后首次采样、建立时间和串扰。[接线、命令与验收结果](../examples/dual-acquisition/README.md)

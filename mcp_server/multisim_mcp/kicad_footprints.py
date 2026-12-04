@@ -70,6 +70,8 @@ class LandPattern:
 
 # TI DW0016A and DB0016A, "Example Board Layout" in the respective datasheets.
 PATTERNS = {
+    # ADI RU-20 (MO-153-AC), IPC gull-wing lands for the 4.4 x 6.5 mm TSSOP.
+    "RU20": LandPattern("RU20", .65, 5.725, 1.475, .40, 4.4, 6.5, 20, .25),
     "DW0016A": LandPattern("DW0016A", 1.27, 9.3, 2.0, 0.6, 7.5, 10.3),
     "DB0016A": LandPattern("DB0016A", 0.65, 7.0, 1.85, 0.45, 5.3, 6.2),
     # TI drawing D0014A and Microchip drawing C04-2057-SN, respectively.

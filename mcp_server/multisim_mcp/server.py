@@ -3183,7 +3183,7 @@ def generate_functional_board(
     description: str, output_dir: str | None = None, engine_version: str | None = None,
     opamp_model: str | None = None, digital_timing: bool = False,
 ) -> dict[str, Any]:
-    """Plan a bridge, alternating two-channel SAR, or 8/16-bit shift-register board from Chinese or English.
+    """Plan a bridge, alternating or simultaneous two-channel SAR, or 8/16-bit shift-register board from Chinese or English.
 
     Supply a new output directory to generate the editable project and run native KiCad
     ERC and full DRC. For analog waveforms supply the TI OPAx192 model file; for

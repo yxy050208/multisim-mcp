@@ -1,4 +1,4 @@
-"""Generate the qualified two-channel, alternating single-ended SAR acquisition board."""
+"""Generate alternating and simultaneous single-ended SAR acquisition boards."""
 import json
 from pathlib import Path
 import re
@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unicodedata
 
 from .analog_board_checks import verify_board
-from .board_assets import DUAL_FILES, copy_project
+from .board_assets import DUAL_FILES, SIMULTANEOUS_FILES, copy_project
 from .board_revisions import digest, kicad_environment, save_json
 from .bridge_hardware import Part
 from .kicad_backend import resolve_kicad_cli
@@ -14,12 +14,19 @@ from .kicad_backend import resolve_kicad_cli
 
 PINS = {"U1": ("OUTA", "-INA", "+INA", "V-", "+INB", "-INB", "OUTB", "V+"),
         "U2": ("~{CS}/SHDN", "CH0", "CH1", "VSS", "DIN", "DOUT", "CLK", "VDD/VREF")}
+SIMULTANEOUS_PINS = {"U1": PINS["U1"],
+                     "U2": ("REF_SELECT", "DCAPB", "AGND", "VB2", "VB1", "VA2", "VA1", "AGND", "DCAPA", "VREF",
+                            "RANGE", "AVDD", "DVDD", "DGND", "DOUTA", "DOUTB", "VDRIVE", "SCLK", "~{CS}", "A0")}
+ADC_CLOCK_HZ = 20_000_000
+PAIR_RATE_HZ = 20_000
+APERTURE_BUDGET_PS = 1000
+SIMULTANEOUS = r"同步|同时|\b(?:simultaneous(?:ly)?|synchronous)\b"
 CHANNELS = r"双通道|两通道|两路|双路|2\s*(?:路|通道)|(?:dual|two|2)[ -]channels?\b"
 
 
 def is_dual_request(description):
     text = unicodedata.normalize("NFKC", description).casefold()
-    return bool(re.search(CHANNELS, text) and re.search(r"采集|采样|轮询|adc|sar|mcp3202|acquisition|sampling|sample", text))
+    return bool(re.search(CHANNELS, text) and re.search(r"采集|采样|轮询|adc|sar|mcp3202|ad7866|acquisition|sampling|sample", text))
 
 
 def requirements(description):
@@ -27,34 +34,55 @@ def requirements(description):
     if not is_dual_request(text):
         raise ValueError("Specify a dual-channel acquisition board")
     text = re.sub(CHANNELS, " ", text)
-    text = re.sub(r"(?<![a-z0-9])(?:opa2192id|mcp3202-bi/sn)(?![a-z0-9])|12\s*位|串行|单端|交替|轮询|采集|采样|电压|传感器|信号|电路板|电路|板|生成|设计|一块|使用|采用|运放|请|和|的|与|用", " ", text)
-    text = re.sub(r"\b(?:12[- ]?bit|sar|adc|spi|analog|voltage|sensor|alternating|single[- ]ended|polling|acquisition|sampling|sample|board|with|using|generate|design|a|and)\b", " ", text)
-    if re.sub(r"[\s,，。.;、]+", "", text):
+    simultaneous = re.search(SIMULTANEOUS, text) is not None or "ad7866bruz" in text
+    if simultaneous:
+        text = re.sub(SIMULTANEOUS, " ", text)
+        adc = "ad7866bruz"
+    else:
+        text = re.sub(r"交替|轮询|\b(?:alternating|polling)\b", " ", text)
+        adc = "mcp3202-bi/sn"
+    text = re.sub(rf"(?<![a-z0-9])(?:opa2192id|{adc})(?![a-z0-9])", " ", text)
+    text = re.sub(r"12\s*位|串行|单端|采集|采样|电压|传感器|信号|电路板|电路|板|生成|设计|一块|使用|采用|运放|请|和|的|与|用", " ", text)
+    text = re.sub(r"\b(?:12[- ]?bit|sar|adc|spi|analog|voltage|sensor|single[- ]ended|acquisition|sampling|sample|board|with|using|generate|design|a|and)\b", " ", text)
+    if re.sub(r"[\s,，。.;、+]+", "", text):
         raise ValueError(f"Unsupported dual-channel requirement: {text.strip()}")
+    if simultaneous:
+        return {"family": "simultaneous-sar", "channels": 2, "mode": "simultaneous single-ended",
+                "opamp": "OPA2192ID", "adc": "AD7866BRUZ", "rails_v": [5., 3.3], "external_reference_v": 2.5,
+                "input_range_v": [0., 2.5], "clock_hz": ADC_CLOCK_HZ, "clocks_per_pair": 16,
+                "per_channel_sps": PAIR_RATE_HZ, "pairs_per_second": PAIR_RATE_HZ, "trigger": "falling CS",
+                "aperture_matching_spec_ps": 200, "board_aperture_budget_ps": APERTURE_BUDGET_PS}
     return {"family": "dual-sar", "channels": 2, "mode": "alternating single-ended",
             "opamp": "OPA2192ID", "adc": "MCP3202-BI/SN", "rails_v": [5.0, 3.3],
             "input_range_v": [0.25, 3.05], "clock_hz": 500000, "total_frame_rate_hz": 20000,
             "per_channel_sps": 10000, "acquisition_us": 3.0, "sampling_error_limit_lsb": 0.5}
 
 
-def reference_root():
-    local = Path(__file__).resolve().parent / "dual_reference"
-    return local if local.is_dir() else Path(__file__).resolve().parents[2] / "examples/dual-acquisition"
+def reference_root(family="dual-sar"):
+    bundle, folder = {"dual-sar": ("dual_reference", "dual-acquisition"),
+                      "simultaneous-sar": ("simultaneous_reference", "simultaneous-acquisition")}[family]
+    local = Path(__file__).resolve().parent / bundle
+    return local if local.is_dir() else Path(__file__).resolve().parents[2] / "examples" / folder
 
 
-def expected_parts():
-    source = json.loads((reference_root()/"design.json").read_text(encoding="utf-8"))
+def expected_parts(family="dual-sar"):
+    source = json.loads((reference_root(family)/"design.json").read_text(encoding="utf-8"))
     return {c["refdes"]: Part(c.get("value", c.get("model")), tuple(c["nodes"]), c["annotations"]["footprint"])
             for c in source["components"]}
 
 
 def generate_dual(description, output_dir, engine_version, model):
     spec = requirements(description)
+    family = spec["family"]
+    simultaneous = family == "simultaneous-sar"
+    input_filter = "10k / 10nF per channel" if simultaneous else "1k / 100nF per channel"
     result = {"schema_version": 1, "success": True, "description": description, "status": "planned",
               "plan": {"requirements": spec, "feasible": 1,
-                       "candidates": [{"input_filter": "1k / 100nF per channel", "adc_drive": "47 ohm / 1nF per channel"}]}}
+                       "candidates": [{"input_filter": input_filter, "adc_drive": "47 ohm / 1nF per channel"}]}}
     if output_dir is None:
         return result
+    stem = family.replace("-", "_")
+    files, pins = (SIMULTANEOUS_FILES, SIMULTANEOUS_PINS) if simultaneous else (DUAL_FILES, PINS)
     dest = Path(output_dir).resolve()
     if dest.exists():
         raise FileExistsError(dest)
@@ -64,20 +92,23 @@ def generate_dual(description, output_dir, engine_version, model):
         work = Path(tmp)
         stage = work/"result"
         project = stage/"project"
-        copy_project(reference_root()/"project", project, DUAL_FILES)
-        sch, pcb = project/"dual_sar.kicad_sch", project/"dual_sar.kicad_pcb"
-        parts = expected_parts()
-        physical = verify_board(cli, kicad_environment(work, version), stage, sch, pcb, parts, PINS)
+        copy_project(reference_root(family)/"project", project, files)
+        sch, pcb = project/f"{stem}.kicad_sch", project/f"{stem}.kicad_pcb"
+        parts = expected_parts(family)
+        physical = verify_board(cli, kicad_environment(work, version), stage, sch, pcb, parts, pins)
         verified = {"kicad_version": version, "erc": "passed", "drc": "passed", "schematic_parity": "passed",
                     "physical": physical, "board_sha256": digest(pcb), "analog": "not-run"}
         if model is not None:
-            from .dual_sampling import simulate
+            if simultaneous:
+                from .simultaneous_sampling import simulate
+            else:
+                from .dual_sampling import simulate
             from .ngspice_backend import resolve_ngspice_executable
 
             metrics = simulate(stage/"netlist.xml", stage/"analog", Path(model), str(resolve_ngspice_executable()))
             verified.update(analog="passed", measurements="analog/measurements.json", acquisition=metrics["summary"])
-        (project/"dual_sar.kicad_prl").unlink(missing_ok=True)
-        result.update(status="generated", output_dir=str(dest), project="project/dual_sar.kicad_pro", verification=verified)
+        (project/f"{stem}.kicad_prl").unlink(missing_ok=True)
+        result.update(status="generated", output_dir=str(dest), project=f"project/{stem}.kicad_pro", verification=verified)
         save_json(stage/"board-report.json", result)
         stage.rename(dest)
     return result

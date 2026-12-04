@@ -51,6 +51,7 @@ Additional order codes support native symbol, pin and footprint readback on KiCa
 | --- | --- | --- |
 | OPA4192IDR, MCP3201-BI/SN | D0014A, SOIC8_SN | The routed bridge can select either order code and rerun the AC and acquisition checks. |
 | OPA2192ID | D0008A | Dual amplifier, eight pins. The exported pad and signal order follow the TI top view. |
+| AD7866BRUZ | RU20 | Dual simultaneous 12-bit SAR. A shared falling CS edge captures VA1 and VB1. Native readback verifies all twenty TSSOP pads. [Routed reference](../examples/simultaneous-acquisition/README.md) |
 | MCP3202-CI/SN, MCP3202-BI/SN | SOIC8_SN | Two selectable analog inputs. Pin 5 is DIN and pin 8 is VDD/VREF. A dual-channel front end requires its own connections, ADC transaction and settling tests. |
 
 The analog simulation uses the shared amplifier-family macromodel and an explicit ADC input network. Grade-specific ADC linearity and production spread require additional evidence. [TI OPAx192 datasheet](https://www.ti.com/lit/ds/symlink/opa2192.pdf) · [Microchip MCP3202 datasheet](https://www.microchip.com/content/dam/mchp/documents/APID/ProductDocuments/DataSheets/21034F.pdf) · [Generate a board](FUNCTIONAL_BOARDS.md)

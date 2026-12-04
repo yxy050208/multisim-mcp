@@ -5,6 +5,11 @@ import xml.etree.ElementTree as ET
 from .bridge_hardware import IC_PINS
 
 
+# Independent top-view checks for the fabricated copper (row centres, pitch, land).
+PACKAGE_LANDS = {"D0014A": (5.40, 1.27, 1.55, .60), "D0008A": (5.40, 1.27, 1.55, .60),
+                 "SOIC8_SN": (5.40, 1.27, 1.55, .60), "RU20": (5.725, .65, 1.475, .40)}
+
+
 def inspect_fabrication(path, parts, ic_pins=IC_PINS):
     root = ET.parse(path).getroot()
     for element in root.iter():
@@ -49,11 +54,12 @@ def inspect_fabrication(path, parts, ic_pins=IC_PINS):
         angle = math.radians(float(transform.get("rotation", 0))) if transform is not None else 0.
         if transform is not None and transform.get("mirror", "false") != "false":
             raise ValueError(f"{ref}: package is mirrored")
+        rows, pitch, length, width = PACKAGE_LANDS[part.footprint]
         half = pin_count // 2
         for number, pin in pkg_pins.items():
             left = number <= half
-            x = -2.70 if left else 2.70
-            y = ((half-1)/2 - (number-1 if left else pin_count-number)) * 1.27
+            x = (-1 if left else 1) * rows / 2
+            y = ((half-1)/2 - (number-1 if left else pin_count-number)) * pitch
             land = pads[ref, number][1]
             for item, expected in ((pin, (x, y)), (land, (float(origin.get("x")) + x*math.cos(angle)-y*math.sin(angle),
                                                          float(origin.get("y")) + x*math.sin(angle)+y*math.cos(angle)))):
@@ -63,14 +69,14 @@ def inspect_fabrication(path, parts, ic_pins=IC_PINS):
                     raise ValueError(f"{ref}.{number}: wrong pad position for the top-view drawing")
                 primitive = item.find("StandardPrimitiveRef").attrib["id"]
                 rect = standard.find(f"EntryStandard[@id='{primitive}']/RectRound")
-                if rect is None or (float(rect.get("width")), float(rect.get("height"))) != (1.55, .60):
+                if rect is None or (float(rect.get("width")), float(rect.get("height"))) != (length, width):
                     raise ValueError(f"{ref}.{number}: wrong copper land dimensions")
                 if part.footprint in {"D0014A", "D0008A"} and not math.isclose(float(rect.get("radius")), .05, abs_tol=.001):
                     raise ValueError(f"{ref}.{number}: wrong TI copper corner radius")
             if pin.get("type") != "SURFACE":
                 raise ValueError(f"{ref}.{number}: expected a surface-mount pad")
         profiles[ref] = {"part": part.value, "package": part.footprint, "pin_count": pin_count,
-                         "pitch_mm": 1.27, "row_centers_mm": 5.40, "land_mm": [1.55, .60]}
+                         "pitch_mm": pitch, "row_centers_mm": rows, "land_mm": [length, width]}
     layers = {layer.attrib["name"] for layer in root.findall(".//Layer") if layer.get("layerFunction") == "CONDUCTOR"}
     if layers != {"F.Cu", "In1.Cu", "In2.Cu", "B.Cu"}:
         raise ValueError(f"Unexpected copper stackup {layers}")
