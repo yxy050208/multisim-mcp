@@ -10,7 +10,7 @@
 
 ## 按 EDA 平台安装
 
-从仓库根目录运行 `python install.py` 安装通用 MCP 接入。只用一个平台时，运行 `python install.py kicad`、`python install.py multisim`、`python install.py ngspice` 或 `python install.py gnucap`。也可以用 `python install.py kicad ngspice --client codex` 一次生成两条独立连接。安装器复用本机已有的 EDA 软件，并打印客户端配置片段的位置。[安装与首次验证](docs/EDA_INSTALL.md)
+从仓库根目录运行 `python install.py` 安装通用 MCP 接入。只用一个平台时，运行 `python install.py kicad`、`python install.py multisim`、`python install.py ngspice`、`python install.py gnucap` 或 `python install.py ltspice`。也可以用 `python install.py kicad ngspice --client codex` 一次生成两条独立连接。安装器复用本机已有的 EDA 软件，并打印客户端配置片段的位置。[安装与首次验证](docs/EDA_INSTALL.md)
 
 ## 开源发布状态
 
@@ -27,9 +27,9 @@ GNUCAP 是第四个 EDA 后端，可在 Linux 上求解分层线性电路的直�
 [`需求契约审查`](docs/REQUIREMENT_ENGINEERING.md)。
 开发分支还新增 `bind_requirement_review_to_design`，把契约绑定到已有设计快照并报告
 缺失信号与可优化参数，以及 `snapshot_open_circuit` 的 COM 导入快照入口；已发布的
-`v1.2.0` 提供 78 个工具。当前源码的 `full` profile 提供 128 个工具。用 `lookup_component_mapping` 查询指定平台和版本的料号与引脚依据，用 `export_kicad_schematic` 生成可编辑的 KiCad 分层原理图。四种平台连接都能用 `design_bridge_preamplifier` 为已有电桥添加前置放大器，计算增益、摆幅和直流误差预算。[KiCad 导出与验收](docs/KICAD_SCHEMATICS.md) · [传感器测量前端](examples/sensor-bridge/README.md#三运放前置放大器)
+`v1.2.0` 提供 78 个工具。当前源码的 `full` profile 提供 128 个工具。用 `lookup_component_mapping` 查询指定平台和版本的料号与引脚依据，用 `export_kicad_schematic` 生成可编辑的 KiCad 分层原理图。五种平台连接都能用 `design_bridge_preamplifier` 为已有电桥添加前置放大器，计算增益、摆幅和直流误差预算。[KiCad 导出与验收](docs/KICAD_SCHEMATICS.md) · [传感器测量前端](examples/sensor-bridge/README.md#三运放前置放大器)
 
-从功能描述生成 PCB 可用 `multisim-mcp board design`。例如“350 Ω电桥采集板，带宽1 kHz，增益81倍”会筛选标准阻容值并生成可编辑工程。“至少12位移位寄存器板”会选择可串行写入和读回的 16 位实现。`board compare` 支持 KiCad、Altium、嘉立创 EDA 标准版、PADS、EAGLE XML 和 IPC-2581 板文件的改版检查。[命令、实测指标和适用范围](docs/FUNCTIONAL_BOARDS.md)
+从功能描述生成 PCB 可用 `multisim-mcp board design`。例如“350 Ω电桥采集板，带宽1 kHz，增益81倍”会筛选标准阻容值并生成可编辑工程。“双通道轮询采集板”会生成 OPA2192 与 MCP3202 前端并可验证切换后的首次采样。“至少12位移位寄存器板”会选择可串行写入和读回的 16 位实现。`board compare` 支持 KiCad、Altium、嘉立创 EDA 标准版、PADS、EAGLE XML 和 IPC-2581 板文件的改版检查。[命令、实测指标和适用范围](docs/FUNCTIONAL_BOARDS.md)
 
 开发分支已提供 [自然语言 RC/RLC/OPAMP 工程入口](docs/NATURAL_ENGINEERING.md)：从明确的中文/英文需求生成
 可编辑 Multisim 工程，原生仿真并比较 E24 候选，导出带验收状态的报告。当前为有限规则解析，

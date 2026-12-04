@@ -68,6 +68,12 @@ def _ngspice_runtime() -> dict[str, Any]:
     return probe_ngspice()
 
 
+def _ltspice_runtime() -> dict[str, Any]:
+    from .ltspice_backend import LtspiceBackend
+    version = LtspiceBackend().probe_version()
+    return {"available": version is not None, "version": version}
+
+
 def _gnucap_runtime() -> dict[str, Any]:
     from .gnucap_backend import GnucapBackend
 
@@ -113,6 +119,10 @@ PLATFORM_PROFILES = {
         _EXPERIMENTS | {"component_adapter_catalog", "build_behavioral_reference", "run_behavioral_reference"},
         _ngspice_runtime,
         ("MULTISIM_MCP_NGSPICE",),
+    ),
+    "ltspice": PlatformProfile(
+        "Run structured linear OP, DC and AC analyses with the local Windows LTspice batch solver.",
+        _SHARED | {"run_spice_netlist"}, _ltspice_runtime, ("MULTISIM_MCP_LTSPICE",),
     ),
     "gnucap": PlatformProfile(
         "Run a structured linear DC operating point with the local Linux GNUCAP executable.",

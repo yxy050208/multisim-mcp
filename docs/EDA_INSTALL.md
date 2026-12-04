@@ -1,6 +1,6 @@
 # 按 EDA 平台安装 MCP 接入
 
-从仓库根目录运行下表中的一条命令。使用 Python 3.10 或更高版本的虚拟环境。安装器用当前解释器安装仓库中的 Python 包，为选定的平台生成 stdio 客户端配置。四种接入共用一个 wheel，已有的 EDA 软件继续由用户管理。
+从仓库根目录运行下表中的一条命令。使用 Python 3.10 或更高版本的虚拟环境。安装器用当前解释器安装仓库中的 Python 包，为选定的平台生成 stdio 客户端配置。五种接入共用一个 wheel，已有的 EDA 软件继续由用户管理。
 
 | 需要的接入 | 仓库内安装命令 | 可以做什么 |
 | --- | --- | --- |
@@ -8,6 +8,7 @@
 | Multisim | `python install.py multisim` | 在已授权的 Windows 主机上生成、打开和仿真原理图，读取实验结果 |
 | KiCad | `python install.py kicad` | 生成可编辑原理图，使用本机 KiCad 9/10 检查引脚、运行 ERC、导出 BOM 和 PDF |
 | ngspice | `python install.py ngspice` | SPICE 仿真、完整电路实验与波形测量 |
+| LTspice | `python install.py ltspice` | 在 Windows 上对结构化线性电路运行工作点、直流与交流扫描 |
 | GNUCAP | `python install.py gnucap` | 在 Linux 上运行结构化线性电路的直流工作点分析 |
 
 组合安装只运行一次前端 pip 安装。下面的命令为 Codex 生成两条独立的连接。
@@ -23,6 +24,7 @@ python install.py kicad ngspice --client codex
 - **Multisim** 接入使用 Windows 上的 32 位 COM worker。可直接用装有 pywin32 的 32 位 Python 运行安装命令。64 位前端可以用 `python install.py multisim --worker-python "C:\path\to\python32\python.exe"` 同时安装 worker 的 Python 包。配置会记录这个解释器的位置。需要生成原理图时，按原有流程从本机授权安装创建模板包。[Multisim 安装说明](MULTI_CLIENT_INSTALL.md)
 - **KiCad** 接入可在没有 CLI 时生成原理图。原生引脚、ERC、BOM 和 PDF 检查需要本机 `kicad-cli`。安装器识别显式设置的 `MULTISIM_MCP_KICAD_CLI`，服务也支持从 PATH 和常见安装目录查找。[KiCad 导出说明](KICAD_SCHEMATICS.md)
 - **ngspice** 接入使用 PATH 中的 `ngspice` 或 `MULTISIM_MCP_NGSPICE` 指向的可执行文件。该连接中的 `run_spice_netlist` 和 `run_circuit_experiment` 都使用 ngspice。[ngspice 实验说明](OPEN_EDA_BACKENDS.md)
+- **LTspice** 接入使用 Windows 上的 `LTspice.exe`。可通过 `MULTISIM_MCP_LTSPICE` 指定版本。运行 `runtime_status` 会用小型电路探测批处理求解器。[同网表对照](../examples/dual-acquisition/README.md#跨仿真器复算)
 - **GNUCAP** 接入使用 Linux 上带发行版插件的 `gnucap`。自定义安装可以设置 `MULTISIM_MCP_GNUCAP` 和 `GNUCAP_PLUGPATH`。[支持的器件和分析](EDA_COMPATIBILITY.md)
 
 安装前设置的上述后端路径会写入对应的客户端片段，供从桌面启动的客户端使用。在客户端调用 `runtime_status` 可以查看连接选择的平台和 `native_runtime.available`。原生电路验证使用同一份分层电阻链。[各平台的验收命令](EDA_LADDER_CONFORMANCE.md)

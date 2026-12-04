@@ -180,6 +180,7 @@ from multisim_mcp.multisim_client import Ms14Codec
 from multisim_mcp.multisim_backend import MultisimBackend
 from multisim_mcp.ngspice_backend import NgspiceBackend, cancellable_process_runner
 from multisim_mcp.gnucap_backend import GnucapBackend
+from multisim_mcp.ltspice_backend import LtspiceBackend
 from multisim_mcp.kicad_backend import KiCadBackend
 from multisim_mcp.platform_profiles import PLATFORM_PROFILES, connection_name, selected_platform
 from multisim_mcp import component_placement
@@ -2261,7 +2262,7 @@ def run_spice_netlist(
     backend: str = _DEFAULT_SPICE_BACKEND,
     engine_version: str | None = None,
 ) -> dict:
-    """Simulate SPICE or a CircuitDesign on Multisim/ngspice, or a structured linear design on GNUCAP (op).
+    """Simulate SPICE or a CircuitDesign on Multisim/ngspice, or a structured linear design on GNUCAP (op) or LTspice (op, dc, ac).
 
     The default path rejects scripting, shell escapes, file commands, and
     arbitrary command sourcing. Unrestricted engine commands require both the
@@ -2723,10 +2724,11 @@ def _eda_application_service(*, kicad_version: str | None = None) -> EdaApplicat
         NgspiceBackend(),
         KiCadBackend(kicad_version),
         GnucapBackend(),
+        LtspiceBackend(),
     )
     return EdaApplicationService(
         (adapter for adapter in adapters if not _PLATFORM or adapter.backend_id == _PLATFORM_ID),
-        fallback_backends=("gnucap",),
+        fallback_backends=("gnucap", "ltspice"),
     )
 
 
@@ -3181,7 +3183,7 @@ def generate_functional_board(
     description: str, output_dir: str | None = None, engine_version: str | None = None,
     opamp_model: str | None = None, digital_timing: bool = False,
 ) -> dict[str, Any]:
-    """Plan a bridge acquisition or 8/16-bit shift-register board from Chinese or English.
+    """Plan a bridge, alternating two-channel SAR, or 8/16-bit shift-register board from Chinese or English.
 
     Supply a new output directory to generate the editable project and run native KiCad
     ERC and full DRC. For analog waveforms supply the TI OPAx192 model file; for

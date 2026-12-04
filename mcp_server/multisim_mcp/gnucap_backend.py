@@ -14,16 +14,13 @@ import tempfile
 from .eda_backend import BackendCapabilities, BackendDiagnostic, BackendExecution, SchematicRequest, SimulationRequest
 from .eda_core import CircuitDesign, DESIGN_SCHEMA_VERSIONS
 from .simulation_artifacts import simulation_artifact_set
-from .spice_adapter import circuit_design_to_spice
-from .spice_parser import parse_spice_value
+from .linear_spice import linear_netlist
 from .spice_raw import summarize_columns, write_ascii_raw, write_csv
 
 
 EXECUTABLE_ENV = "MULTISIM_MCP_GNUCAP"
 _TITLE = "Multisim MCP GNUCAP DC operating point"
-_NAME = re.compile(r"[A-Za-z0-9_]+", re.ASCII)
 _NUMBER = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
-_SCALAR = re.compile(_NUMBER + r"(?:meg|[tgkmunpf])?", re.I | re.ASCII)
 _VERSION = re.compile(r"^main version:\s*(?:\S+ +)?([0-9]+(?:[.-][0-9]+)+)\s*$", re.M)
 _SCALE = {"": 1, "f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "m": 1e-3,
           "K": 1e3, "k": 1e3, "Meg": 1e6, "G": 1e9, "T": 1e12}
@@ -66,36 +63,7 @@ def read_gnucap_op(path: Path) -> dict:
 
 
 def _deck(design: CircuitDesign) -> str:
-    if not isinstance(design, CircuitDesign):
-        raise ValueError("GNUCAP requires a CircuitDesign")
-    if design.source_netlist is not None or design.parameters or design.model_references:
-        raise ValueError("GNUCAP OP requires structured components with fixed scalar values and local modules")
-    modules = {m.name.casefold(): m.components for m in design.modules}
-    for module in design.modules:
-        if not all(_NAME.fullmatch(n) for n in (module.name, *module.ports)):
-            raise ValueError(f"Unsupported GNUCAP module name or port in {module.name}")
-    for scope in (design.components, *(m.components for m in design.modules)):
-        for part in scope:
-            kind = part.kind.upper()
-            if (not all(_NAME.fullmatch(n) for n in (part.refdes, *part.nodes)) or part.parameters
-                    or part.refdes[0].upper() != kind):
-                raise ValueError(f"{part.refdes}: unsupported GNUCAP name, reference prefix or parameters")
-            if kind == "X" and part.model and part.model.casefold() in modules and part.value is None:
-                continue
-            if (kind not in {"R", "C", "L", "V", "I", "E", "G"} or part.model
-                    or not _SCALAR.fullmatch(part.value or "") or not math.isfinite(parse_spice_value(part.value)[0])):
-                raise ValueError(f"{part.refdes}: GNUCAP OP requires a linear device with a fixed scalar value")
-    pending = [design.components]
-    while pending:
-        parts = pending.pop()
-        if any("0" in part.nodes for part in parts):
-            break
-        for part in parts:
-            if part.kind.upper() == "X" and part.model.casefold() in modules:
-                pending.append(modules.pop(part.model.casefold()))
-    else:
-        raise ValueError("GNUCAP OP requires a ground reference (node 0) in the instantiated circuit")
-    netlist = circuit_design_to_spice(design).removesuffix(".end\n")
+    netlist = linear_netlist(design, "GNUCAP").removesuffix(".end\n")
     return f"{_TITLE}\n{netlist}.options numdgt=12 gmin=1e-15\n.print op v(nodes)\n.op\n.end\n"
 
 

@@ -189,7 +189,7 @@ class KiCadBackend:
                       "functional-board-generation", "board-revision-comparison"),
             metadata={"cli_required_for": ["native verification", "PDF preview"],
                       "symbol_kinds": sorted((*SYMBOLS, "IC")), "ic_models": sorted(ICS), "native_format": "20231120",
-                      "board_families": ["bridge-sar", "shift-register"],
+                      "board_families": ["bridge-sar", "shift-register", "dual-sar"],
                       "board_revision_inputs": {"direct": ["EAGLE XML", "IPC-2581"], "native": ["KiCad PCB"],
                                                 "kicad_10_import": ["Altium PcbDoc", "EasyEDA Standard PCB", "PADS ASCII"]}},
         )

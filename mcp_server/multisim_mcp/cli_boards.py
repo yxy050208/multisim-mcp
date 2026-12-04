@@ -14,7 +14,7 @@ def register_parser(subparsers):
     design = commands.add_parser("design", help="plan or generate an editable board from requirements")
     design.add_argument("description")
     design.add_argument("--output", help="new directory for the project and native verification reports")
-    design.add_argument("--opamp-model", help="TI OPAx192 library for bridge acquisition simulation")
+    design.add_argument("--opamp-model", help="TI OPAx192 library for bridge or dual-channel acquisition simulation")
     design.add_argument("--digital-timing", action="store_true", help="simulate the digital board using Icarus Verilog")
     compare = commands.add_parser("compare", help="compare two board files and check candidate pad/BOM assertions")
     compare.add_argument("baseline")

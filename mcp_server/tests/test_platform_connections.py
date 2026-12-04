@@ -82,7 +82,7 @@ class PlatformConnectionTest(unittest.IsolatedAsyncioTestCase):
                     rejected = await session.call_tool("run_spice_netlist", {**netlist, "backend": other})
                     self.assertTrue(rejected.is_error)
                     self.assertIn(f"This connection uses {platform}", rejected.content[0].text)
-                    if available and platform in ("ngspice", "gnucap"):
+                    if available and platform in ("ngspice", "gnucap", "ltspice"):
                         output = await session.call_tool("run_spice_netlist", netlist)
                         self.assertFalse(output.is_error, output.content)
                         data = output.structured_content or json.loads(output.content[0].text)
@@ -94,6 +94,9 @@ class PlatformConnectionTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_ngspice(self):
         await self.check_connection("ngspice")
+
+    async def test_ltspice(self):
+        await self.check_connection("ltspice")
 
     async def test_gnucap(self):
         await self.check_connection("gnucap")

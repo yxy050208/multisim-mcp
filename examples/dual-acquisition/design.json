@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "design_id": "dual_sar",
+  "title": "Dual single-ended sensor acquisition",
+  "components": [
+    {"refdes": "J2", "kind": "J", "value": "Analog_1x02", "nodes": ["in0", "0"], "annotations": {"footprint": "Analog_1x02_P2.54"}},
+    {"refdes": "R1", "kind": "R", "value": "1k", "nodes": ["in0", "lp0"], "annotations": {"footprint": "Chip_0805"}},
+    {"refdes": "C1", "kind": "C", "value": "100n", "nodes": ["lp0", "0"], "annotations": {"footprint": "Chip_0805"}},
+    {"refdes": "J3", "kind": "J", "value": "Analog_1x02", "nodes": ["in1", "0"], "annotations": {"footprint": "Analog_1x02_P2.54"}},
+    {"refdes": "R2", "kind": "R", "value": "1k", "nodes": ["in1", "lp1"], "annotations": {"footprint": "Chip_0805"}},
+    {"refdes": "C2", "kind": "C", "value": "100n", "nodes": ["lp1", "0"], "annotations": {"footprint": "Chip_0805"}},
+    {"refdes": "U1", "kind": "IC", "model": "OPA2192ID", "nodes": ["drv0", "drv0", "lp0", "0", "lp1", "drv1", "drv1", "v5"], "annotations": {"footprint": "D0008A"}},
+    {"refdes": "R3", "kind": "R", "value": "47", "nodes": ["drv0", "ch0"], "annotations": {"footprint": "Chip_0805"}},
+    {"refdes": "C3", "kind": "C", "value": "1n", "nodes": ["ch0", "0"], "annotations": {"footprint": "Chip_0805"}},
+    {"refdes": "R4", "kind": "R", "value": "47", "nodes": ["drv1", "ch1"], "annotations": {"footprint": "Chip_0805"}},
+    {"refdes": "C4", "kind": "C", "value": "1n", "nodes": ["ch1", "0"], "annotations": {"footprint": "Chip_0805"}},
+    {"refdes": "U2", "kind": "IC", "model": "MCP3202-BI/SN", "nodes": ["cs_n", "ch0", "ch1", "0", "din", "dout", "sclk", "v3v3"], "annotations": {"footprint": "SOIC8_SN"}},
+    {"refdes": "R5", "kind": "R", "value": "47k", "nodes": ["v3v3", "cs_n"], "annotations": {"footprint": "Chip_0805"}},
+    {"refdes": "C5", "kind": "C", "value": "100n", "nodes": ["v5", "0"], "annotations": {"footprint": "Chip_0805"}},
+    {"refdes": "C6", "kind": "C", "value": "1u", "nodes": ["v5", "0"], "annotations": {"footprint": "Chip_0805"}},
+    {"refdes": "C7", "kind": "C", "value": "100n", "nodes": ["v3v3", "0"], "annotations": {"footprint": "Chip_0805"}},
+    {"refdes": "C8", "kind": "C", "value": "1u", "nodes": ["v3v3", "0"], "annotations": {"footprint": "Chip_0805"}},
+    {"refdes": "J1", "kind": "J", "value": "Host_1x08", "nodes": ["v5", "0", "v3v3", "0", "cs_n", "sclk", "dout", "din"], "annotations": {"footprint": "Host_1x08_P2.54"}}
+  ]
+}

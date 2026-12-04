@@ -69,7 +69,7 @@ def board_parts():
     return parts
 
 
-def read_board_netlist(path, expected=None):
+def read_board_netlist(path, expected=None, ic_pins=IC_PINS):
     """Require the exact physical pins, pin functions, values and package identities."""
     root = ET.parse(path).getroot()
     expected = board_parts() if expected is None else expected
@@ -84,10 +84,10 @@ def read_board_netlist(path, expected=None):
             if (ref, pin) in pins:
                 raise ValueError(f"Repeated board pin {ref}.{pin}")
             pins[ref, pin] = name
-            if ref in IC_PINS:
-                if not 1 <= pin <= len(IC_PINS[ref]):
+            if ref in ic_pins:
+                if not 1 <= pin <= len(ic_pins[ref]):
                     raise ValueError(f"Unexpected IC pin {ref}.{pin}")
-                function = IC_PINS[ref][pin - 1]
+                function = ic_pins[ref][pin - 1]
                 # KiCad 10 appends the physical number to the per-net function.
                 if node.get("pinfunction") not in (function, f"{function}_{pin}"):
                     raise ValueError(f"Wrong datasheet function at {ref}.{pin}")
@@ -98,11 +98,11 @@ def read_board_netlist(path, expected=None):
     actual = {}
     for comp in comps:
         ref = comp.attrib["ref"]
-        if ref in IC_PINS:
+        if ref in ic_pins:
             source = comp.find("libsource")
             lib = root.find(f"libparts/libpart[@lib='{source.get('lib')}'][@part='{source.get('part')}']")
             signature = {p.attrib["num"]: p.attrib["name"] for p in lib.findall("pins/pin")}
-            if signature != {str(i): f for i, f in enumerate(IC_PINS[ref], 1)}:
+            if signature != {str(i): f for i, f in enumerate(ic_pins[ref], 1)}:
                 raise ValueError(f"{ref}: wrong library pin functions")
         footprint = comp.findtext("footprint")
         if footprint != "MultisimMCP:" + expected[ref].footprint or comp.findtext("value") != expected[ref].value:

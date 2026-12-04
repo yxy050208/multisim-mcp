@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import html
+import io
 import math
 import os
 import re
@@ -31,8 +32,16 @@ def _raw_value(token: str, complex_mode: bool) -> float | complex | None:
 
 def parse_raw(path: str) -> dict[str, Any]:
     """Parse and strictly validate an ASCII SPICE3 raw file."""
-    with open(path, "r", encoding="utf-8", errors="replace") as fh:
-        lines = fh.read().splitlines()
+    with open(path, "rb") as stream:
+        prefix = stream.read(2)
+        stream.seek(0)
+        encoding = "utf-8-sig"
+        if prefix in (b"\xff\xfe", b"\xfe\xff"):
+            encoding = "utf-16"
+        elif prefix[1:] == b"\0":
+            encoding = "utf-16le"
+        with io.TextIOWrapper(stream, encoding=encoding, errors="replace") as text:
+            lines = text.read().splitlines()
 
     header: dict[str, Any] = {}
     variables: list[dict[str, Any]] = []

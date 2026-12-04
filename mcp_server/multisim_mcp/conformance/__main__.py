@@ -78,7 +78,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     native = commands.add_parser("run", help="run one installed reference engine")
-    native.add_argument("backend", choices=("multisim", "ngspice", "kicad", "gnucap"))
+    native.add_argument("backend", choices=("multisim", "ngspice", "kicad", "gnucap", "ltspice"))
     native.add_argument("output", type=Path, help="new output directory")
     native.add_argument("--engine-version", help="require an exact installed version")
     verify = commands.add_parser("check", help="verify one or more portable report bundles")

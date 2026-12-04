@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 from .bridge_hardware import IC_PINS
 
 
-def inspect_fabrication(path, parts):
+def inspect_fabrication(path, parts, ic_pins=IC_PINS):
     root = ET.parse(path).getroot()
     for element in root.iter():
         element.tag = element.tag.rsplit("}", 1)[-1]
@@ -31,7 +31,7 @@ def inspect_fabrication(path, parts):
     if {key: value[0] for key,value in pads.items()} != pin_nets:
         raise ValueError("Physical PCB pad nets disagree with the schematic")
     profiles = {}
-    for ref, functions in IC_PINS.items():
+    for ref, functions in ic_pins.items():
         c = components[ref]
         part = parts[ref]
         pkg_ref = c.attrib["packageRef"]
@@ -65,7 +65,7 @@ def inspect_fabrication(path, parts):
                 rect = standard.find(f"EntryStandard[@id='{primitive}']/RectRound")
                 if rect is None or (float(rect.get("width")), float(rect.get("height"))) != (1.55, .60):
                     raise ValueError(f"{ref}.{number}: wrong copper land dimensions")
-                if ref == "U1" and not math.isclose(float(rect.get("radius")), .05, abs_tol=.001):
+                if part.footprint in {"D0014A", "D0008A"} and not math.isclose(float(rect.get("radius")), .05, abs_tol=.001):
                     raise ValueError(f"{ref}.{number}: wrong TI copper corner radius")
             if pin.get("type") != "SURFACE":
                 raise ValueError(f"{ref}.{number}: expected a surface-mount pad")

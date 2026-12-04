@@ -13,6 +13,7 @@ def project_files(stem, footprints):
 
 
 BRIDGE_FILES = project_files("bridge_sar", ("Chip_0805", "D0014A", "SOIC8_SN", "Host_1x08_P2.54", "Gauge_1x02_P2.54"))
+DUAL_FILES = project_files("dual_sar", ("Chip_0805", "D0008A", "SOIC8_SN", "Host_1x08_P2.54", "Analog_1x02_P2.54"))
 REGISTER_FILES = {
     8: project_files("registers", ("Chip_0805", "DB0016A", "DW0016A", "Host_1x09_P2.54")),
     16: (*project_files("registers16", ("Chip_0805", "DB0016A", "DW0016A", "Host_1x10_P2.54")),
@@ -29,6 +30,9 @@ def copy_project(source, destination, files):
 
 
 def packaged_references(examples):
+    yield "dual_reference/design.json", examples / "dual-acquisition/design.json"
+    for name in DUAL_FILES:
+        yield "dual_reference/project/" + name, examples / "dual-acquisition/project" / name
     yield "board_reference/design.json", examples / "sensor-bridge/design.json"
     for name in BRIDGE_FILES:
         yield "board_reference/project/" + name, examples / "sensor-bridge/sar-board/project" / name

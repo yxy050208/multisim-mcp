@@ -76,3 +76,18 @@ python examples/sensor-bridge/preamplifier.py check out/afe-ms/preamplifier.json
 ## 在自己的电路上使用 GNUCAP
 
 把结构化 `CircuitDesign` 传给 MCP 工具 `run_spice_netlist`，指定 `backend="gnucap"`、`commands="op"`。本版支持固定标量的 R、C、L、V、I、E、G 以及嵌套的本地 X 模块，读取所有顶层非地节点电压。运行环境从 PATH 或 `MULTISIM_MCP_GNUCAP` 定位可执行文件。每次调用在输出目录下创建单独的运行子目录，返回 `native_output`、标准化 SPICE3 `raw` 和 `csv` 路径。GNUCAP 使用 12 位输出精度和 10⁻¹⁵ S 的最小电导。通过 `runtime_status` 请求 GNUCAP 的 `tran` 分析，可检查 `analysis-unsupported` 诊断。[GNUCAP 工作点与探针手册](https://www.gnu.org/software/gnucap/gnucap-man.pdf)
+
+## 公开台架数据复算
+
+奥维耶多大学的三分量应变计天平数据以 CC BY 4.0 发布。Luis Santamaría 等人使用已知载荷和 24 位 Adlink USB-2401，以 2 kHz 采集并处理信号。公开的 Data.zip 给出 78 组载荷下的误差和汇总表。脚本从逐工况误差独立复算 7 种标定方法在 Fx、Fy、Mz 上的 21 个 RMSE，与作者汇总表的最大差为 4.45 × 10⁻¹⁶ 个百分点。以三次最小二乘为例，三个方向的 RMSE 分别为 0.02573%、0.05233%、0.06172%。[作者、数据与许可](https://doi.org/10.5281/zenodo.17941442) · [Data.zip](https://zenodo.org/api/records/17941442/files/Data.zip/content)
+
+巴西坎皮纳斯州立大学 F540 课程另提供示波器测得的 RC 低通扫频。可选的 passa-baixas.zip 含 30 组 10 Hz 至 100 kHz 的输入和输出峰峰值。取最初三点增益的中位数作为通带基准，在对数频率和 dB 上插值得 −3.0103 dB 截止频率 **1099.30 Hz**。跨越门限的两个实际采样频率为 853.17 Hz 和 1172.10 Hz。复算只读取幅值列。课程将文件公开用于分析，仓库未标出单独的再分发许可证。原始归档可从作者处获取。[F540 实验指导](https://gwiederhecker.github.io/F540_jbook/guides/exp1/exp1-guide.html) · [固定版本的实验归档](https://raw.githubusercontent.com/gwiederhecker/F540_jbook/75b9bc098eb15dc532f3b0f65d0593d95a44c63b/guides/exp1/dados/passa-baixas.zip)
+
+在装有本项目的环境中，从仓库根目录运行。第一条仅使用开放许可数据，第二条额外复算滤波器带宽。两种用法都先核对来源文件的 SHA-256。
+
+```shell
+python examples/sensor-bridge/verify_public_bench.py Data.zip --output calibration.json
+python examples/sensor-bridge/verify_public_bench.py Data.zip passa-baixas.zip --output public-bench.json
+```
+
+上述结果检验标定统计与带宽测量算法。项目电桥的本板增益、噪声、有效位数和温漂需要板次对应的实测记录。双通道 ADC 的首个输出码与串扰也需要本板同步采集的输入、SPI 及输出码。[双通道设计与仿真](../dual-acquisition/README.md)

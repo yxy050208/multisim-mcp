@@ -128,7 +128,7 @@ class BoardWorkflows(unittest.TestCase):
 
     def test_failed_generation_leaves_parent_and_source_intact(self):
         with TemporaryDirectory() as tmp, patch("multisim_mcp.functional_board.resolve_kicad_cli", return_value=("cli", "10.0.8")), \
-                patch("multisim_mcp.functional_board.native", side_effect=ValueError("native failure")):
+                patch("multisim_mcp.analog_board_checks.native", side_effect=ValueError("native failure")):
             with self.assertRaisesRegex(ValueError, "native failure"):
                 generate_board("bridge", Path(tmp)/"out")
             self.assertEqual(list(Path(tmp).iterdir()), [])
