@@ -1,0 +1,201 @@
+"""Retest the two inputs of the simultaneous AD7866 board against its native model."""
+import json
+import math
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from .board_revisions import digest
+from .bridge_acquisition import TI_MODEL_SHA256, table
+from .dual_acquisition import PAIR_RATE_HZ
+from .sar_bench_capture import field_text, finite, read_capture, read_json
+from .sar_bench_signal import coupling, fit_capture, phase_run
+from .sar_filter_matching import PHASE_LIMIT_NS
+
+
+def _simulation_reference(root):
+    report, report_hash = read_json(root/"board-report.json")
+    measurements, measurements_hash = read_json(root/"analog"/"measurements.json")
+    info = report["verification"]
+    req = report["plan"]["requirements"]
+    if (req.get("family") != "simultaneous-sar" or req.get("adc") != "AD7866BRUZ"
+            or not str(measurements.get("engine", "")).lower().startswith("ngspice-")
+            or info.get("analog") != "passed" or measurements.get("model_sha256") != TI_MODEL_SHA256
+            or measurements.get("assumed_interchannel_pf") != 2):
+        raise ValueError("Use a simulated simultaneous SAR project with its 2 pF reference sweeps")
+    pcb_hash = digest(root/"project"/"simultaneous_sar.kicad_pcb")
+    netlist_hash = digest(root/"netlist.xml")
+    if pcb_hash != info["board_sha256"] or netlist_hash != measurements["netlist_sha256"]:
+        raise ValueError("Board or netlist SHA-256 differs from the native simulation evidence")
+    assembly, assembly_hash = read_json(root/"filter-assembly.json")
+    if assembly != report["plan"]["filter_assembly"]:
+        raise ValueError("Filter assembly record differs from the generated board")
+    paths = {row["driven"]: row["coupling_db"] for row in measurements["crosstalk"]}
+    if set(paths) != {"A","B"}:
+        raise ValueError("Missing a native directional response")
+    for k, lane in enumerate("AB"):
+        name = f"ac-{k}-2pf/sweep.tsv"
+        path = root/"analog"/name
+        if digest(path) != measurements["waveform_sha256"][name]:
+            raise ValueError(f"Native AC sweep SHA-256 mismatch for {lane}")
+        rows = table(path, 3)
+        for hz in (1000,10000):
+            matches = [(d,v) for f,d,v in rows if math.isclose(f, hz, rel_tol=1e-8)]
+            if len(matches) != 1 or min(matches[0]) <= 0:
+                raise ValueError(f"Missing native sweep sample at {hz} Hz")
+            drive, victim = matches[0]
+            if not math.isclose(20*math.log10(victim/drive), paths[lane][str(hz)], abs_tol=1e-6):
+                raise ValueError("Reported coupling disagrees with the native waveform")
+    return {"board_sha256": pcb_hash, "netlist_sha256": netlist_hash, "board_report_sha256": report_hash,
+            "assembly_sha256": assembly_hash, "assembly_board_id": assembly.get("board_id"),
+            "measurements_sha256": measurements_hash, "model_sha256": TI_MODEL_SHA256,
+            "engine": measurements["engine"], "kicad_version": info["kicad_version"],
+            "temperature_c": measurements["temperature_c"], "reference_v": measurements["external_reference_v"],
+            "nominal_pairs_per_second": measurements["pairs_per_second"], "coupling_pf": 2, "coupling_db": paths,
+            "selected_filter_bound_1khz_ns": measurements["input_filter"]["loaded_phase_bound_ns"]["1000"]}
+
+
+def simulation_reference(root):
+    try:
+        return _simulation_reference(root)
+    except (KeyError, TypeError, AttributeError, IndexError) as exc:
+        raise ValueError("Incomplete or invalid native simulation evidence") from exc
+
+
+def time_difference(group, source, rate, cal):
+    runs = {role: phase_run(group[role]) for role in ("common", "common_swapped") if role in group}
+    board = source == "project_board"
+    result = {"limit_ns": PHASE_LIMIT_NS, "board_verdict": "inconclusive" if board else "not_measured",
+              "interval_verdict": "inconclusive", "runs": runs, "b_minus_a_ns": None, "guard_ns": None, "absolute_interval_ns": None}
+    if not runs:
+        return {**result, "reason": "missing_common_capture"}
+
+    def average(key):
+        return sum(row[key] for row in runs.values()) / len(runs)
+
+    fitted = next(iter(runs.values()))["b_minus_a_ns"]
+    if len(runs) == 2:
+        # Work on one phase branch before averaging two cable orientations.
+        period_ns = 1e6
+        change = math.remainder(runs["common_swapped"]["b_minus_a_ns"]-fitted, period_ns)
+        fitted = math.remainder(fitted+change/2, period_ns)
+        result["estimated_cable_contribution_ns"] = -change/2
+    result.update(b_minus_a_ns=fitted, repeatability_ns=average("max_block_deviation_ns"),
+                  worst_rounding_ns=average("worst_rounding_ns"))
+    on_frequency = all(abs(v-1000) <= 1 for row in runs.values() for v in row["frequency_range_hz"])
+    result["within_1hz_of_1khz"] = on_frequency
+    if not on_frequency or (board and abs(rate/PAIR_RATE_HZ-1) > .001):
+        return {**result, "reason": "outside_nominal_frequency_or_pair_rate"}
+    if len(runs) != 2 or cal is None:
+        return {**result, "reason": "need_both_cable_orientations_and_calibration"}
+    code_bound = result["worst_rounding_ns"]
+    if "code_bias_bound_ns" in cal:
+        code_bound = min(code_bound, cal["code_bias_bound_ns"])
+    guard = result["repeatability_ns"] + code_bound + cal["fixture_bound_ns"]
+    lo, hi = max(0., abs(fitted)-guard), abs(fitted)+guard
+    verdict = "pass" if hi <= PHASE_LIMIT_NS else "fail" if lo > PHASE_LIMIT_NS else "inconclusive"
+    return {**result, "board_verdict": verdict if board else "not_measured", "interval_verdict": verdict,
+            "reason": "guarded_interval", "guard_ns": guard,
+            "code_bound_used_ns": code_bound, "absolute_interval_ns": [lo,hi]}
+
+
+def read_groups(root, manifest, source):
+    captures = manifest.get("captures")
+    if not isinstance(captures, list) or not captures:
+        raise ValueError("Supply a list of paired captures")
+    groups, rates, inputs, windows = {}, {}, [], {}
+    for spec in captures:
+        if not isinstance(spec, dict):
+            raise ValueError("Each capture must be an object")
+        role = field_text(spec, "role")
+        hz = finite(spec.get("frequency_hz", 1000), "frequency_hz")
+        rate = finite(spec.get("sample_rate_hz", manifest.get("sample_rate_hz")), "sample_rate_hz")
+        if hz not in (1000,10000) or (role.startswith("common") and hz != 1000):
+            raise ValueError("Use 1 kHz for skew and 1 or 10 kHz for crosstalk")
+        if role not in ("common","common_swapped","drive_a","drive_b","quiet"):
+            raise ValueError(f"Unknown capture role {role}")
+        if rate <= 2*hz:
+            raise ValueError("Capture tone must be strictly below Nyquist")
+        hz = int(hz)
+        if rates.setdefault(hz, rate) != rate:
+            raise ValueError("Use the same paired sample rate for captures at a given frequency")
+        group = groups.setdefault(hz, {})
+        if role in group:
+            raise ValueError(f"Duplicate {role} capture at {hz} Hz")
+        cap = read_capture(root, spec, rate)
+        info = cap.info
+        if source == "project_board" and info["format"] == "pcm16_wav":
+            raise ValueError("Use original AD7866 words or 12-bit payloads for project board evidence")
+        if any(previous["paired_counts_sha256"] == info["paired_counts_sha256"] for previous in inputs):
+            raise ValueError("Identical paired samples reused for different stimulus conditions")
+        entry = windows.setdefault(info["sha256"], [])
+        start, stop = info["start"], info["start"]+info["frames"]
+        if any(start < end and begin < stop for begin,end in entry):
+            raise ValueError("Overlapping frames reused for different stimulus conditions")
+        entry.append((start,stop))
+        inputs.append(dict(info, role=role, frequency_hz=hz))
+        group[role] = fit_capture(cap, hz, role)
+    return groups, rates, inputs
+
+
+def analyze_sar_bench(manifest_path, simulation_dir, output_path=None):
+    path = Path(manifest_path).resolve()
+    manifest, manifest_hash = read_json(path)
+    source = manifest.get("evidence_kind")
+    if manifest.get("schema_version") != 1 or source not in ("project_board","public_capture","synthetic"):
+        raise ValueError("Expected bench schema 1 and a declared evidence_kind")
+    identity = {k: field_text(manifest, k) for k in ("board_id","source","instrument")}
+    model = simulation_reference(Path(simulation_dir))
+    if source == "project_board":
+        identity.update(captured_at=field_text(manifest,"captured_at"), temperature_c=finite(manifest.get("temperature_c"),"temperature_c"),
+                        reference_v=finite(manifest.get("reference_v"),"reference_v"))
+        if (identity["reference_v"] <= 0 or manifest.get("board_sha256") != model["board_sha256"]
+                or model["assembly_board_id"] not in (None, identity["board_id"])):
+            raise ValueError("Bench board revision, serial number or reference disagrees with the model/assembly")
+    cal = manifest.get("calibration")
+    if cal is not None:
+        if not isinstance(cal,dict):
+            raise ValueError("Calibration must be an object")
+        field_text(cal,"reference")
+        bound = finite(cal.get("fixture_bound_ns"), "fixture_bound_ns")
+        if bound < 0 or (bound == 0 and source != "synthetic"):
+            raise ValueError("Physical acquisition requires a positive residual fixture bound")
+        if "code_bias_bound_ns" in cal:
+            field_text(cal,"code_bias_reference")
+            if finite(cal["code_bias_bound_ns"],"code_bias_bound_ns") <= 0:
+                raise ValueError("Provide a positive independently calibrated code bias bound")
+    groups, rates, inputs = read_groups(path.parent, manifest, source)
+    timing = time_difference(groups.get(1000,{}), source, rates.get(1000), cal)
+    crosstalk = {}
+    for hz, group in sorted(groups.items()):
+        at_hz = {}
+        for lane, direction in (("A","A_to_B"), ("B","B_to_A")):
+            role = "drive_"+lane.lower()
+            sim_db = model["coupling_db"][lane][str(hz)]
+            at_hz[direction] = (coupling(lane, group[role], group.get("quiet"), sim_db) if role in group
+                                else {"status": "missing_drive", "simulated_db": sim_db, "measured_db": None,
+                                      "measured_minus_simulated_db": None})
+            row = at_hz[direction]
+            if source != "project_board":
+                row.update(comparison="different_source", measured_minus_simulated_db=None)
+            elif role not in group:
+                row["comparison"] = "missing_drive"
+            elif any(abs(block.hz/hz-1) > .001 for block in group[role]):
+                row.update(comparison="off_frequency", measured_minus_simulated_db=None)
+            elif not (math.isclose(identity["reference_v"], model["reference_v"]) and
+                      math.isclose(identity["temperature_c"], model["temperature_c"])):
+                row["comparison"] = "different_reference_or_temperature"
+            else:
+                row["comparison"] = "board_and_fixture_vs_tracking_model"
+        crosstalk[str(hz)] = at_hz
+    result = {"schema_version": 1, "evidence_kind": source, "identity": identity, "manifest_sha256": manifest_hash,
+              "captures": inputs, "calibration": cal, "simulation": model, "timing_1khz": timing, "crosstalk": crosstalk,
+              "comparison_scope": "declared_board_and_fixture" if source == "project_board" else "pipeline_reference_only"}
+    if output_path is not None:
+        dest = Path(output_path).resolve()
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=dest.parent) as directory:
+            tmp = Path(directory)/"report.json"
+            tmp.write_text(json.dumps(result, ensure_ascii=False, allow_nan=False, indent=2)+"\n", encoding="utf-8")
+            os.link(tmp, dest)  # Publish the complete file once, preserving any previous report or input.
+    return result

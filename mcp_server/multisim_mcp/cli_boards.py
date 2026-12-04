@@ -22,6 +22,12 @@ def register_parser(subparsers):
     compare.add_argument("candidate")
     compare.add_argument("--output", required=True)
     compare.add_argument("--contract", type=Path, help="JSON file with components and/or pins to assert")
+    bench = commands.add_parser("bench", help="import same-frame AD7866 captures and compare with a simulated board")
+    bench.add_argument("manifest", type=Path, help="capture manifest JSON")
+    bench.add_argument("--simulation", required=True, type=Path, help="generated simultaneous SAR project directory")
+    bench.add_argument("--output", type=Path, help="new JSON report file")
+    bench.add_argument("--require-pass", action="store_true", help="require a guarded physical-board timing pass")
+    bench.add_argument("--json", dest="json_command", action="store_true", help="emit structured JSON")
     for command in (design, compare):
         command.add_argument("--engine-version", help="exact installed KiCad version")
         command.add_argument("--json", dest="json_command", action="store_true", help="emit structured JSON")
@@ -41,6 +47,13 @@ def run(args, json_output):
                                     args.digital_timing, filter_measurements=readings)
             passed = report["success"]
             summary = report["status"]
+        elif args.board_action == "bench":
+            from .sar_bench import analyze_sar_bench
+
+            report = analyze_sar_bench(args.manifest, args.simulation, args.output)
+            verdict = report["timing_1khz"]["board_verdict"]
+            passed = verdict == "pass" or (verdict == "not_measured" and not args.require_pass)
+            summary = f"1 kHz board timing {verdict}"
         else:
             from .board_revisions import compare_boards
 
@@ -61,6 +74,6 @@ def run(args, json_output):
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
         print(summary)
-        if args.output and (args.board_action == "compare" or report["status"] == "generated"):
+        if args.output and (args.board_action != "design" or report["status"] == "generated"):
             print(Path(args.output).resolve())
     return 0 if passed else 1

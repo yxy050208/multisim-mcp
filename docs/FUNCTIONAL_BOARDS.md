@@ -6,6 +6,8 @@
 
 “生成一块双通道同步采样板”选用 OPA2192ID 与 AD7866BRUZ，每个 CS 下降沿同时采集 VA1 和 VB1。两路各为 20 kS/s，使用独立的数据输出。用 `--filter-measurements` 或 MCP 的 `filter_measurements` 传入两路阻容读数，可生成该板专用的 R6/R7 阻值和装配记录。传入 TI 模型后可复算 ADC 孔径时差、输入滤波器相位失配及保持电容上的双向串扰。25 °C 选配模型的 1 kHz 时差上界为 114.23 ns。[接线、命令与验收结果](../examples/simultaneous-acquisition/README.md)
 
+输入同帧 AD7866 原始数据后，`board bench` 和 MCP 工具 `generate_functional_board` 的 `bench_manifest` 参数 可给出 1 kHz 的 125 ns 时差判定、双向串扰和可分辨上限。[台架清单及公开数据复现](../examples/simultaneous-acquisition/BENCH.md)
+
 ## 双通道轮询采集板
 
 “用OPA2192ID和MCP3202-BI/SN生成双通道轮询采集板”会生成两路低通与跟随器、复用 SAR ADC 和主机 SPI 接口。KiCad 9/10 可核对全部 54 个焊盘及两层电源平面。传入 TI 模型后，还会测量通道切换后首次采样、建立时间和串扰。[接线、命令与验收结果](../examples/dual-acquisition/README.md)

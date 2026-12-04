@@ -3183,6 +3183,7 @@ def generate_functional_board(
     description: str, output_dir: str | None = None, engine_version: str | None = None,
     opamp_model: str | None = None, digital_timing: bool = False,
     filter_measurements: dict[str, Any] | None = None,
+    bench_manifest: str | None = None, simulation_dir: str | None = None, bench_report: str | None = None,
 ) -> dict[str, Any]:
     """Plan a bridge, alternating or simultaneous two-channel SAR, or 8/16-bit shift-register board from Chinese or English.
 
@@ -3191,7 +3192,21 @@ def generate_functional_board(
     shift-register timing enable digital_timing with Icarus Verilog on PATH. For a measured
     simultaneous board, supply board_id, resistance_error_pct, capacitance_error_pct,
     and channels A and B with base_ohm and cap_nf to populate the two trim resistors.
+    To retest an existing simultaneous SAR board, supply its description, bench_manifest
+    and simulation_dir. Optional bench_report saves the timing and crosstalk JSON to a new file.
     """
+    if any(v is not None for v in (bench_manifest, simulation_dir, bench_report)):
+        from .dual_acquisition import requirements
+        from .sar_bench import analyze_sar_bench
+
+        if not bench_manifest or not simulation_dir:
+            raise ValueError("Retesting requires bench_manifest and simulation_dir")
+        if digital_timing or any(v is not None for v in (output_dir, engine_version, opamp_model, filter_measurements)):
+            raise ValueError("Use an existing simulation directory for a bench retest")
+        if requirements(description)["family"] != "simultaneous-sar":
+            raise ValueError("Bench retesting requires the dual-channel simultaneous sampling board")
+        return analyze_sar_bench(bench_manifest, simulation_dir, bench_report)
+
     from .functional_board import generate_board
 
     return generate_board(description, output_dir, engine_version, opamp_model, digital_timing, filter_measurements)
