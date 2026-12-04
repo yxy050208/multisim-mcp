@@ -30,6 +30,18 @@ def register_parser(subparsers):
     bench.add_argument("--output", type=Path, help="new JSON report file")
     bench.add_argument("--require-pass", action="store_true", help="require a guarded physical-board timing pass")
     bench.add_argument("--json", dest="json_command", action="store_true", help="emit structured JSON")
+    kit = commands.add_parser("bench-kit", help="pack an offline ten-capture onboard/J4 bench station")
+    kit.add_argument("--output", required=True, type=Path, help="new field kit directory or .zip archive")
+    kit.add_argument("--onboard-simulation", required=True, type=Path)
+    kit.add_argument("--j4-simulation", required=True, type=Path)
+    kit.add_argument("--board-id", help="physical serial, or enter it at first launch")
+    kit.add_argument("--adc-format", default="ad7866_words",
+                     choices=("ad7866_words", "adc12_codes", "ad7866_vcd", "ad7866_digital_csv"))
+    kit.add_argument("--evidence-kind", choices=("project_board", "public_capture", "synthetic"), default="project_board")
+    importer = commands.add_parser("bench-import", help="import all ten captures from a prepared field kit")
+    importer.add_argument("directory", type=Path)
+    for command in (kit, importer):
+        command.add_argument("--json", dest="json_command", action="store_true", help="emit structured JSON")
     for command in (design, compare):
         command.add_argument("--engine-version", help="exact installed KiCad version")
         command.add_argument("--json", dest="json_command", action="store_true", help="emit structured JSON")
@@ -89,6 +101,18 @@ def run(args, json_output):
                                     args.digital_timing, filter_measurements=readings, compare_solvers=args.compare_solvers)
             passed = report["success"]
             summary = report["status"]
+        elif args.board_action == "bench-kit":
+            from .sar_bench_kit import create_bench_kit
+
+            report = create_bench_kit(args.output, args.onboard_simulation, args.j4_simulation, args.board_id,
+                                      adc_format=args.adc_format, evidence_kind=args.evidence_kind)
+            passed, summary = True, report["status"]
+        elif args.board_action == "bench-import":
+            from .sar_bench_station import import_session
+
+            report = import_session(args.directory)
+            passed = report["timing_1khz"]["board_verdict"] == "pass"
+            summary = Path(report["summary"]).read_text(encoding="utf-8")+"\n"+report["result_dir"]
         elif args.board_action == "bench":
             from .sar_bench import analyze_sar_bench
 
@@ -118,11 +142,10 @@ def run(args, json_output):
                 summary += f", contract: {'passed' if passed else 'failed'}"
     except (OSError, ValueError, KeyError, ParseError, RuntimeError, subprocess.SubprocessError) as exc:
         if json_output:
-            from .sar_logic_capture import LogicCaptureError
-
             error = _cli_error("board", exc)
-            if isinstance(exc, LogicCaptureError):
-                error["error"]["details"] = exc.details
+            details = getattr(exc, "details", None)
+            if isinstance(details, dict):
+                error["error"]["details"] = details
             print(json.dumps(error, ensure_ascii=False, indent=2))
         else:
             print(f"board: {exc}", file=sys.stderr)
@@ -131,6 +154,6 @@ def run(args, json_output):
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
         print(summary)
-        if args.output and (args.board_action != "design" or report["status"] == "generated"):
+        if getattr(args, "output", None) and (args.board_action != "design" or report["status"] == "generated"):
             print(Path(args.output).resolve())
     return 0 if passed else 1

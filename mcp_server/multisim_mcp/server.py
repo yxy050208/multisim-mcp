@@ -3184,7 +3184,7 @@ def generate_functional_board(
     opamp_model: str | None = None, digital_timing: bool = False,
     filter_measurements: dict[str, Any] | None = None,
     bench_manifest: str | None = None, simulation_dir: str | None = None, bench_report: str | None = None,
-    compare_solvers: bool = False, include_aligned_frames: bool = False,
+    compare_solvers: bool = False, include_aligned_frames: bool = False, bench_kit: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Plan a bridge, alternating or simultaneous two-channel SAR, or 8/16-bit shift-register board from Chinese or English.
 
@@ -3201,7 +3201,33 @@ def generate_functional_board(
     Bench schema 2 joins the differential C11 voltage to conversion times for a single source
     or a same-board onboard/J4 pair. include_aligned_frames returns codes and volts for every frame.
     Optional bench_report saves the measurement JSON to a new file.
+    For a portable ten-capture station pass bench_kit with action="prepare", directory,
+    onboard_simulation, j4_simulation and optionally board_id, adc_format and evidence_kind.
+    After acquisition, action="import" and directory write the aligned CSVs and comparison.
     """
+    if bench_kit is not None:
+        from .dual_acquisition import requirements
+        from .sar_bench_kit import create_bench_kit
+        from .sar_bench_station import import_session
+
+        if (any(v is not None for v in (output_dir, engine_version, opamp_model, filter_measurements,
+                                        bench_manifest, simulation_dir, bench_report))
+                or digital_timing or compare_solvers or include_aligned_frames):
+            raise ValueError("Use bench_kit on its own for a field station")
+        spec = requirements(description)
+        if spec["family"] != "simultaneous-sar" or spec.get("reference_source"):
+            raise ValueError("Use a generic dual-channel simultaneous sampling board description for both sources")
+        options = dict(bench_kit)
+        action = options.pop("action", None)
+        directory = options.pop("directory", None)
+        if not directory:
+            raise ValueError("Supply a bench_kit directory")
+        if action == "import" and not options:
+            return import_session(directory)
+        if (action == "prepare" and {"onboard_simulation", "j4_simulation"} <= options.keys()
+                <= {"onboard_simulation", "j4_simulation", "board_id", "adc_format", "evidence_kind"}):
+            return create_bench_kit(directory, **options)
+        raise ValueError("Check the bench_kit action and its parameters")
     if include_aligned_frames or any(v is not None for v in (bench_manifest, simulation_dir, bench_report)):
         from .dual_acquisition import requirements
         from .sar_bench import analyze_sar_bench

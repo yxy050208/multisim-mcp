@@ -19,6 +19,13 @@ def _distinct_acquisitions(first, second):
                 raise ValueError("Conflicting JP1 settings at overlapping times on the same board")
 
 
+def common_board(first, second):
+    pcb = first["dual_solver"]["common_pcb_sha256"]
+    if pcb != second["dual_solver"]["common_pcb_sha256"] or first["assembly_sha256"] != second["assembly_sha256"]:
+        raise ValueError("The PCB or populated filter assembly differs between the two JP1 settings")
+    return pcb
+
+
 def analyze_pair(path, manifest, manifest_hash, simulation_dir, requested_mode, include_frames, analyze):
     entries = manifest["configurations"]
     if manifest.get("schema_version") != 2 or not isinstance(entries, dict) or entries.keys() != SHUNTS.keys():
@@ -41,9 +48,7 @@ def analyze_pair(path, manifest, manifest_hash, simulation_dir, requested_mode, 
     if evidence != b["evidence_kind"] or manifest.get("evidence_kind", evidence) != evidence:
         raise ValueError("Both JP1 settings must have the same evidence kind")
     models = a["simulation"], b["simulation"]
-    pcb = models[0]["dual_solver"]["common_pcb_sha256"]
-    if pcb != models[1]["dual_solver"]["common_pcb_sha256"] or models[0]["assembly_sha256"] != models[1]["assembly_sha256"]:
-        raise ValueError("The PCB or populated filter assembly differs between the two JP1 settings")
+    pcb = common_board(*models)
     _distinct_acquisitions(a, b)
     verdicts = {mode: run["timing_1khz"]["board_verdict"] for mode, run in runs.items()}
     if evidence != "project_board":

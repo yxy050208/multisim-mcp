@@ -49,6 +49,7 @@ multisim_mcp = [
     "templates/*.json",
     "compatibility/*.json",
     "conformance/resistor-ladder.json",
+    "bench_station/README.md",
     "harness_skills/manifest.json",
     "harness_skills/*/SKILL.md",
 ]

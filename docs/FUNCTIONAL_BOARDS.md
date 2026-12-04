@@ -8,7 +8,7 @@
 
 功能描述中加入“板载 2.5 V 基准”或“J4 外接基准”，可生成带 REF3125、OPA192 和两路 BAS70-04 的四层板。使用 `--compare-solvers` 可在 ngspice 和 LTspice 复算负载阶跃、建立时间以及包含共享基准影响的双向串扰。[保护板工况与装配](../examples/simultaneous-acquisition/protected/README.md)
 
-输入同帧 AD7866 原始数据后，`board bench` 和 MCP 工具 `generate_functional_board` 的 `bench_manifest` 参数可给出 1 kHz 的 125 ns 时差判定、双向串扰和可分辨上限。[台架清单及公开数据复现](../examples/simultaneous-acquisition/BENCH.md) · [同板两种 JP1 配置、C11 和同帧原码联合复测](../examples/simultaneous-acquisition/REFERENCE_BENCH.md)
+输入同帧 AD7866 原始数据后，`board bench` 和 MCP 工具 `generate_functional_board` 的 `bench_manifest` 参数可给出 1 kHz 的 125 ns 时差判定、双向串扰和可分辨上限。[台架清单及公开数据复现](../examples/simultaneous-acquisition/BENCH.md) · 用 `board bench-kit` 可打包两种 JP1 配置各五组的离线采集任务。[C11、同帧原码与台架包](../examples/simultaneous-acquisition/REFERENCE_BENCH.md)
 
 同一入口可追加静态码值噪声、正弦 SINAD/ENOB 和独立基准源记录。报告按通道给出实际幅度、残差、相位覆盖及可用性。[采集格式、判读和公开回放](../examples/simultaneous-acquisition/SIGNAL_QUALITY.md)
 

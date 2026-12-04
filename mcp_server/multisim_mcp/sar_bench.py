@@ -67,6 +67,7 @@ def _simulation_reference(root, dual=False):
         if not reference:
             raise ValueError("Synchronized retests require the protected board with a declared reference source")
         result["dual_solver"] = dual_solver_reference(root, report, result)
+        result["trim_ohm"] = {ref: assembly["channels"][lane]["trim_ohm"] for lane, ref in assembly["trim_positions"].items()}
     return result
 
 
@@ -165,7 +166,10 @@ def read_groups(root, manifest, source, reference_v, timelines=None):
             group[role] = fit_capture(cap, hz, role)
         if (standalone and role != "alignment") or extra:
             if role in ("dc_noise", "quiet"):
-                volts_per_count = reference_v/4096 if reference_v is not None else None
+                scale = reference_v
+                if scale is None and timelines is not None and source == "project_board":
+                    scale = cap.info["reference_alignment"]["reference_at_frames_v"]["mean"]
+                volts_per_count = scale/4096 if scale is not None and scale > 0 else None
                 measurement = dc_noise(cap, volts_per_count)
             else:
                 measurement = sine_quality(cap, hz)
@@ -185,11 +189,27 @@ def _analyze_run(path, manifest, manifest_hash, simulation_dir, reference_source
     if reference_source and model.get("reference_source") != reference_source:
         raise ValueError("Requested reference source disagrees with the simulated board assembly")
     if source == "project_board":
-        identity.update(captured_at=field_text(manifest,"captured_at"), temperature_c=finite(manifest.get("temperature_c"),"temperature_c"),
-                        reference_v=finite(manifest.get("reference_v"),"reference_v"))
-        if (identity["reference_v"] <= 0 or manifest.get("board_sha256") != model["board_sha256"]
+        identity.update(captured_at=field_text(manifest,"captured_at"), temperature_c=finite(manifest.get("temperature_c"),"temperature_c"))
+        if version == 1 or "reference_v" in manifest:
+            identity["reference_v"] = finite(manifest.get("reference_v"), "reference_v")
+            if identity["reference_v"] <= 0:
+                raise ValueError("The measured board reference must be positive")
+        if (manifest.get("board_sha256") != model["board_sha256"]
                 or model["assembly_board_id"] not in (None, identity["board_id"])):
             raise ValueError("Bench board revision, serial number or reference disagrees with the model/assembly")
+    trim_comparison = None
+    if version == 2 and source == "project_board" and "fitted_trim_ohm" in manifest:
+        fitted = manifest["fitted_trim_ohm"]
+        if not isinstance(fitted, dict) or fitted.keys() != model["trim_ohm"].keys():
+            raise ValueError("Identify the fitted nominal resistance of R6 and R7")
+        for ref, value in fitted.items():
+            if value is not None and finite(value, ref) <= 0:
+                raise ValueError(f"{ref} must be positive")
+        if any(value is not None and value != model["trim_ohm"][ref] for ref, value in fitted.items()):
+            trim_comparison = "different_filter_population"
+        elif None in fitted.values() and model["assembly_board_id"] is None:
+            trim_comparison = "unconfirmed_nominal_filter_population"
+        identity["fitted_trim_ohm"] = fitted
     cal = manifest.get("calibration")
     if cal is not None:
         if not isinstance(cal,dict):
@@ -219,6 +239,11 @@ def _analyze_run(path, manifest, manifest_hash, simulation_dir, reference_source
     groups, rates, inputs, quality = read_groups(path.parent, manifest, source, identity.get("reference_v"), timelines)
     if timelines is not None:
         references = timelines.summaries()
+        if source == "project_board" and "reference_v" not in identity:
+            total = sum(cap["frames"] for cap in inputs)
+            identity["reference_v"] = math.fsum(cap["reference_alignment"]["reference_at_frames_v"]["mean"] *
+                                                (cap["frames"] / total) for cap in inputs)
+            identity["reference_v_source"] = "frame_weighted_C11"
     if cal is not None and cal.get("code_bias_bound_ns") == 0:
         common = [cap for cap in inputs if cap["role"].startswith("common")]
         if len(common) != 2 or not all(cap.get("identical_lane_codes") for cap in common):
@@ -244,6 +269,8 @@ def _analyze_run(path, manifest, manifest_hash, simulation_dir, reference_source
                 row["comparison"] = "missing_drive"
             elif any(abs(block.hz/hz-1) > .001 for block in group[role]):
                 row.update(comparison="off_frequency", measured_minus_simulated_db=None)
+            elif trim_comparison:
+                row["comparison"] = trim_comparison
             elif version == 2 and any(not cap["reference_alignment"]["within_reference_spec"] for cap in inputs
                                       if cap["frequency_hz"] == hz and cap["role"] in (role, "quiet")):
                 row["comparison"] = "observed_reference_outside_spec"

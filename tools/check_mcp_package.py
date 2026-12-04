@@ -31,6 +31,8 @@ def _verify_board_files(names: list[str], prefix: str, label: str) -> None:
     root = TOOLS_ROOT.parent
     references = run_path(str(root / "mcp_server/multisim_mcp/board_assets.py"))["packaged_references"]
     required = {package + name for name, _ in references(root / "examples")}
+    if package + "sar_bench_kit.py" in names:
+        required.update(package + name for name in ("sar_bench_station.py", "bench_station/README.md"))
     missing = sorted(required.difference(names))
     if missing:
         raise ValueError(f"{label} lacks board reference files: {', '.join(missing)}")

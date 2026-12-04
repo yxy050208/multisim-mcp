@@ -2,6 +2,18 @@
 
 在同一块板上分别测 JP1 的两种装配。每帧保留原始 A、B 码和转换时刻，再将 C11.1 相对 C11.2 的端电压插值到该时刻。报告给出 1 kHz 等效时差的带误差区间、双向串扰的实测值或上限，以及该配置的 ngspice 和 LTspice 预测。[采样接线与五组激励](BENCH.md) · [跳帽、保护器件与仿真条件](protected/README.md)
 
+## 生成可带到台架的离线包
+
+用同一装配的板载 / J4 原生工程制包。已知实物板号时加上 `--board-id SAR-017`，会一并生成十组采集清单和目录。省略该参数可由操作员在首次启动时录入板号。输出路径可为新目录或 ZIP 文件。
+
+```console
+multisim-mcp board bench-kit --onboard-simulation models/board-onboard --j4-simulation models/board-j4 --output AD7866-bench.zip
+```
+
+在测量机解压 ZIP，Windows 双击 `start.cmd`，其他系统运行 `python3 bench.py`。填一份 `session/setup.json`，每个采集组放入 ADC 与 C11 两个原始文件。采满十组后再启动一次，即可得到中文摘要、原件快照、逐帧 CSV 和双求解器对照。已装项目 CLI 时也可运行 `multisim-mcp board bench-import <解压目录> --json`。选配板用实物板号的两份仿真工程；标称装配包可在录入板号后记录实装 R6/R7，保留外部模型的比较条件。默认导入 16 位串行字，生成阶段可用 `--adc-format` 选择 12 位码、四线 VCD 或数字 CSV。[包内操作说明](../../mcp_server/multisim_mcp/bench_station/README.md)
+
+MCP 的 `generate_functional_board` 使用通用的“双通道同步采样板”描述，`bench_kit` 传 `{"action":"prepare","directory":"AD7866-bench.zip","onboard_simulation":"models/board-onboard","j4_simulation":"models/board-j4"}` 即可生成。导入时传 `{"action":"import","directory":"解压后的目录"}`。
+
 ## 接线与采集
 
 1. 记下板号、R6/R7 的装配记录、板温、基准电压、信号源和线缆。断电切换 JP1。板载 REF3125 用 1–2，J4 外接用 2–3，J4.1 加 2.5 V，J4.2 接地。每种装配用相应阻容读数生成模型，并开启 `--compare-solvers`。两次运行可以使用同一块 PCB、同一对阻容和不同的硬件触发。
