@@ -7,7 +7,8 @@ from .bridge_hardware import IC_PINS
 
 # Independent top-view checks for the fabricated copper (row centres, pitch, land).
 PACKAGE_LANDS = {"D0014A": (5.40, 1.27, 1.55, .60), "D0008A": (5.40, 1.27, 1.55, .60),
-                 "SOIC8_SN": (5.40, 1.27, 1.55, .60), "RU20": (5.725, .65, 1.475, .40)}
+                 "SOIC8_SN": (5.40, 1.27, 1.55, .60), "RU20": (5.725, .65, 1.475, .40),
+                 "DBZ0003A": (2.10, .95, 1.30, .60), "DBV0005A": (2.60, .95, 1.10, .60)}
 
 
 def inspect_fabrication(path, parts, ic_pins=IC_PINS):
@@ -57,9 +58,15 @@ def inspect_fabrication(path, parts, ic_pins=IC_PINS):
         rows, pitch, length, width = PACKAGE_LANDS[part.footprint]
         half = pin_count // 2
         for number, pin in pkg_pins.items():
-            left = number <= half
+            left_count = (pin_count + 1) // 2
+            left = number <= left_count
+            count = left_count if left else half
+            # Three-terminal SOT-23 omits the middle pad on the left row.
+            spacing = 2*pitch if pin_count == 3 and left else pitch
             x = (-1 if left else 1) * rows / 2
-            y = ((half-1)/2 - (number-1 if left else pin_count-number)) * pitch
+            y = ((count-1)/2 - (number-1 if left else pin_count-number)) * spacing
+            if pin_count == 5 and not left:
+                y *= 2
             land = pads[ref, number][1]
             for item, expected in ((pin, (x, y)), (land, (float(origin.get("x")) + x*math.cos(angle)-y*math.sin(angle),
                                                          float(origin.get("y")) + x*math.sin(angle)+y*math.cos(angle)))):
@@ -71,12 +78,30 @@ def inspect_fabrication(path, parts, ic_pins=IC_PINS):
                 rect = standard.find(f"EntryStandard[@id='{primitive}']/RectRound")
                 if rect is None or (float(rect.get("width")), float(rect.get("height"))) != (length, width):
                     raise ValueError(f"{ref}.{number}: wrong copper land dimensions")
-                if part.footprint in {"D0014A", "D0008A"} and not math.isclose(float(rect.get("radius")), .05, abs_tol=.001):
+                if part.footprint in {"D0014A", "D0008A", "DBZ0003A", "DBV0005A"} and not math.isclose(float(rect.get("radius")), .05, abs_tol=.001):
                     raise ValueError(f"{ref}.{number}: wrong TI copper corner radius")
             if pin.get("type") != "SURFACE":
                 raise ValueError(f"{ref}.{number}: expected a surface-mount pad")
         profiles[ref] = {"part": part.value, "package": part.footprint, "pin_count": pin_count,
                          "pitch_mm": pitch, "row_centers_mm": rows, "land_mm": [length, width]}
+    if "JP1" in parts:
+        c = components["JP1"]
+        part = parts["JP1"]
+        pkg = step.find(f"Package[@name='{c.attrib['packageRef']}']")
+        pins = {p.get("number"): p for p in pkg.findall("Pin")}
+        if (c.get("mountType") != "THMT" or pkg.get("pinOne") != "1" or set(pins) != {"1","2","3"}
+                or c.get("part") != f"MultisimMCP_{part.footprint}_{part.value}"):
+            raise ValueError("JP1: wrong shunt/header assembly in fabrication export")
+        for i, net in enumerate(("board_ref","ref_sel","j4_ref")):
+            pin = pins[str(i+1)]
+            loc = pin.find("Location")
+            primitive = pin.find("StandardPrimitiveRef").get("id")
+            if (pin.get("type") != "THRU" or pads["JP1",i+1][0] != net
+                    or (float(loc.get("x")),float(loc.get("y"))) != (2.54*i, 0.)
+                    or not primitive.startswith("RECT_" if i == 0 else "CIRCLE_")):
+                raise ValueError(f"JP1.{i+1}: wrong pin order, keyed pad or pitch")
+        profiles["JP1"] = {"part": part.value, "package": part.footprint, "pitch_mm": 2.54,
+                           "pin_count": 3, "pin_nets": list(part.nets)}
     layers = {layer.attrib["name"] for layer in root.findall(".//Layer") if layer.get("layerFunction") == "CONDUCTOR"}
     if layers != {"F.Cu", "In1.Cu", "In2.Cu", "B.Cu"}:
         raise ValueError(f"Unexpected copper stackup {layers}")

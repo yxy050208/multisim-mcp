@@ -9,6 +9,7 @@ from .bridge_acquisition import TI_MODEL_SHA256, interpolate, run, table
 from .bridge_hardware import read_board_netlist, sha256
 from .dual_acquisition import ADC_CLOCK_HZ, APERTURE_BUDGET_PS, PAIR_RATE_HZ, SIMULTANEOUS_PINS, expected_parts
 from .sar_filter_matching import C_TOL, PHASE_LIMIT_NS, R_TOL, assembly, population_overrides
+from .sar_reference import PIN_FUNCTIONS, split_base
 from .sar_filter_response import EXTERNAL_PF, ac_sweep, circuit, qualify_filter
 
 
@@ -145,12 +146,15 @@ def sampled_crosstalk(out, parts, model, exe, *, include_fault=True):
 
 def simulate(xml, output, model, exe, *, expected=None, assembly_record=None):
     expected = expected if expected is not None else expected_parts("simultaneous-sar")
-    parts = read_board_netlist(xml, expected, SIMULTANEOUS_PINS)
+    pins = {**SIMULTANEOUS_PINS, **PIN_FUNCTIONS} if "JP1" in expected else SIMULTANEOUS_PINS
+    parts = read_board_netlist(xml, expected, pins)
     assembly_record = assembly() if assembly_record is None else assembly_record
     if assembly_record["population"] == "selected_from_readings":
         for label, r, c in (("A", "R1", "C1"), ("B", "R2", "C2")):
             channel = assembly_record["channels"][label]
-            parts[r] = replace(parts[r], value=str(channel["read_base_ohm"]))
+            readings = {r: str(channel["read_base_ohm"])}
+            for ref, value in (split_base(readings) if "JP1" in parts else readings).items():
+                parts[ref] = replace(parts[ref], value=value)
             parts[c] = replace(parts[c], value=f'{channel["read_cap_nf"]}n')
     model = Path(model).resolve()
     if sha256(model) != TI_MODEL_SHA256:
@@ -172,6 +176,8 @@ def simulate(xml, output, model, exe, *, expected=None, assembly_record=None):
     sampled = sampled_crosstalk(output, parts, model, exe)
     critical = filters["critical_populations"]["1000"]
     overrides = population_overrides(True, critical["fast"], critical["slow"])
+    if "JP1" in parts:
+        overrides = split_base(overrides)
     corner_parts = {ref: replace(dev, value=overrides.get(ref, dev.value)) for ref,dev in parts.items()}
     corner_output = output/"filter-corner"
     corner_output.mkdir()

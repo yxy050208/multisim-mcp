@@ -15,6 +15,7 @@ def register_parser(subparsers):
     design.add_argument("description")
     design.add_argument("--output", help="new directory for the project and native verification reports")
     design.add_argument("--opamp-model", help="TI OPAx192 library for bridge or dual-channel acquisition simulation")
+    design.add_argument("--compare-solvers", action="store_true", help="Compare protected reference load steps and crosstalk in ngspice and LTspice")
     design.add_argument("--filter-measurements", type=Path, help="JSON measurements for populating R6 and R7 on the simultaneous SAR board")
     design.add_argument("--digital-timing", action="store_true", help="simulate the digital board using Icarus Verilog")
     compare = commands.add_parser("compare", help="compare two board files and check candidate pad/BOM assertions")
@@ -61,7 +62,7 @@ def run(args, json_output):
                 if not isinstance(readings, dict):
                     raise ValueError("Filter measurements must be a JSON object")
             report = generate_board(args.description, args.output, args.engine_version, args.opamp_model,
-                                    args.digital_timing, filter_measurements=readings)
+                                    args.digital_timing, filter_measurements=readings, compare_solvers=args.compare_solvers)
             passed = report["success"]
             summary = report["status"]
         elif args.board_action == "bench":

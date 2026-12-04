@@ -6,6 +6,8 @@
 
 “生成一块双通道同步采样板”选用 OPA2192ID 与 AD7866BRUZ，每个 CS 下降沿同时采集 VA1 和 VB1。两路各为 20 kS/s，使用独立的数据输出。用 `--filter-measurements` 或 MCP 的 `filter_measurements` 传入两路阻容读数，可生成该板专用的 R6/R7 阻值和装配记录。传入 TI 模型后可复算 ADC 孔径时差、输入滤波器相位失配及保持电容上的双向串扰。25 °C 选配模型的 1 kHz 时差上界为 114.23 ns。[接线、命令与验收结果](../examples/simultaneous-acquisition/README.md)
 
+功能描述中加入“板载 2.5 V 基准”或“J4 外接基准”，可生成带 REF3125、OPA192 和两路 BAS70-04 的四层板。使用 `--compare-solvers` 可在 ngspice 和 LTspice 复算负载阶跃、建立时间以及包含共享基准影响的双向串扰。[保护板工况与装配](../examples/simultaneous-acquisition/protected/README.md)
+
 输入同帧 AD7866 原始数据后，`board bench` 和 MCP 工具 `generate_functional_board` 的 `bench_manifest` 参数可给出 1 kHz 的 125 ns 时差判定、双向串扰和可分辨上限。[台架清单及公开数据复现](../examples/simultaneous-acquisition/BENCH.md)
 
 同一入口可追加静态码值噪声、正弦 SINAD/ENOB 和独立基准源记录。报告按通道给出实际幅度、残差、相位覆盖及可用性。[采集格式、判读和公开回放](../examples/simultaneous-acquisition/SIGNAL_QUALITY.md)

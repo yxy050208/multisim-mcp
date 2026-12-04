@@ -17,7 +17,7 @@
   "reference_traces": [
     {
       "board_id": "填写与清单相同的板号",
-      "point": "J4.1 对 J4.2",
+      "point": "C11.1 对 C11.2，ADC 基准端",
       "instrument": "填写独立仪表、探头、量程及校准记录",
       "coupling": "dc",
       "bandwidth": "填写仪表带宽或积分时间",

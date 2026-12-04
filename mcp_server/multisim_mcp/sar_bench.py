@@ -32,6 +32,13 @@ def _simulation_reference(root):
     assembly, assembly_hash = read_json(root/"filter-assembly.json")
     if assembly != report["plan"]["filter_assembly"]:
         raise ValueError("Filter assembly record differs from the generated board")
+    reference = {}
+    if "reference_source" in req:
+        from .sar_reference import reference_assembly
+        config, config_hash = read_json(root/"reference-assembly.json")
+        if config != reference_assembly(req["reference_source"]) or config != report["plan"]["reference_assembly"]:
+            raise ValueError("Reference assembly differs from the generated board")
+        reference = {"reference_source": req["reference_source"], "reference_assembly_sha256": config_hash}
     paths = {row["driven"]: row["coupling_db"] for row in measurements["crosstalk"]}
     if set(paths) != {"A","B"}:
         raise ValueError("Missing a native directional response")
@@ -48,7 +55,7 @@ def _simulation_reference(root):
             drive, victim = matches[0]
             if not math.isclose(20*math.log10(victim/drive), paths[lane][str(hz)], abs_tol=1e-6):
                 raise ValueError("Reported coupling disagrees with the native waveform")
-    return {"board_sha256": pcb_hash, "netlist_sha256": netlist_hash, "board_report_sha256": report_hash,
+    return {**reference, "board_sha256": pcb_hash, "netlist_sha256": netlist_hash, "board_report_sha256": report_hash,
             "assembly_sha256": assembly_hash, "assembly_board_id": assembly.get("board_id"),
             "measurements_sha256": measurements_hash, "model_sha256": TI_MODEL_SHA256,
             "engine": measurements["engine"], "kicad_version": info["kicad_version"],
@@ -156,7 +163,7 @@ def read_groups(root, manifest, source, reference_v):
     return groups, rates, inputs, quality
 
 
-def analyze_sar_bench(manifest_path, simulation_dir, output_path=None):
+def analyze_sar_bench(manifest_path, simulation_dir, output_path=None, *, reference_source=None):
     path = Path(manifest_path).resolve()
     manifest, manifest_hash = read_json(path)
     source = manifest.get("evidence_kind")
@@ -164,6 +171,8 @@ def analyze_sar_bench(manifest_path, simulation_dir, output_path=None):
         raise ValueError("Expected bench schema 1 and a declared evidence_kind")
     identity = {k: field_text(manifest, k) for k in ("board_id","source","instrument")}
     model = simulation_reference(Path(simulation_dir))
+    if reference_source and model.get("reference_source") != reference_source:
+        raise ValueError("Requested reference source disagrees with the simulated board assembly")
     if source == "project_board":
         identity.update(captured_at=field_text(manifest,"captured_at"), temperature_c=finite(manifest.get("temperature_c"),"temperature_c"),
                         reference_v=finite(manifest.get("reference_v"),"reference_v"))

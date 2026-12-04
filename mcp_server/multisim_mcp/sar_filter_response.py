@@ -6,18 +6,28 @@ import math
 from .bridge_acquisition import interpolate, run, table
 from .native_analog_acceptance import cutoff_frequency
 from . import sar_filter_matching as matching
+from .sar_reference import clamp_lines, split_base
 
 
 EXTERNAL_PF = 2
 
 
-def circuit(parts, model, inputs, coupling_pf=EXTERNAL_PF, overrides=None):
+def circuit(parts, model, inputs, coupling_pf=EXTERNAL_PF, overrides=None, *, tracking=False):
     host, amp, adc = (parts[ref].nets for ref in ("J1", "U1", "U2"))
     lines = ["Simultaneous SAR board", f'.include "{model.as_posix()}"', ".temp 25",
              ".options method=gear reltol=1e-6 vntol=1e-10 chgtol=1e-18",
-             f"V5 {host[0]} {host[1]} 5", f"Vio {host[2]} {host[3]} 3.3",
-             f"Vref {' '.join(parts['J4'].nets)} 2.5"]
+             f"V5 {host[0]} {host[1]} 5", f"Vio {host[2]} {host[3]} 3.3"]
     overrides = overrides or {}
+    if "JP1" in parts:
+        # The held-voltage input model has no reference-port feedthrough. Its reference
+        # boundary is fixed here; the loaded reference network has its own native fixture.
+        lines.extend(clamp_lines(parts))
+        lines.append(f"Vref {adc[1]} {adc[2]} 2.5")
+        overrides = split_base(overrides)
+        parts = {ref: part for ref, part in parts.items() if ref not in
+                 {"R11", "R12", "R13", "C15"}}
+    else:
+        lines.append(f"Vref {' '.join(parts['J4'].nets)} 2.5")
     for ref, part in parts.items():
         if ref.startswith(("R", "C")):
             lines.append(" ".join((ref, *part.nets, overrides.get(ref, part.value))))
@@ -27,17 +37,17 @@ def circuit(parts, model, inputs, coupling_pf=EXTERNAL_PF, overrides=None):
     # AD7866 Figure 4. The selected VA1 and VB1 have independent input and hold capacitances.
     for label, node, ground in (("a", adc[6], adc[7]), ("b", adc[4], adc[2])):
         lines.extend([f"Cpin{label} {node} {ground} 10p", f"Chold{label} h{label} {ground} 20p",
-                      f"S{label} {node} h{label} en{label} {ground} sample"])
+                      (f"Rtrack{label} {node} h{label} 100" if tracking else f"S{label} {node} h{label} en{label} {ground} sample")])
     return [*lines, f"Ccouple {adc[6]} {adc[4]} {coupling_pf}p", ".model sample SW(Ron=100 Roff=1e13 Vt=1.65)"]
 
 
 def ac_sweep(out, parts, model, exe, driven, coupling_pf=EXTERNAL_PF, *, overrides=None, prefix="ac"):
     dest = out / f"{prefix}-{driven}-{coupling_pf}pf"
     inputs = [f"DC 1.25 AC {int(k == driven)}" for k in range(2)]
-    lines = circuit(parts, model, inputs, coupling_pf, overrides)
+    lines = circuit(parts, model, inputs, coupling_pf, overrides, tracking="JP1" in parts)
     own, other = ("ha", "hb") if driven == 0 else ("hb", "ha")
     run(dest, [*lines, "Vena ena 0 3.3", "Venb enb 0 3.3"], ["ac dec 40 10 1meg",
-        f"let direct = mag(v({own}))", f"let victim = mag(v({other}))", "wrdata sweep.tsv direct victim"], exe)
+        f"let direct = mag(v({own}))", f"let victim = mag(v({other}))", "wrdata sweep.tsv direct victim"], exe, transient_op="JP1" not in parts)
     f, gain, coupled = map(list, zip(*table(dest/"sweep.tsv", 3)))
     if len(f) != 201 or not math.isclose(f[0], 10) or not math.isclose(f[-1], 1e6) or min(gain+coupled) <= 0:
         raise ValueError("Incomplete bidirectional AC sweep")
@@ -51,10 +61,10 @@ def ac_sweep(out, parts, model, exe, driven, coupling_pf=EXTERNAL_PF, *, overrid
 
 
 def phase_sweep(out, parts, model, exe, label, overrides):
-    lines = circuit(parts, model, ["DC 1.25 AC 1"]*2, overrides=overrides)
+    lines = circuit(parts, model, ["DC 1.25 AC 1"]*2, overrides=overrides, tracking="JP1" in parts)
     dest = out / label
     run(dest, [*lines, "Vena ena 0 3.3", "Venb enb 0 3.3"], ["ac dec 10 1k 10k",
-        "let ratio = v(hb)/v(ha)", "wrdata phase.tsv real(ratio) imag(ratio)"], exe)
+        "let ratio = v(hb)/v(ha)", "wrdata phase.tsv real(ratio) imag(ratio)"], exe, transient_op="JP1" not in parts)
     rows = table(dest/"phase.tsv", 3)
     if len(rows) != 11 or not math.isclose(rows[0][0], 1000) or not math.isclose(rows[-1][0], 10000):
         raise ValueError("Incomplete input-filter phase sweep")
@@ -69,12 +79,12 @@ def probe_frontend(out, parts, model, exe):
     response = {1000: [], 10000: []}
     for drive in range(2):
         dest = out / f"filter-port-{drive}"
-        lines = circuit(bare, model, ["DC 1.25"]*2)
+        lines = circuit(bare, model, ["DC 1.25"]*2, tracking="JP1" in parts)
         for i, pin in enumerate(ports):
             lines.append(f"Vport{i} {pin} 0 DC 1.25 AC {int(i==drive)}")
         run(dest, [*lines, "Vena ena 0 3.3", "Venb enb 0 3.3"], ["ac dec 1 1k 10k",
             "let ya = -i(vport0)", "let yb = -i(vport1)",
-            "wrdata port.tsv real(ya) imag(ya) real(yb) imag(yb) real(v(ha)) imag(v(ha)) real(v(hb)) imag(v(hb))"], exe)
+            "wrdata port.tsv real(ya) imag(ya) real(yb) imag(yb) real(v(ha)) imag(v(ha)) real(v(hb)) imag(v(hb))"], exe, transient_op="JP1" not in parts)
         rows = table(dest/"port.tsv", 9)
         if len(rows) != 2 or any(not math.isclose(row[0], hz) for row,hz in zip(rows,response)):
             raise ValueError("Missing a frequency in the native front-end port measurement")
@@ -116,7 +126,11 @@ def qualify_filter(out, parts, model, exe, record):
     cap_lo, cap_hi = matching.interval(matching.CAP_NF, matching.C_TOL)
     r_limits = (tau[0]/cap_hi, tau[1]/cap_lo)
     ports = probe_frontend(out, parts, model, exe)
-    bounds = {str(hz): loaded_bound(hz, matrix, r_limits, tau) for hz,matrix in ports.items()}
+    if "JP1" in parts:
+        from .sar_clamp_phase import protected_phase_bound
+        bounds = {str(hz): protected_phase_bound(hz, matrix, r_limits, tau, cap_hi) for hz,matrix in ports.items()}
+    else:
+        bounds = {str(hz): loaded_bound(hz, matrix, r_limits, tau) for hz,matrix in ports.items()}
     if bounds["1000"] > matching.PHASE_LIMIT_NS:
         raise ValueError("Continuous loaded filter envelope exceeds the 1 kHz phase budget")
 

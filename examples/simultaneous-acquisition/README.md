@@ -2,6 +2,8 @@
 
 J2 和 J3 各输入一路对地模拟电压。两路经独立低通和 OPA2192ID 跟随器，分别送到 AD7866BRUZ 的 VA1 和 VB1。主机将同一根 CS 拉低，片内两个保持器同时采样，两路结果经 DOUTA 和 DOUTB 并行读出。可编辑四层板尺寸为 44 × 40 mm。[电路输入](design.json) · [KiCad 工程](project/simultaneous_sar.kicad_pro)
 
+带板载基准或 J4 可选基准、独立缓冲和两路输入钳位的 39 器件版本，可按功能描述生成。[保护板接线与双求解器验证](protected/README.md)
+
 | 接口 | 接线和工作条件 |
 | --- | --- |
 | J1 主机，1 至 8 脚 | 5 V、GND、3.3 V、GND、低有效 CS、SCLK、DOUTA、DOUTB。5 V 供运放及 ADC 的 AVDD/DVDD，3.3 V 供 VDRIVE 与 CS 上拉。 |

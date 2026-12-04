@@ -147,9 +147,12 @@ def verify_filter_bom(xml, record):
     """Tolerance and select-on-test fields are part of the native assembly contract."""
     components = {c.get("ref"): c for c in ET.parse(xml).findall("components/comp")}
     for base,cap,trim,ch in (("R1","C1","R6","A"), ("R2","C2","R7","B")):
-        expected = {base: {"Manufacturer_Part": record["base_part_number"], "Tolerance": "0.1%"},
+        expected = {base: {"Manufacturer_Part": record.get("base_part_number") or record["base_parts"][base], "Tolerance": "0.1%"},
                     cap: {"Manufacturer_Part": record["capacitor_part_family"], "Tolerance": "1%", "Dielectric": "C0G"},
                     trim: {"Part_Family": "ERA6AEB", "Tolerance": "0.1%", "Assembly": "Select on test, see filter-assembly.json"}}
+        if "base_parts" in record:
+            entry = {"A": "R8", "B": "R9"}[ch]
+            expected[entry] = {"Manufacturer_Part": record["base_parts"][entry], "Tolerance": "0.1%"}
         for ref, fields in expected.items():
             observed = {f.get("name"): f.text for f in components[ref].findall("fields/field")}
             if any(observed.get(k) != v for k,v in fields.items()):

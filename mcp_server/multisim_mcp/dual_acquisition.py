@@ -7,11 +7,12 @@ from tempfile import TemporaryDirectory
 import unicodedata
 
 from .analog_board_checks import verify_board
-from .board_assets import DUAL_FILES, SIMULTANEOUS_FILES, copy_project
+from .board_assets import DUAL_FILES, PROTECTED_FILES, SIMULTANEOUS_FILES, copy_project
 from .board_revisions import digest, kicad_environment, save_json
 from .bridge_hardware import Part
 from .kicad_backend import resolve_kicad_cli
 from .kicad_records import replace_values
+from .sar_reference import PIN_FUNCTIONS, parse_reference, reference_assembly
 from .sar_filter_matching import NOMINAL_TRIM, PHASE_LIMIT_NS, assembly, verify_filter_bom
 
 
@@ -36,8 +37,11 @@ def requirements(description):
     text = unicodedata.normalize("NFKC", description).casefold()
     if not is_dual_request(text):
         raise ValueError("Specify a dual-channel acquisition board")
+    text, source = parse_reference(text)
     text = re.sub(CHANNELS, " ", text)
     simultaneous = re.search(SIMULTANEOUS, text) is not None or "ad7866bruz" in text
+    if source and not simultaneous:
+        raise ValueError("Selectable buffered reference requires a simultaneous AD7866 board")
     if simultaneous:
         text = re.sub(SIMULTANEOUS, " ", text)
         adc = "ad7866bruz"
@@ -50,8 +54,10 @@ def requirements(description):
     if re.sub(r"[\s,，。.;、+]+", "", text):
         raise ValueError(f"Unsupported dual-channel requirement: {text.strip()}")
     if simultaneous:
+        reference = ({"reference_source": source, "buffered_reference_v": 2.5, "input_protection": "BAS70-04"}
+                     if source else {"external_reference_v": 2.5})
         return {"family": "simultaneous-sar", "channels": 2, "mode": "simultaneous single-ended",
-                "opamp": "OPA2192ID", "adc": "AD7866BRUZ", "rails_v": [5., 3.3], "external_reference_v": 2.5,
+                "opamp": "OPA2192ID", "adc": "AD7866BRUZ", "rails_v": [5., 3.3], **reference,
                 "input_range_v": [0., 2.5], "clock_hz": ADC_CLOCK_HZ, "clocks_per_pair": 16,
                 "per_channel_sps": PAIR_RATE_HZ, "pairs_per_second": PAIR_RATE_HZ, "trigger": "falling CS",
                 "aperture_matching_spec_ps": 200, "board_aperture_budget_ps": APERTURE_BUDGET_PS,
@@ -62,23 +68,27 @@ def requirements(description):
             "per_channel_sps": 10000, "acquisition_us": 3.0, "sampling_error_limit_lsb": 0.5}
 
 
-def reference_root(family="dual-sar"):
+def reference_root(family="dual-sar", protected=False):
     bundle, folder = {"dual-sar": ("dual_reference", "dual-acquisition"),
                       "simultaneous-sar": ("simultaneous_reference", "simultaneous-acquisition")}[family]
     local = Path(__file__).resolve().parent / bundle
-    return local if local.is_dir() else Path(__file__).resolve().parents[2] / "examples" / folder
+    root = local if local.is_dir() else Path(__file__).resolve().parents[2] / "examples" / folder
+    return root / "protected" if protected else root
 
 
-def expected_parts(family="dual-sar"):
-    source = json.loads((reference_root(family)/"design.json").read_text(encoding="utf-8"))
+def expected_parts(family="dual-sar", protected=False):
+    source = json.loads((reference_root(family, protected)/"design.json").read_text(encoding="utf-8"))
     return {c["refdes"]: Part(c.get("value", c.get("model")), tuple(c["nodes"]), c["annotations"]["footprint"])
             for c in source["components"]}
 
 
-def generate_dual(description, output_dir, engine_version, model, filter_measurements=None):
+def generate_dual(description, output_dir, engine_version, model, filter_measurements=None, compare_solvers=False):
     spec = requirements(description)
     family = spec["family"]
     simultaneous = family == "simultaneous-sar"
+    source = spec.get("reference_source")
+    if compare_solvers and not (source and output_dir is not None and model is not None):
+        raise ValueError("Solver comparison requires a protected simultaneous board, output directory and OPAx192 model")
     if filter_measurements is not None and not simultaneous:
         raise ValueError("Filter measurements apply to the simultaneous SAR board")
     assembly_record = assembly(filter_measurements) if simultaneous else None
@@ -88,10 +98,19 @@ def generate_dual(description, output_dir, engine_version, model, filter_measure
                        "candidates": [{"input_filter": input_filter, "adc_drive": "47 ohm / 1nF per channel"}]}}
     if simultaneous:
         result["plan"]["filter_assembly"] = assembly_record
+    if source:
+        result["plan"]["candidates"][0]["input_filter"] = "1.10k / BAS70-04 / selected trim + 8.66k / 10nF per channel"
+        assembly_record.pop("base_part_number")
+        assembly_record["base_parts"] = {"R1": "ERA6AEB8661V", "R2": "ERA6AEB8661V",
+                                         "R8": "ERA6AEB1101V", "R9": "ERA6AEB1101V"}
+        assembly_record["base_measurement"] = "Measure the unpowered fixed series pair separately from the clamp and trim"
+        result["plan"]["reference_assembly"] = reference_assembly(source)
     if output_dir is None:
         return result
     stem = family.replace("-", "_")
     files, pins = (SIMULTANEOUS_FILES, SIMULTANEOUS_PINS) if simultaneous else (DUAL_FILES, PINS)
+    if source:
+        files, pins = PROTECTED_FILES, {**SIMULTANEOUS_PINS, **PIN_FUNCTIONS}
     dest = Path(output_dir).resolve()
     if dest.exists():
         raise FileExistsError(dest)
@@ -101,9 +120,9 @@ def generate_dual(description, output_dir, engine_version, model, filter_measure
         work = Path(tmp)
         stage = work/"result"
         project = stage/"project"
-        copy_project(reference_root(family)/"project", project, files)
+        copy_project(reference_root(family, bool(source))/"project", project, files)
         sch, pcb = project/f"{stem}.kicad_sch", project/f"{stem}.kicad_pcb"
-        parts = expected_parts(family)
+        parts = expected_parts(family, bool(source))
         if simultaneous:
             edits = {}
             for label, ref in assembly_record["trim_positions"].items():
@@ -111,6 +130,12 @@ def generate_dual(description, output_dir, engine_version, model, filter_measure
                 if value != str(NOMINAL_TRIM):
                     edits[ref] = (str(NOMINAL_TRIM), value)
                     parts[ref] = replace(parts[ref], value=value)
+            if source:
+                ref_record = result["plan"]["reference_assembly"]
+                if source == "j4":
+                    edits["JP1"] = (parts["JP1"].value, ref_record["shunt"])
+                    parts["JP1"] = replace(parts["JP1"], value=ref_record["shunt"])
+                save_json(stage/"reference-assembly.json", ref_record)
             if edits:
                 for path in (sch, pcb):
                     updated = replace_values(path.read_text(encoding="utf-8"), path.suffix[1:], edits)
@@ -131,6 +156,10 @@ def generate_dual(description, output_dir, engine_version, model, filter_measure
             args = (stage/"netlist.xml", stage/"analog", Path(model), str(resolve_ngspice_executable()))
             metrics = simulate(*args, expected=parts, assembly_record=assembly_record) if simultaneous else simulate(*args)
             verified.update(analog="passed", measurements="analog/measurements.json", acquisition=metrics["summary"])
+        if compare_solvers:
+            from .sar_reference_validation import compare_native
+            compare_native(stage/"netlist.xml", parts, Path(model), stage/"solver-comparison", assembly_record)
+            verified["solver_comparison"] = "solver-comparison/comparison.json"
         (project/f"{stem}.kicad_prl").unlink(missing_ok=True)
         result.update(status="generated", output_dir=str(dest), project=f"project/{stem}.kicad_pro", verification=verified)
         save_json(stage/"board-report.json", result)

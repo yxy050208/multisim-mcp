@@ -45,13 +45,13 @@ def circuit(parts, gauge, model, overrides, gauge_step=0.):
     return lines
 
 
-def run(directory, lines, commands, exe):
+def run(directory, lines, commands, exe, *, transient_op=True):
     directory.mkdir()
     deck = directory / "bridge.cir"
     deck.write_text("\n".join([*lines, ".control", "set wr_singlescale", "set wr_vecnames",
                                # The bias divider has a 0.5 ms time constant. Allow 18 time constants
                                # to reach the physical bias point before linearization or acquisition.
-                               "set numdgt=15", "optran 0 0 0 2u 9m 0", *commands,
+                               "set numdgt=15", *(["optran 0 0 0 2u 9m 0"] if transient_op else []), *commands,
                                "quit", ".endc", ".end", ""]), encoding="utf-8")
     result = subprocess.run([exe, "-b", "-D", "ngbehavior=psa", "-o", "ngspice.log", deck.name],
                             cwd=directory, capture_output=True, timeout=120)
