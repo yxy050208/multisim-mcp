@@ -552,7 +552,7 @@ class _WorkbenchRequestHandler(BaseHTTPRequestHandler):
             },
         )
 
-    def _read_json_body(self) -> dict[str, Any]:
+    def _request_length(self) -> int:
         raw_length = self.headers.get("Content-Length")
         if raw_length is None:
             raise ValueError("request body must include Content-Length")
@@ -562,6 +562,29 @@ class _WorkbenchRequestHandler(BaseHTTPRequestHandler):
             raise ValueError("Content-Length must be an integer") from exc
         if length < 0 or length > _MAX_REQUEST_BYTES:
             raise ValueError("request body exceeds the size limit")
+        return length
+
+    def _finish_rejected_post(self) -> None:
+        # Closing with unread request data can reset a Windows socket before the client reads the 403.
+        self.close_connection = True
+        try:
+            self.wfile.flush()
+            remaining = self._request_length()
+            deadline = time.monotonic() + 1.0
+            while remaining:
+                timeout = deadline - time.monotonic()
+                if timeout <= 0:
+                    break
+                self.connection.settimeout(timeout)
+                chunk = self.rfile.read1(min(remaining, 65536))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except (OSError, ValueError):
+            return  # Invalid framing or a disconnected peer. The response was already sent.
+
+    def _read_json_body(self) -> dict[str, Any]:
+        length = self._request_length()
         body = self.rfile.read(length)
         if len(body) != length:
             raise ValueError("request body was truncated")
@@ -905,6 +928,7 @@ class _WorkbenchRequestHandler(BaseHTTPRequestHandler):
                     },
                 },
             )
+            self._finish_rejected_post()
             return
         if route == "/api/agent-workflow/plan":
             try:
