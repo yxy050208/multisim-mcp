@@ -74,5 +74,6 @@ PATTERNS = {
     "DB0016A": LandPattern("DB0016A", 0.65, 7.0, 1.85, 0.45, 5.3, 6.2),
     # TI drawing D0014A and Microchip drawing C04-2057-SN, respectively.
     "D0014A": LandPattern("D0014A", 1.27, 5.4, 1.55, 0.60, 3.9, 8.65, 14, 0.05 / 0.60),
+    "D0008A": LandPattern("D0008A", 1.27, 5.4, 1.55, 0.60, 3.9, 4.9, 8, 0.05 / 0.60),
     "SOIC8_SN": LandPattern("SOIC8_SN", 1.27, 5.4, 1.55, 0.60, 3.9, 4.9, 8),
 }

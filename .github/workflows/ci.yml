@@ -284,6 +284,7 @@ jobs:
           xvfb-run -a python -c 'import os; from multisim_mcp.kicad_backend import resolve_kicad_cli; print(resolve_kicad_cli(os.environ["KICAD_VERSION"]))'
           EDA_MCP_TEST_CONFIG="$RUNNER_TEMP/connections/eda-kicad.json" xvfb-run -a python -m unittest discover -s mcp_server/tests -t mcp_server -p test_platform_connections.py -k test_kicad
           xvfb-run -a python -m unittest discover -s mcp_server/tests -t mcp_server -p test_kicad_backend.py -v
+          xvfb-run -a python -m unittest discover -s mcp_server/tests -t mcp_server -p test_board_workflows.py -v
       - name: Verify the shared ladder from the installed package
         run: xvfb-run -a python -m multisim_mcp.conformance run kicad "$GITHUB_WORKSPACE/ci-evidence/ladder"
       - name: Upload the native ladder evidence

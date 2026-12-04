@@ -45,6 +45,16 @@ The analog primitives above use passive pins by default. `lookup_component_mappi
 
 For the physical bridge frontend, use `kind="IC"` with `model="OPA4192ID"` (14 nodes) or `model="MCP3201-CI/SN"` (8 nodes). Supply nodes in ascending package-pin order. The project-local SOIC packages are `MultisimMCP:D0014A` and `MultisimMCP:SOIC8_SN`. The ADC library identifier uses an underscore in place of the slash. Its schematic value and BOM retain the manufacturer's full ordering code. Both packages were checked against the top-view pin tables and native PCB fabrication export on KiCad 9 and 10. [Routed bridge board and acquisition tests](../examples/sensor-bridge/sar-board/README.md)
 
+Additional order codes support native symbol, pin and footprint readback on KiCad 9.0.9 and 10.0.8.
+
+| Order code | Footprint | Verified use |
+| --- | --- | --- |
+| OPA4192IDR, MCP3201-BI/SN | D0014A, SOIC8_SN | The routed bridge can select either order code and rerun the AC and acquisition checks. |
+| OPA2192ID | D0008A | Dual amplifier, eight pins. The exported pad and signal order follow the TI top view. |
+| MCP3202-CI/SN, MCP3202-BI/SN | SOIC8_SN | Two selectable analog inputs. Pin 5 is DIN and pin 8 is VDD/VREF. A dual-channel front end requires its own connections, ADC transaction and settling tests. |
+
+The analog simulation uses the shared amplifier-family macromodel and an explicit ADC input network. Grade-specific ADC linearity and production spread require additional evidence. [TI OPAx192 datasheet](https://www.ti.com/lit/ds/symlink/opa2192.pdf) · [Microchip MCP3202 datasheet](https://www.microchip.com/content/dam/mchp/documents/APID/ProductDocuments/DataSheets/21034F.pdf) · [Generate a board](FUNCTIONAL_BOARDS.md)
+
 ## Shift registers, vector buses and PCB footprints
 
 Pass the [parallel shift-register example](../examples/kicad/shift-register-bus.json) as the `design` argument. For `kind="IC"` the 16 entries in `nodes` follow physical package pins 1 through 16. The exact manufacturer ordering code selects the symbol and package.

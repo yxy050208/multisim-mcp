@@ -1,0 +1,43 @@
+# 从功能描述生成板级工程
+
+`multisim-mcp board design` 接受中文或英文需求。省略 `--output` 时只生成方案。给出新的输出目录时，它会交付可编辑的 KiCad 原理图、PCB、工程库和 `board-report.json`，并调用本机 KiCad 做 ERC、整板 DRC 和原理图一致性检查。MCP 工具名为 `generate_functional_board`。通用连接和 KiCad 连接均可调用。
+
+## 电桥采集板
+
+“采集350欧应变片的信号，放大81倍，带宽为1千赫”会选用电桥采集拓扑。也可以点名电路、器件和阻带要求。
+
+```shell
+multisim-mcp board design "生成一块350 Ω电桥采集板，带宽1 kHz，增益81倍，10 kHz衰减至少18 dB，ADC用MCP3201-BI/SN，运放选用OPA4192IDR" --output bridge-1k --engine-version 10.0.8 --opamp-model /path/to/OPAx192.LIB --json
+```
+
+该板将外接 350 Ω 应变片、差分输入滤波、三运放仪表放大器、缓冲偏置、隔离电阻、采样电容与 12 位 SPI ADC 集成在同一张四层板上。固定条件包括 5 V 激励、3.3 V ADC、500 kHz SPI 时钟和 20 kS/s 帧率。未指定的指标可在 `plan.requirements` 中查看，`specified_fields` 单列用户给出的参数。系统会报告无法解析的要求。
+
+优化器在 E24 电容与 E96 电阻的 6,902 个组合中，按带宽误差 ±5%、增益误差 ±2.5%、两个应变端点的输出余量以及 10 kHz 衰减筛选，再按归一化误差排序。当前设计沿用已验证的拓扑和铜线。上述需求有两个可行解，首选 C1 为 68 nF、R9 为 249 Ω。KiCad 9.0.9 与 10.0.8 均核对了 29 个器件、20 个网络和 82 个焊盘。两版在例示需求下的板级引脚改动均为零。将 10 kHz 衰减提高到 40 dB，在该拓扑和 1 kHz 带宽约束下返回 `infeasible`。
+
+提供 TI 的 OPAx192 Rev F 模型后，ngspice 从导出的原理图网表测量。例示设计在 25 °C 仿真中的 −3 dB 带宽为 1,019.15 Hz，差分增益为 81.32 V/V，10 kHz 衰减为 19.91 dB。六组初始状态及两组加重负载中，最慢建立时间为 1.151 µs，采集窗口为 3 µs，判据为半个 LSB。波形、模型摘要和故障对照在 `analog/measurements.json`。省略模型时报告记录 `analog: not-run`。板上实测、电磁兼容及全温性能是独立验收项。[器件模型与采样网络](../examples/sensor-bridge/sar-board/README.md)
+
+## 串行写入与读回板
+
+“将串行输入数据转为16路并行输出，锁存后可串行读回”会选择成对的写入、读回寄存器。
+
+```shell
+multisim-mcp board design "至少12位移位寄存器板，支持串行写入和读回" --output serial-bank --engine-version 9.0.9 --digital-timing --json
+```
+
+此系列用 SN74HC595DWR 写入、SN74HC165DBR 读回。可选 8 位和跨页 16 位两种已布线工程。最低位宽按 IC 数量选择最小可行实现，精确位宽按等值匹配。因此“至少12位”选择四个寄存器的 16 位板，“12位”返回无解。省略位宽时默认 8 位。两套工程均从独立的结构化电路输入核对器件及引脚。每次生成都会在工作副本中故意切断、缩窄铜线，16 位板还会交换 DATA7/DATA8，检查规则是否能抓到设计错误。
+
+安装 Icarus Verilog 并把 `iverilog`、`vvp` 放在 PATH 后，`--digital-timing` 从原生网表构造连接，在典型与最大延迟下读回数据，保留 VCD 和故障结果。MCP 同名参数为 `digital_timing`。时序条件和测试字说明见[数字参考设计](../examples/kicad/shift-register-board/README.md)。
+
+## 审核 PCB 改版
+
+```shell
+multisim-mcp board compare baseline.PcbDoc revised.kicad_pcb --output eco-review --contract expectations.json --engine-version 10.0.8 --json
+```
+
+两侧输入格式可不同。`compare_board_revisions` 输出器件增删、数值、封装名和物理引脚的网络变化，逐条记录候选板是否满足要求。元件参考标号及焊盘号用于配对。相同的本地封装名可来自不同库。铜线几何、材料和制造规则需另行检查。原文件的 SHA-256、实际读取方式、转换器警告及缺少的 BOM 值随报告保存。无法唯一识别的参考标号或冲突焊盘会报错。
+
+```json
+{"components":[{"ref":"U1","value":"OPA4192IDR","package":"D0014A"}],"pins":[{"ref":"U1","pin":"4","net":"exc"}]}
+```
+
+按实际工程的网络名填写契约，可用 JSON `null` 表示焊盘存在且无连接。`contract_passed` 为 `null` 表示未指定判据。命令退出码 0 表示完成且给定判据通过，1 表示无可行板或候选板违反契约，2 表示输入、工具或执行错误。输出目录须为新路径，失败的生成不会交付半成品。[已实测的输入与边界](EDA_COMPATIBILITY.md#pcb-revision-inputs)

@@ -103,7 +103,8 @@ PLATFORM_PROFILES = {
     ),
     "kicad": PlatformProfile(
         "Export editable KiCad projects and check their physical pins, ERC, BOM and PDF with the local KiCad CLI.",
-        _SHARED | {"export_kicad_schematic", "lookup_component_mapping"},
+        _SHARED | {"export_kicad_schematic", "lookup_component_mapping",
+                   "generate_functional_board", "compare_board_revisions"},
         _kicad_runtime,
         ("MULTISIM_MCP_KICAD_CLI",),
     ),

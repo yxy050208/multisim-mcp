@@ -8,6 +8,22 @@ Use the MCP tool `runtime_status` with optional `backend_requirements` to query 
 
 Read `backend_selection.selected` for the matching profile and its backend ID. Rejections include a diagnostic code and requested/supported values per candidate. Automatic selection preserves the established adapters' priority, in backend ID order. The linear GNUCAP adapter is a fallback. Set `backend_id` to select it directly. Capability matching describes adapter support. Runtime readiness is reported separately. Pass the chosen backend explicitly to `run_spice_netlist`. To pin execution, supply `engine_version` as well. The tool checks the installed solver before starting the analysis.
 
+## PCB revision inputs
+
+`compare_board_revisions` reads board files for BOM, footprint-name and pin-to-net review. The file readers below use the existing installation and require no vendor plug-in. The four executable adapters continue to expose their own platform install and connection commands.
+
+| Input | Execution path | Public example checked | Components / named pins / connected pins / nets |
+| --- | --- | --- | --- |
+| KiCad PCB, IPC-2581 XML | KiCad 9.0.9 or 10.0.8 native PCB reopen and IPC-D-356 export, or direct IPC-2581 XML | Generated bridge PCB against native IPC-2581 on both releases | 29 / 82 / 82 / 20 |
+| Altium Designer PcbDoc | KiCad 10 PCB import, reopen and IPC-D-356 export | HiFive1.B01, U1.21 = GND | 116 / 436 / 367 / 78 |
+| EasyEDA Standard PCB JSON | KiCad 10 PCB import, reopen and IPC-D-356 export | ESP32-PICO-D4 smart watch, C18.2 = GND | 70 / 381 / 231 / 55 |
+| Siemens PADS ASCII | KiCad 10 PCB import, reopen and IPC-D-356 export | Importer.asc, U17.14 = DGND | 2 / 15 / 3 / 1 |
+| Autodesk EAGLE XML board | Direct read of embedded packages, elements and contactrefs | Adafruit MCP4725 QT, injected R1 value change and SDA/SCL swap | 24 / 48 / 42 / 7 |
+
+The three KiCad imports were compared with independently saved native conversions. Some footprints have unnamed mechanical pads. The named-pin count includes disconnected numbered pads. EAGLE validation reads source connectivity directly. Native KiCad reload of the converted Adafruit sample encountered undefined layers. Proprietary-editor save/reopen, physical rule equivalence across editors, EasyEDA Pro, and EAGLE binary input remain outside current coverage. [KiCad CLI](https://docs.kicad.org/10.0/en/cli/cli.html) · [KiCad QA sources, 10.0.8](https://github.com/KiCad/kicad-source-mirror/tree/10.0.8/qa/data/pcbnew/plugins) · [Adafruit board revision](https://github.com/adafruit/Adafruit-MCP4725-PCB/tree/0c89d205fcd7d0a1269a4f57c5cdfa0ce09e54dd) · [Commands and contract format](FUNCTIONAL_BOARDS.md)
+
+To reproduce the public-board check, save the four sources below to one directory using the indicated names. With the project installed, run `python examples/kicad/verify_imports.py inputs output --engine-version 10.0.8`. The script checks the SHA-256 of each source, materializes independent KiCad conversions, verifies the expected nets and BOM fields, and injects the R1/SDA/SCL regression in a copy. [hifive.PcbDoc](https://raw.githubusercontent.com/KiCad/kicad-source-mirror/10.0.8/qa/data/pcbnew/plugins/altium/HiFive/HiFive1.B01.PcbDoc) · [watch.json](https://raw.githubusercontent.com/KiCad/kicad-source-mirror/10.0.8/qa/data/pcbnew/plugins/easyeda/PCB_PCB_ESP32-PICO-D4%20smart%20watch_2023-09-02.json) · [pads.asc](https://raw.githubusercontent.com/KiCad/kicad-source-mirror/10.0.8/qa/data/pcbnew/plugins/pads/Importer.asc) · [adafruit.brd](https://raw.githubusercontent.com/adafruit/Adafruit-MCP4725-PCB/0c89d205fcd7d0a1269a4f57c5cdfa0ce09e54dd/Adafruit%20MCP4725%20QT.brd)
+
 ## Version profiles
 
 | Backend | Evidence and scope |

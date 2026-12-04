@@ -1,0 +1,39 @@
+"""Reviewed source files needed to reproduce each routed board from an installed package."""
+from shutil import copyfile
+
+
+LIBRARIES = ("circuit-symbols.kicad_sym", "sym-lib-table", "fp-lib-table")
+REGISTER_RUNNERS = ("verify_board.py", "simulate.py", "models.sv", "tb.sv")
+REGISTER_DESIGNS = ("shift-register-bus.json", "shift-register-bus-16.json")
+
+
+def project_files(stem, footprints):
+    return (*LIBRARIES, *(stem + ext for ext in (".kicad_pro", ".kicad_sch", ".kicad_pcb")),
+            *("circuit-footprints.pretty/" + name + ".kicad_mod" for name in footprints))
+
+
+BRIDGE_FILES = project_files("bridge_sar", ("Chip_0805", "D0014A", "SOIC8_SN", "Host_1x08_P2.54", "Gauge_1x02_P2.54"))
+REGISTER_FILES = {
+    8: project_files("registers", ("Chip_0805", "DB0016A", "DW0016A", "Host_1x09_P2.54")),
+    16: (*project_files("registers16", ("Chip_0805", "DB0016A", "DW0016A", "Host_1x10_P2.54")),
+         "registers16-1-WriteBank.kicad_sch", "registers16-2-ReadBank.kicad_sch"),
+}
+
+
+def copy_project(source, destination, files):
+    destination.mkdir(parents=True)
+    for name in files:
+        target = destination / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        copyfile(source / name, target)
+
+
+def packaged_references(examples):
+    yield "board_reference/design.json", examples / "sensor-bridge/design.json"
+    for name in BRIDGE_FILES:
+        yield "board_reference/project/" + name, examples / "sensor-bridge/sar-board/project" / name
+    for name in REGISTER_DESIGNS:
+        yield "register_reference/" + name, examples / "kicad" / name
+    projects = sorted(set(REGISTER_FILES[8]) | set(REGISTER_FILES[16]))
+    for name in (*REGISTER_RUNNERS, *("project/" + file for file in projects)):
+        yield "register_reference/shift-register-board/" + name, examples / "kicad/shift-register-board" / name

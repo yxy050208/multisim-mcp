@@ -3177,6 +3177,37 @@ def plan_natural_analog_frontend(text: str) -> dict[str, Any]:
 
 
 @mcp.tool(com_serialized=False)
+def generate_functional_board(
+    description: str, output_dir: str | None = None, engine_version: str | None = None,
+    opamp_model: str | None = None, digital_timing: bool = False,
+) -> dict[str, Any]:
+    """Plan a bridge acquisition or 8/16-bit shift-register board from Chinese or English.
+
+    Supply a new output directory to generate the editable project and run native KiCad
+    ERC and full DRC. For analog waveforms supply the TI OPAx192 model file; for
+    shift-register timing enable digital_timing with Icarus Verilog on PATH.
+    """
+    from .functional_board import generate_board
+
+    return generate_board(description, output_dir, engine_version, opamp_model, digital_timing)
+
+
+@mcp.tool(com_serialized=False)
+def compare_board_revisions(
+    baseline: str, candidate: str, output_dir: str, contract: dict[str, Any] | None = None,
+    engine_version: str | None = None,
+) -> dict[str, Any]:
+    """Diff board BOM values, footprints and named pad connections against optional expectations.
+
+    Read KiCad, IPC-2581, EAGLE XML, Altium PcbDoc, PADS ASCII or EasyEDA Standard
+    PCB JSON. The latter three require KiCad 10. Write reports to a new directory.
+    """
+    from .board_revisions import compare_boards
+
+    return compare_boards(baseline, candidate, output_dir, contract, engine_version)
+
+
+@mcp.tool(com_serialized=False)
 def design_bridge_preamplifier(
     design: dict[str, Any], positive_v: float, negative_v: float,
     positive_node: str = "adc_p", negative_node: str = "adc_n",

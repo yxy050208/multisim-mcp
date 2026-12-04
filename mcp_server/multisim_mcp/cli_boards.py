@@ -1,0 +1,59 @@
+"""Command-line access to board design and engineering change review."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+from xml.etree.ElementTree import ParseError
+
+from .cli_common import _cli_error
+
+
+def register_parser(subparsers):
+    board = subparsers.add_parser("board", help="generate a board or review BOM and pad changes")
+    commands = board.add_subparsers(dest="board_action", required=True)
+    design = commands.add_parser("design", help="plan or generate an editable board from requirements")
+    design.add_argument("description")
+    design.add_argument("--output", help="new directory for the project and native verification reports")
+    design.add_argument("--opamp-model", help="TI OPAx192 library for bridge acquisition simulation")
+    design.add_argument("--digital-timing", action="store_true", help="simulate the digital board using Icarus Verilog")
+    compare = commands.add_parser("compare", help="compare two board files and check candidate pad/BOM assertions")
+    compare.add_argument("baseline")
+    compare.add_argument("candidate")
+    compare.add_argument("--output", required=True)
+    compare.add_argument("--contract", type=Path, help="JSON file with components and/or pins to assert")
+    for command in (design, compare):
+        command.add_argument("--engine-version", help="exact installed KiCad version")
+        command.add_argument("--json", dest="json_command", action="store_true", help="emit structured JSON")
+
+
+def run(args, json_output):
+    try:
+        if args.board_action == "design":
+            from .functional_board import generate_board
+
+            report = generate_board(args.description, args.output, args.engine_version, args.opamp_model, args.digital_timing)
+            passed = report["success"]
+            summary = report["status"]
+        else:
+            from .board_revisions import compare_boards
+
+            contract = json.loads(args.contract.read_text(encoding="utf-8-sig")) if args.contract else None
+            report = compare_boards(args.baseline, args.candidate, args.output, contract, args.engine_version)
+            passed = report["contract_passed"] is not False
+            summary = ("BOM changes: {0}, added: {1}, removed: {2}, pin changes: {3}".format(
+                *(len(report["delta"][key]) for key in ("component_changes", "added", "removed", "pin_changes"))))
+            if report["checks"]:
+                summary += f", contract: {'passed' if passed else 'failed'}"
+    except (OSError, ValueError, KeyError, ParseError, RuntimeError, subprocess.SubprocessError) as exc:
+        if json_output:
+            print(json.dumps(_cli_error("board", exc), ensure_ascii=False, indent=2))
+        else:
+            print(f"board: {exc}", file=sys.stderr)
+        return 2
+    if json_output or (args.board_action == "design" and args.output is None):
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        print(summary)
+        if args.output and (args.board_action == "compare" or report["status"] == "generated"):
+            print(Path(args.output).resolve())
+    return 0 if passed else 1

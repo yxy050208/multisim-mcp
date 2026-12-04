@@ -7,6 +7,7 @@ import sys
 import tarfile
 import zipfile
 from pathlib import Path
+from runpy import run_path
 
 
 TOOLS_ROOT = Path(__file__).resolve().parent
@@ -23,6 +24,18 @@ def _verify_member_paths(names: list[str], label: str) -> None:
             raise ValueError(f"{label} contains a forbidden public asset ({reason}): {name}")
 
 
+def _verify_board_files(names: list[str], prefix: str, label: str) -> None:
+    package = prefix + "multisim_mcp/"
+    if package + "functional_board.py" not in names:
+        return
+    root = TOOLS_ROOT.parent
+    references = run_path(str(root / "mcp_server/multisim_mcp/board_assets.py"))["packaged_references"]
+    required = {package + name for name, _ in references(root / "examples")}
+    missing = sorted(required.difference(names))
+    if missing:
+        raise ValueError(f"{label} lacks board reference files: {', '.join(missing)}")
+
+
 def verify(dist: Path, version: str) -> tuple[Path, Path]:
     wheels = list(dist.glob(f"multisim_mcp-{version}-*.whl"))
     sdists = list(dist.glob(f"multisim_mcp-{version}.tar.gz"))
@@ -36,6 +49,7 @@ def verify(dist: Path, version: str) -> tuple[Path, Path]:
     with zipfile.ZipFile(wheel) as archive:
         names = archive.namelist()
         _verify_member_paths(names, "wheel")
+        _verify_board_files(names, "", "wheel")
         if sum(name.endswith("/SKILL.md") for name in names) != 5:
             raise ValueError("wheel must contain exactly five packaged Skills")
         if not any(name.endswith("licenses/LICENSE") for name in names):
@@ -52,6 +66,7 @@ def verify(dist: Path, version: str) -> tuple[Path, Path]:
     with tarfile.open(sdist, "r:gz") as archive:
         names = archive.getnames()
         _verify_member_paths(names, "sdist")
+        _verify_board_files(names, f"multisim_mcp-{version}/", "sdist")
         if sum(name.endswith("/SKILL.md") for name in names) != 5:
             raise ValueError("sdist must contain exactly five packaged Skills")
         if not any(name.endswith("/LICENSE") for name in names):

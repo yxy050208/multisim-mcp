@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .eda_core import CircuitComponent
 
@@ -155,7 +155,20 @@ ICS = {
         [(1, "VREF", "power_in"), (2, "IN+", "input"), (3, "IN-", "input"), (4, "VSS", "power_in")],
         [(8, "VDD", "power_in"), (7, "CLK", "input"), (6, "DOUT", "tri_state"), (5, "~{CS}/SHDN", "input")],
         "SOIC8_SN", "https://ww1.microchip.com/downloads/en/DeviceDoc/21290F.pdf", "MCP3201-CI/SN"),
+    "OPA2192ID": _packaged_ic("OPA2192ID",
+        [(3, "+INA", "input"), (2, "-INA", "input"), (5, "+INB", "input"), (6, "-INB", "input")],
+        [(1, "OUTA", "output"), (7, "OUTB", "output"), (8, "V+", "power_in"), (4, "V-", "power_in")],
+        "D0008A", "https://www.ti.com/lit/ds/symlink/opa2192.pdf"),
+    "MCP3202-CI/SN": _packaged_ic("MCP3202-CI_SN",
+        [(1, "~{CS}/SHDN", "input"), (2, "CH0", "input"), (3, "CH1", "input"), (4, "VSS", "power_in")],
+        [(8, "VDD/VREF", "power_in"), (7, "CLK", "input"), (6, "DOUT", "tri_state"), (5, "DIN", "input")],
+        "SOIC8_SN", "https://www.microchip.com/content/dam/mchp/documents/APID/ProductDocuments/DataSheets/21034F.pdf",
+        "MCP3202-CI/SN"),
 }
+ICS["OPA4192IDR"] = replace(ICS["OPA4192ID"], name="OPA4192IDR")
+for _family in ("MCP3201", "MCP3202"):
+    _order = _family + "-BI/SN"
+    ICS[_order] = replace(ICS[_family + "-CI/SN"], name=_order.replace("/", "_"), order_code=_order)
 _DC_SUPPLY = Symbol("DC_SUPPLY", "V", (Pin("1", "+", -6, electrical="power_out"),
                     Pin("2", "-", 6, electrical="power_out")), SYMBOLS["V"].graphic)
 

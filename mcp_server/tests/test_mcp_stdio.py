@@ -99,8 +99,8 @@ class McpStdioSmokeTest(unittest.IsolatedAsyncioTestCase):
                 mode
             )
             self.assertEqual(protocol, expected_protocol)
-            self.assertEqual(len(names), 126)
-            self.assertIn("design_bridge_preamplifier", names)
+            self.assertEqual(len(names), 128)
+            self.assertTrue({"generate_functional_board", "compare_board_revisions", "design_bridge_preamplifier"} <= set(names))
             self.assertIn("lookup_component_mapping", names)
             self.assertIn("export_kicad_schematic", names)
             self.assertEqual(len(prompts), 5)

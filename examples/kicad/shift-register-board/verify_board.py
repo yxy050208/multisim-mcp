@@ -89,6 +89,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="new directory for native JSON and XML reports")
     parser.add_argument("--kicad-cli", default="kicad-cli")
+    parser.add_argument("--project", type=Path, default=HERE / "project", help="source project to verify")
     parser.add_argument("--width", type=int, choices=(8, 16), default=8)
     args = parser.parse_args()
     out = args.output.resolve()
@@ -101,7 +102,7 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp)
         project = work / "project"
-        shutil.copytree(HERE / "project", project)
+        shutil.copytree(args.project, project)
         config = work / "config" / series
         config.mkdir(parents=True)
         for kind in ("sym", "fp"):

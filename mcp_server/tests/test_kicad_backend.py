@@ -55,6 +55,11 @@ class KiCadContractTest(unittest.TestCase):
         parts = {
             "OPA4192ID": ("OPA4192ID", "D0014A", "OUTA -INA +INA V+ +INB -INB OUTB OUTC -INC +INC V- +IND -IND OUTD"),
             "MCP3201-CI/SN": ("MCP3201-CI_SN", "SOIC8_SN", "VREF IN+ IN- VSS ~{CS}/SHDN DOUT CLK VDD"),
+            "OPA4192IDR": ("OPA4192IDR", "D0014A", "OUTA -INA +INA V+ +INB -INB OUTB OUTC -INC +INC V- +IND -IND OUTD"),
+            "OPA2192ID": ("OPA2192ID", "D0008A", "OUTA -INA +INA V- +INB -INB OUTB V+"),
+            "MCP3201-BI/SN": ("MCP3201-BI_SN", "SOIC8_SN", "VREF IN+ IN- VSS ~{CS}/SHDN DOUT CLK VDD"),
+            "MCP3202-CI/SN": ("MCP3202-CI_SN", "SOIC8_SN", "~{CS}/SHDN CH0 CH1 VSS DIN DOUT CLK VDD/VREF"),
+            "MCP3202-BI/SN": ("MCP3202-BI_SN", "SOIC8_SN", "~{CS}/SHDN CH0 CH1 VSS DIN DOUT CLK VDD/VREF"),
         }
         for order_code, (symbol_id, footprint, roles) in parts.items():
             signatures = roles.split()
@@ -228,6 +233,29 @@ class KiCadNativeTest(unittest.TestCase):
             _, cls.version = resolve_kicad_cli()
         except FileNotFoundError as exc:
             raise unittest.SkipTest(str(exc)) from exc
+
+    def test_native_mixed_signal_order_codes(self):
+        # Physical connection signatures are independent of the symbol implementation.
+        # Positive and negative rails have distinct nets; every signal has a unique load.
+        parts = [CircuitComponent("V1", "V", ("supply", "0"), model="DC 5", annotations={"kicad_power_source": True})]
+        order_codes = (("OPA2192ID", 8, (8,), 4), ("OPA4192IDR", 14, (4,), 11),
+                       ("MCP3201-BI/SN", 8, (1, 8), 4), ("MCP3202-CI/SN", 8, (8,), 4),
+                       ("MCP3202-BI/SN", 8, (8,), 4))
+        for n, (code, count, supplies, ground) in enumerate(order_codes, 1):
+            nodes = []
+            for pin in range(1, count + 1):
+                node = "supply" if pin in supplies else "0" if pin == ground else f"sig{n}p{pin}"
+                nodes.append(node)
+                if node.startswith("sig"):
+                    parts.append(CircuitComponent(f"R{n * 100 + pin}", "R", (node, "0"), value="10k"))
+            parts.append(CircuitComponent(f"U{n}", "IC", tuple(nodes), model=code))
+        design = CircuitDesign("pinbench", "Package and netlist readback", tuple(parts))
+        with TemporaryDirectory() as tmp:
+            result = KiCadBackend(self.version).create_schematic(request(design, Path(tmp)/"bench"))
+            self.assertTrue(result.success, result.to_dict()["payload"])
+            self.assertTrue(result.payload["native_verified"])
+            self.assertEqual(result.payload["footprint_pads"], {"D0008A": 8, "D0014A": 14, "SOIC8_SN": 8})
+            self.assertEqual(result.payload["erc_violations"], {})
 
     def test_native_netlist_erc_bom_and_sheet_scopes(self):
         for design, counts in ((analog_fixture(), (1, 8, 5, 17)), (load_ladder(), (37, 69, 69, 138))):
