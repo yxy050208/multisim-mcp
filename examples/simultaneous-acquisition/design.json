@@ -4,11 +4,11 @@
   "title": "Simultaneous dual SAR sensor acquisition",
   "components": [
     {"refdes": "J2", "kind": "J", "value": "Analog_1x02", "nodes": ["in0", "0"], "annotations": {"footprint": "Analog_1x02_P2.54"}},
-    {"refdes": "R1", "kind": "R", "value": "10k", "nodes": ["in0", "lp0"], "annotations": {"footprint": "Chip_0805"}},
-    {"refdes": "C1", "kind": "C", "value": "10n", "nodes": ["lp0", "0"], "annotations": {"footprint": "Chip_0805"}},
+    {"refdes": "R1", "kind": "R", "value": "9.76k", "nodes": ["trim_a", "lp0"], "annotations": {"footprint": "Chip_0805", "manufacturer": "Panasonic", "part_number": "ERA6AEB9761V", "tolerance": "0.1%"}},
+    {"refdes": "C1", "kind": "C", "value": "10n", "nodes": ["lp0", "0"], "annotations": {"footprint": "Chip_0805", "manufacturer": "Murata", "part_number": "GRM21B5C2E103FWA1", "tolerance": "1%", "dielectric": "C0G"}},
     {"refdes": "J3", "kind": "J", "value": "Analog_1x02", "nodes": ["in1", "0"], "annotations": {"footprint": "Analog_1x02_P2.54"}},
-    {"refdes": "R2", "kind": "R", "value": "10k", "nodes": ["in1", "lp1"], "annotations": {"footprint": "Chip_0805"}},
-    {"refdes": "C2", "kind": "C", "value": "10n", "nodes": ["lp1", "0"], "annotations": {"footprint": "Chip_0805"}},
+    {"refdes": "R2", "kind": "R", "value": "9.76k", "nodes": ["trim_b", "lp1"], "annotations": {"footprint": "Chip_0805", "manufacturer": "Panasonic", "part_number": "ERA6AEB9761V", "tolerance": "0.1%"}},
+    {"refdes": "C2", "kind": "C", "value": "10n", "nodes": ["lp1", "0"], "annotations": {"footprint": "Chip_0805", "manufacturer": "Murata", "part_number": "GRM21B5C2E103FWA1", "tolerance": "1%", "dielectric": "C0G"}},
     {"refdes": "U1", "kind": "IC", "model": "OPA2192ID", "nodes": ["drv0", "drv0", "lp0", "0", "lp1", "drv1", "drv1", "v5"], "annotations": {"footprint": "D0008A"}},
     {"refdes": "R3", "kind": "R", "value": "47", "nodes": ["drv0", "ch0"], "annotations": {"footprint": "Chip_0805"}},
     {"refdes": "C3", "kind": "C", "value": "1n", "nodes": ["ch0", "0"], "annotations": {"footprint": "Chip_0805"}},
@@ -25,6 +25,8 @@
     {"refdes": "C10", "kind": "C", "value": "100n", "nodes": ["v5", "0"], "annotations": {"footprint": "Chip_0805"}},
     {"refdes": "C11", "kind": "C", "value": "470n", "nodes": ["ref25", "0"], "annotations": {"footprint": "Chip_0805"}},
     {"refdes": "C12", "kind": "C", "value": "470n", "nodes": ["ref25", "0"], "annotations": {"footprint": "Chip_0805"}},
-    {"refdes": "J4", "kind": "J", "value": "Reference_1x02", "nodes": ["ref25", "0"], "annotations": {"footprint": "Analog_1x02_P2.54"}}
+    {"refdes": "J4", "kind": "J", "value": "Reference_1x02", "nodes": ["ref25", "0"], "annotations": {"footprint": "Analog_1x02_P2.54"}},
+    {"refdes": "R6", "kind": "R", "value": "243", "nodes": ["in0", "trim_a"], "annotations": {"footprint": "Chip_0805", "manufacturer": "Panasonic", "part_family": "ERA6AEB", "tolerance": "0.1%", "assembly": "Select on test, see filter-assembly.json"}},
+    {"refdes": "R7", "kind": "R", "value": "243", "nodes": ["in1", "trim_b"], "annotations": {"footprint": "Chip_0805", "manufacturer": "Panasonic", "part_family": "ERA6AEB", "tolerance": "0.1%", "assembly": "Select on test, see filter-assembly.json"}}
   ]
 }

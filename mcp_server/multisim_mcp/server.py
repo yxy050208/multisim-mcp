@@ -3182,16 +3182,19 @@ def plan_natural_analog_frontend(text: str) -> dict[str, Any]:
 def generate_functional_board(
     description: str, output_dir: str | None = None, engine_version: str | None = None,
     opamp_model: str | None = None, digital_timing: bool = False,
+    filter_measurements: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Plan a bridge, alternating or simultaneous two-channel SAR, or 8/16-bit shift-register board from Chinese or English.
 
     Supply a new output directory to generate the editable project and run native KiCad
     ERC and full DRC. For analog waveforms supply the TI OPAx192 model file; for
-    shift-register timing enable digital_timing with Icarus Verilog on PATH.
+    shift-register timing enable digital_timing with Icarus Verilog on PATH. For a measured
+    simultaneous board, supply board_id, resistance_error_pct, capacitance_error_pct,
+    and channels A and B with base_ohm and cap_nf to populate the two trim resistors.
     """
     from .functional_board import generate_board
 
-    return generate_board(description, output_dir, engine_version, opamp_model, digital_timing)
+    return generate_board(description, output_dir, engine_version, opamp_model, digital_timing, filter_measurements)
 
 
 @mcp.tool(com_serialized=False)

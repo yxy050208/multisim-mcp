@@ -15,6 +15,7 @@ def register_parser(subparsers):
     design.add_argument("description")
     design.add_argument("--output", help="new directory for the project and native verification reports")
     design.add_argument("--opamp-model", help="TI OPAx192 library for bridge or dual-channel acquisition simulation")
+    design.add_argument("--filter-measurements", type=Path, help="JSON measurements for populating R6 and R7 on the simultaneous SAR board")
     design.add_argument("--digital-timing", action="store_true", help="simulate the digital board using Icarus Verilog")
     compare = commands.add_parser("compare", help="compare two board files and check candidate pad/BOM assertions")
     compare.add_argument("baseline")
@@ -31,7 +32,13 @@ def run(args, json_output):
         if args.board_action == "design":
             from .functional_board import generate_board
 
-            report = generate_board(args.description, args.output, args.engine_version, args.opamp_model, args.digital_timing)
+            readings = None
+            if args.filter_measurements is not None:
+                readings = json.loads(args.filter_measurements.read_text(encoding="utf-8-sig"))
+                if not isinstance(readings, dict):
+                    raise ValueError("Filter measurements must be a JSON object")
+            report = generate_board(args.description, args.output, args.engine_version, args.opamp_model,
+                                    args.digital_timing, filter_measurements=readings)
             passed = report["success"]
             summary = report["status"]
         else:

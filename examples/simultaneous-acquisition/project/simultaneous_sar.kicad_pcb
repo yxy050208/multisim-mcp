@@ -96,12 +96,14 @@
 	(net 14 "sclk")
 	(net 15 "v3v3")
 	(net 16 "v5")
+	(net 17 "trim_a")
+	(net 18 "trim_b")
 	(footprint "MultisimMCP:Chip_0805"
 		(layer "F.Cu")
 		(uuid "0948970b-a644-40e2-8b50-46347400e3d9")
 		(at 41 49.25 90)
 		(property "Reference" "C1"
-			(at 0 -2.745 0)
+			(at 3.25 0 0)
 			(layer "F.SilkS")
 			(uuid "3074f06f-7d92-4345-9772-0109fbb5bd90")
 			(effects
@@ -139,6 +141,54 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "27378433-f3d5-4d44-93e5-155abe83c424")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Tolerance" "1%"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "5d5dbb09-1964-4086-bea3-44a8ba49ed66")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Manufacturer" "Murata"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "034d2323-b8b4-4542-8e4e-07b9553fb556")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Manufacturer_Part" "GRM21B5C2E103FWA1"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "a6b39437-f9d9-46dc-85f8-955c6d9d7dae")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Dielectric" "C0G"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "74580a28-2059-482e-a081-e6a9d458e481")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -205,7 +255,7 @@
 				)
 			)
 		)
-		(property "Value" "10k"
+		(property "Value" "9.76k"
 			(at 0 2.4 0)
 			(layer "F.Fab")
 			(uuid "361897ba-1a52-4902-8ba8-570688d271a5")
@@ -233,6 +283,42 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "9f4a6fd6-beee-4c2e-81bc-212527feb238")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Tolerance" "0.1%"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "21164828-d49e-44e9-b32c-284ff76da83c")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Manufacturer" "Panasonic"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "0e613216-8d55-4674-83e1-b0c973265168")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Manufacturer_Part" "ERA6AEB9761V"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "1889b1ea-5a70-446b-b5ea-878b2f13c7be")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -269,7 +355,7 @@
 			(size 1.15 1.35)
 			(layers "F.Cu" "F.Mask" "F.Paste")
 			(roundrect_rratio 0.2)
-			(net 10 "in1")
+			(net 18 "trim_b")
 			(pintype "passive")
 			(uuid "f163c812-ecf3-4870-ba38-6ba1d62d8dd2")
 		)
@@ -960,7 +1046,7 @@
 				)
 			)
 		)
-		(property "Value" "10k"
+		(property "Value" "9.76k"
 			(at 0 2.4 0)
 			(layer "F.Fab")
 			(uuid "6c3eab89-af2f-429e-945e-cd29e2dc50a2")
@@ -988,6 +1074,42 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "5ba03dc3-9f36-4cf2-aad1-088a1ac103ee")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Tolerance" "0.1%"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "cdfb0bf2-22b9-4709-bcf2-294415a55a5c")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Manufacturer" "Panasonic"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "a9838257-4cff-4871-9968-7b9f3fadf8d6")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Manufacturer_Part" "ERA6AEB9761V"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "e30bb938-0ed5-4816-9e59-aa10906f7005")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -1024,7 +1146,7 @@
 			(size 1.15 1.35)
 			(layers "F.Cu" "F.Mask" "F.Paste")
 			(roundrect_rratio 0.2)
-			(net 9 "in0")
+			(net 17 "trim_a")
 			(pintype "passive")
 			(uuid "e746349c-057c-408a-bc38-d1b09a63f37d")
 		)
@@ -1701,6 +1823,148 @@
 		)
 		(embedded_fonts no)
 	)
+	(footprint "MultisimMCP:Chip_0805"
+		(layer "F.Cu")
+		(uuid "b255d63e-78bf-4697-ab6f-f50214af6b9c")
+		(at 36.85 49.3 180)
+		(property "Reference" "R6"
+			(at 0.35 -2.15 0)
+			(layer "F.SilkS")
+			(uuid "d3b5f191-5639-4399-9d17-7939b787f128")
+			(effects
+				(font
+					(size 1 1)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Value" "243"
+			(at 0 2.4 180)
+			(layer "F.Fab")
+			(uuid "8d7c1d4a-7053-46d3-b078-312c366acb8e")
+			(effects
+				(font
+					(size 1 1)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 0 0 180)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "89127293-6364-4c55-9872-6fc2651f83e2")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Description" ""
+			(at 0 0 180)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "8e9c1207-cef1-4549-82ee-558f63fd0b5a")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Tolerance" "0.1%"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "f64b8426-a83f-49bc-8c4f-a8c24d521b75")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Manufacturer" "Panasonic"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "f7dd1342-66f4-48fd-a8bf-1fe35d9f7cc1")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Part_Family" "ERA6AEB"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "2758cd5a-2778-423c-ba64-6e9c10524c05")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Assembly" "Select on test, see filter-assembly.json"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "457e8512-a395-409e-9807-9e89ef148bd7")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(path "/06550dfd-514e-54f0-bf73-6e7b8ee3d28f")
+		(attr smd)
+		(fp_rect
+			(start -1.95 -1)
+			(end 1.95 1)
+			(stroke
+				(width 0.05)
+				(type default)
+			)
+			(fill no)
+			(layer "F.CrtYd")
+			(uuid "f3ef7866-7873-4c17-a8d3-41db4241371a")
+		)
+		(fp_rect
+			(start -1 -0.625)
+			(end 1 0.625)
+			(stroke
+				(width 0.1)
+				(type default)
+			)
+			(fill no)
+			(layer "F.Fab")
+			(uuid "ed766edd-af98-4d40-a471-73eb738a63c4")
+		)
+		(pad "1" smd roundrect
+			(at 1 0 180)
+			(size 1.15 1.35)
+			(layers "F.Cu" "F.Mask" "F.Paste")
+			(roundrect_rratio 0.2)
+			(net 9 "in0")
+			(pintype "passive")
+			(uuid "6622df78-5d4e-487b-b70f-b92db6bc77e1")
+		)
+		(pad "2" smd roundrect
+			(at -1 0 180)
+			(size 1.15 1.35)
+			(layers "F.Cu" "F.Mask" "F.Paste")
+			(roundrect_rratio 0.2)
+			(net 17 "trim_a")
+			(pintype "passive")
+			(uuid "b745db8f-3874-4152-99eb-e248d7815e1c")
+		)
+		(embedded_fonts no)
+	)
 	(footprint "MultisimMCP:RU20"
 		(layer "F.Cu")
 		(uuid "b94d61fb-79d5-4d2e-ba6e-31acf2c797a6")
@@ -2107,7 +2371,7 @@
 		(uuid "cd9515ae-2a68-47e9-915d-d5d2ed3b748f")
 		(at 33 59 90)
 		(property "Reference" "J3"
-			(at 1.27 3.145 0)
+			(at 5.15 -0.200001 0)
 			(layer "F.SilkS")
 			(uuid "00b3f6b8-377a-4f9e-a3fc-2a91574dd007")
 			(effects
@@ -2366,6 +2630,148 @@
 	)
 	(footprint "MultisimMCP:Chip_0805"
 		(layer "F.Cu")
+		(uuid "d98b0c11-944c-4391-9f0f-f04f665343eb")
+		(at 36.7 58.4 180)
+		(property "Reference" "R7"
+			(at 0 2.65 0)
+			(layer "F.SilkS")
+			(uuid "1c98fe4a-1959-41d2-9516-4982ab03312b")
+			(effects
+				(font
+					(size 1 1)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Value" "243"
+			(at 0 2.4 180)
+			(layer "F.Fab")
+			(uuid "a1f85780-4897-4429-83b7-c53cbd4207fb")
+			(effects
+				(font
+					(size 1 1)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 0 0 180)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "d17d4bf7-99db-41b5-86fa-0a04d993fc7b")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Description" ""
+			(at 0 0 180)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "c36e3f05-528b-4565-a9f7-be4e38a4239f")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Tolerance" "0.1%"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "b409290b-0a7a-468c-a49d-70814e46a6f6")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Manufacturer" "Panasonic"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "98222a46-ead8-405a-a307-3e2d5535aeab")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Part_Family" "ERA6AEB"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "08be9171-b580-40e5-a252-ff8c19cd17e8")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Assembly" "Select on test, see filter-assembly.json"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "7352f169-7b19-44d5-8647-4ea255680c09")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(path "/3fcad5d0-6136-5eef-94b6-0005a2a441ff")
+		(attr smd)
+		(fp_rect
+			(start -1.95 -1)
+			(end 1.95 1)
+			(stroke
+				(width 0.05)
+				(type default)
+			)
+			(fill no)
+			(layer "F.CrtYd")
+			(uuid "66fb91ab-0532-4bdb-bc9c-94d7f89a964b")
+		)
+		(fp_rect
+			(start -1 -0.625)
+			(end 1 0.625)
+			(stroke
+				(width 0.1)
+				(type default)
+			)
+			(fill no)
+			(layer "F.Fab")
+			(uuid "df9d15de-a943-4c39-b2be-b7c5f525b3c2")
+		)
+		(pad "1" smd roundrect
+			(at 1 0 180)
+			(size 1.15 1.35)
+			(layers "F.Cu" "F.Mask" "F.Paste")
+			(roundrect_rratio 0.2)
+			(net 10 "in1")
+			(pintype "passive")
+			(uuid "b70aee2b-3378-4782-920f-c7d5ea1110e3")
+		)
+		(pad "2" smd roundrect
+			(at -1 0 180)
+			(size 1.15 1.35)
+			(layers "F.Cu" "F.Mask" "F.Paste")
+			(roundrect_rratio 0.2)
+			(net 18 "trim_b")
+			(pintype "passive")
+			(uuid "1cca46f1-91b7-4576-954a-3a30c75f1bd9")
+		)
+		(embedded_fonts no)
+	)
+	(footprint "MultisimMCP:Chip_0805"
+		(layer "F.Cu")
 		(uuid "de03a9b4-71db-4aa0-91e9-4b9168feed4b")
 		(at 41 59 90)
 		(property "Reference" "C2"
@@ -2407,6 +2813,54 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "195f2823-2dfe-4ba7-bcc3-66a8068b949d")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Tolerance" "1%"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "e362d4c4-5386-4e0b-a9e5-14f08d50c41a")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Manufacturer" "Murata"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "5d397a45-6694-4c70-bacf-8b95e66ea13e")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Manufacturer_Part" "GRM21B5C2E103FWA1"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "85b1eec4-c52d-4ce3-95fc-93f9fad034bc")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Dielectric" "C0G"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "09798f64-6304-4c94-8972-0e47d84fcc58")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -3650,36 +4104,36 @@
 		(uuid "c97da825-b0bf-4bcc-a4ab-23c5fdeb6b24")
 	)
 	(segment
+		(start 34.3 49.3)
+		(end 35.85 49.3)
+		(width 0.25)
+		(layer "F.Cu")
+		(net 9)
+		(uuid "15f8b1c1-3135-4684-a2e8-f44dc313fd43")
+	)
+	(segment
 		(start 33 48)
-		(end 37 48)
+		(end 34.3 49.3)
 		(width 0.25)
 		(layer "F.Cu")
 		(net 9)
-		(uuid "42576a8a-9bfa-4a82-8d57-1cb25a3a60bb")
+		(uuid "35b08427-5018-4ec1-a364-92b90badcdc9")
 	)
 	(segment
-		(start 37 48)
-		(end 38.5 46.5)
-		(width 0.25)
-		(layer "F.Cu")
-		(net 9)
-		(uuid "fb221d97-56d4-48a2-b084-252983c995d0")
-	)
-	(segment
-		(start 36.5 59)
-		(end 38.5 61)
+		(start 33.6 58.4)
+		(end 35.7 58.4)
 		(width 0.25)
 		(layer "F.Cu")
 		(net 10)
-		(uuid "1ddf29d7-a96b-43c1-afd0-4c420bd65abf")
+		(uuid "9cc2ab05-9be2-41be-81c2-dcaef877aa4c")
 	)
 	(segment
 		(start 33 59)
-		(end 36.5 59)
+		(end 33.6 58.4)
 		(width 0.25)
 		(layer "F.Cu")
 		(net 10)
-		(uuid "e121e65f-2388-442c-a993-aaa21b06ba23")
+		(uuid "aa0da372-341b-44cd-8922-469553832319")
 	)
 	(segment
 		(start 42.0582 49.3082)
@@ -4312,6 +4766,38 @@
 		(layer "F.Cu")
 		(net 16)
 		(uuid "fab48b7f-248e-4284-818b-db56c9dc0ef4")
+	)
+	(segment
+		(start 37.85 49.3)
+		(end 38.5 48.65)
+		(width 0.25)
+		(layer "F.Cu")
+		(net 17)
+		(uuid "136881e0-8d17-44f2-a427-86ed213ed27f")
+	)
+	(segment
+		(start 38.5 48.65)
+		(end 38.5 46.5)
+		(width 0.25)
+		(layer "F.Cu")
+		(net 17)
+		(uuid "6db0b191-566b-4593-8679-94948a281984")
+	)
+	(segment
+		(start 37.7 58.4)
+		(end 38.5 59.2)
+		(width 0.25)
+		(layer "F.Cu")
+		(net 18)
+		(uuid "5de194c2-e3ec-4053-9856-8c95b2b5ee94")
+	)
+	(segment
+		(start 38.5 59.2)
+		(end 38.5 61)
+		(width 0.25)
+		(layer "F.Cu")
+		(net 18)
+		(uuid "d499ed19-6a46-4b58-ab2a-96cb30a1f7aa")
 	)
 	(zone
 		(net 1)

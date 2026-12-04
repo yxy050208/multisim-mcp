@@ -1,4 +1,5 @@
 """Measure the AD7866 paired aperture, analog phase matching and interchannel feedthrough."""
+from dataclasses import replace
 import math
 from pathlib import Path
 import subprocess
@@ -7,34 +8,13 @@ from .board_revisions import save_json
 from .bridge_acquisition import TI_MODEL_SHA256, interpolate, run, table
 from .bridge_hardware import read_board_netlist, sha256
 from .dual_acquisition import ADC_CLOCK_HZ, APERTURE_BUDGET_PS, PAIR_RATE_HZ, SIMULTANEOUS_PINS, expected_parts
-from .native_analog_acceptance import cutoff_frequency
-from .preferred_values import parse_spice_scalar
+from .sar_filter_matching import C_TOL, PHASE_LIMIT_NS, R_TOL, assembly, population_overrides
+from .sar_filter_response import EXTERNAL_PF, ac_sweep, circuit, qualify_filter
 
 
 CS_FALL = 800e-9
 PERIOD = 1 / ADC_CLOCK_HZ
-EXTERNAL_PF = 2
 COUPLING_LIMIT_DB = 20 * math.log10(.5 / 4096)
-
-
-def circuit(parts, model, inputs, coupling_pf=EXTERNAL_PF, overrides=None):
-    host, amp, adc = (parts[ref].nets for ref in ("J1", "U1", "U2"))
-    lines = ["Simultaneous SAR board", f'.include "{model.as_posix()}"', ".temp 25",
-             ".options method=gear reltol=1e-6 vntol=1e-10 chgtol=1e-18",
-             f"V5 {host[0]} {host[1]} 5", f"Vio {host[2]} {host[3]} 3.3",
-             f"Vref {' '.join(parts['J4'].nets)} 2.5"]
-    overrides = overrides or {}
-    for ref, part in parts.items():
-        if ref.startswith(("R", "C")):
-            lines.append(" ".join((ref, *part.nets, overrides.get(ref, part.value))))
-    for i, (label, pins) in enumerate((("a", (3, 2, 8, 4, 1)), ("b", (5, 6, 8, 4, 7)))):
-        lines.append(f"Vin{label} {' '.join(parts[f'J{i+2}'].nets)} {inputs[i]}")
-        lines.append(" ".join(("X" + label, *(amp[n-1] for n in pins), "OPAx192")))
-    # AD7866 Figure 4. The selected VA1 and VB1 have independent input and hold capacitances.
-    for label, node, ground in (("a", adc[6], adc[7]), ("b", adc[4], adc[2])):
-        lines.extend([f"Cpin{label} {node} {ground} 10p", f"Chold{label} h{label} {ground} 20p",
-                      f"S{label} {node} h{label} en{label} {ground} sample"])
-    return [*lines, f"Ccouple {adc[6]} {adc[4]} {coupling_pf}p", ".model sample SW(Ron=100 Roff=1e13 Vt=1.65)"]
 
 
 def pwl(name, node, initial, changes):
@@ -145,10 +125,10 @@ def sampled_step(out, parts, model, exe, driven, coupling_pf):
             "delta_v": [b-a for a,b in zip(*pairs)]}
 
 
-def sampled_crosstalk(out, parts, model, exe):
+def sampled_crosstalk(out, parts, model, exe, *, include_fault=True):
     baseline = sampled_step(out, parts, model, exe, None, EXTERNAL_PF)
     results = []
-    for pf in (EXTERNAL_PF, 2000):
+    for pf in ((EXTERNAL_PF, 2000) if include_fault else (EXTERNAL_PF,)):
         for driven in (0, 1):
             row = sampled_step(out, parts, model, exe, driven, pf)
             quiet = 1-driven
@@ -163,42 +143,15 @@ def sampled_crosstalk(out, parts, model, exe):
             "step_start_us": 48., "step_rise_or_fall_ns": 10., "read_after_cs_ns": 100.}
 
 
-def ac_sweep(out, parts, model, exe, driven, coupling_pf=EXTERNAL_PF):
-    dest = out / f"ac-{driven}-{coupling_pf}pf"
-    inputs = [f"DC 1.25 AC {int(k == driven)}" for k in range(2)]
-    lines = circuit(parts, model, inputs, coupling_pf)
-    own, other = ("ha", "hb") if driven == 0 else ("hb", "ha")
-    run(dest, [*lines, "Vena ena 0 3.3", "Venb enb 0 3.3"], ["ac dec 40 10 1meg",
-        f"let direct = mag(v({own}))", f"let victim = mag(v({other}))", "wrdata sweep.tsv direct victim"], exe)
-    f, gain, coupled = map(list, zip(*table(dest/"sweep.tsv", 3)))
-    if len(f) != 201 or not math.isclose(f[0], 10) or not math.isclose(f[-1], 1e6) or min(gain+coupled) <= 0:
-        raise ValueError("Incomplete bidirectional AC sweep")
-    bandwidth = cutoff_frequency(f, [v/gain[0] for v in gain])
-    if abs(gain[0]-1) > .005 or abs(bandwidth/1591.55-1) > .03:
-        raise ValueError("Channel passband differs from the populated input filter")
-    db = [20*math.log10(v/d) for v,d in zip(coupled,gain)]
-    return {"driven": "AB"[driven], "bandwidth_hz": bandwidth, "worst_db_10hz_to_10khz": max(
-            level for hz,level in zip(f,db) if hz <= 10000.01),
-            "coupling_db": {str(hz): interpolate(f, db, hz) for hz in (1000, 10000)}}
-
-
-def filter_phase(out, parts, model, exe, corner):
-    # Same source at both connectors. Independent component extremes bracket the RC phase mismatch.
-    dest = out / {0: "phase-nominal", 1: "phase-a-slow", -1: "phase-b-slow"}[corner]
-    overrides = {}
-    for ref, error in (("R1", .001), ("C1", .01), ("R2", -.001), ("C2", -.01)):
-        overrides[ref] = str(float(parse_spice_scalar(parts[ref].value))*(1+corner*error))
-    lines = circuit(parts, model, ["DC 1.25 AC 1"]*2, overrides=overrides)
-    run(dest, [*lines, "Vena ena 0 3.3", "Venb enb 0 3.3"], ["ac dec 10 1k 10k",
-        "let ratio = v(hb)/v(ha)", "wrdata phase.tsv real(ratio) imag(ratio)"], exe)
-    rows = table(dest/"phase.tsv", 3)
-    if len(rows) != 11 or not math.isclose(rows[0][0], 1000) or not math.isclose(rows[-1][0], 10000):
-        raise ValueError("Incomplete input-filter phase sweep")
-    return {str(round(hz)): -math.atan2(imag, real)/(2*math.pi*hz)*1e9 for hz,real,imag in (rows[0],rows[-1])}
-
-
-def simulate(xml, output, model, exe):
-    parts = read_board_netlist(xml, expected_parts("simultaneous-sar"), SIMULTANEOUS_PINS)
+def simulate(xml, output, model, exe, *, expected=None, assembly_record=None):
+    expected = expected if expected is not None else expected_parts("simultaneous-sar")
+    parts = read_board_netlist(xml, expected, SIMULTANEOUS_PINS)
+    assembly_record = assembly() if assembly_record is None else assembly_record
+    if assembly_record["population"] == "selected_from_readings":
+        for label, r, c in (("A", "R1", "C1"), ("B", "R2", "C2")):
+            channel = assembly_record["channels"][label]
+            parts[r] = replace(parts[r], value=str(channel["read_base_ohm"]))
+            parts[c] = replace(parts[c], value=f'{channel["read_cap_nf"]}n')
     model = Path(model).resolve()
     if sha256(model) != TI_MODEL_SHA256:
         raise ValueError("Use TI's unmodified OPAx192 Rev F model from SBOM862")
@@ -214,29 +167,37 @@ def simulate(xml, output, model, exe):
     if (any(m["worst_db_10hz_to_10khz"] > COUPLING_LIMIT_DB for m in paths)
             or any(m["worst_db_10hz_to_10khz"] <= COUPLING_LIMIT_DB for m in faults)):
         raise ValueError("Interchannel leakage or coupling fault detection failed")
-    phase = {str(k): filter_phase(output, parts, model, exe, k) for k in (0,1,-1)}
-    for hz in (1000, 10000):
-        omega = 2*math.pi*hz
-        ideal = (math.atan(omega*1e-4*1.001*1.01)-math.atan(omega*1e-4*.999*.99))/omega*1e9
-        if (abs(phase["0"][str(hz)]) > .1 or abs(phase["1"][str(hz)]+ideal) > .02*ideal
-                or abs(phase["-1"][str(hz)]-ideal) > .02*ideal):
-            raise ValueError("Interchannel phase mismatch disagrees with the input RC tolerance corners")
+    filters = qualify_filter(output, parts, model, exe, assembly_record)
+    phase = filters["populated_phase_b_minus_a_ns"]
     sampled = sampled_crosstalk(output, parts, model, exe)
+    critical = filters["critical_populations"]["1000"]
+    overrides = population_overrides(True, critical["fast"], critical["slow"])
+    corner_parts = {ref: replace(dev, value=overrides.get(ref, dev.value)) for ref,dev in parts.items()}
+    corner_output = output/"filter-corner"
+    corner_output.mkdir()
+    filters["critical_population_step"] = sampled_crosstalk(corner_output, corner_parts, model, exe, include_fault=False)
+    if any(row["worst_db_10hz_to_10khz"] > COUPLING_LIMIT_DB for row in filters["critical_population_ac"]):
+        raise ValueError("Critical filter population exceeds the interchannel coupling budget")
+    populated_delay_ns = max(abs(row["1000"]) for row in phase.values())
     summary = {"worst_model_aperture_skew_ps": skew, "aperture_budget_ps": APERTURE_BUDGET_PS,
                "max_quiet_step_lsb": max(abs(row["quiet_delta_lsb"]) for row in sampled["steps"]
                                          if row["coupling_pf"] == EXTERNAL_PF),
                "worst_coupling_db": max(m["worst_db_10hz_to_10khz"] for m in paths),
-               "filter_phase_mismatch_at_1khz_ns": max(abs(row["1000"]) for row in phase.values())}
+               "filter_population": assembly_record["population"],
+               "selected_filter_phase_bound_at_1khz_ns": filters["loaded_phase_bound_ns"]["1000"],
+               "filter_phase_mismatch_at_1khz_ns": populated_delay_ns,
+               "filter_phase_limit_at_1khz_ns": PHASE_LIMIT_NS,
+               "populated_filter_meets_1khz_limit": populated_delay_ns <= PHASE_LIMIT_NS}
     version = subprocess.run([exe, "-v"], timeout=10, capture_output=True, text=True, errors="replace", check=True)
     result = {"engine": next(s.strip("* ") for s in version.stdout.splitlines() if "ngspice-" in s.lower()),
               "evidence": "native ngspice with TI amplifier macromodel and parameterized dual sample-and-hold",
-              "aperture_matching_datasheet_ps": 200, "filter_tolerance_fraction": {"R1_R2": .001, "C1_C2": .01},
+              "aperture_matching_datasheet_ps": 200, "filter_tolerance_fraction": {"R1_R2": R_TOL, "R6_R7": R_TOL, "C1_C2": C_TOL},
               "external_reference_v": 2.5, "pairs_per_second": PAIR_RATE_HZ, "clock_hz": ADC_CLOCK_HZ,
-              "netlist_sha256": sha256(xml), "model_sha256": sha256(model), "temperature_c": 25,
+              "netlist_sha256": sha256(xml), "model_sha256": sha256(model), "input_filter": filters, "temperature_c": 25,
               "assumed_interchannel_pf": EXTERNAL_PF, "model_input_pf": 10, "model_hold_pf": 20,
               "model_switch_ohm": 100, "coupling_limit_db": COUPLING_LIMIT_DB,
               "sampled_crosstalk": sampled, "apertures": apertures, "fault_3ns": delay_fault, "crosstalk": paths, "fault_2nf": faults,
               "filter_phase_b_minus_a_ns": phase, "summary": summary, "waveform_sha256": {
-                  f.relative_to(output).as_posix(): sha256(f) for f in sorted(output.glob("*/*.tsv"))}}
+                  f.relative_to(output).as_posix(): sha256(f) for f in sorted(output.rglob("*.tsv"))}}
     save_json(output/"measurements.json", result)
     return result

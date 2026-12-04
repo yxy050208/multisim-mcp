@@ -124,7 +124,7 @@ def render_variant(project, selected, spec):
     return expected, edits
 
 
-def generate_board(description, output_dir=None, engine_version=None, opamp_model=None, digital_timing=False):
+def generate_board(description, output_dir=None, engine_version=None, opamp_model=None, digital_timing=False, filter_measurements=None):
     from .register_board import is_register_request, generate_registers
 
     if not isinstance(description, str) or not 1 <= len(description.strip()) <= 1000:
@@ -134,7 +134,9 @@ def generate_board(description, output_dir=None, engine_version=None, opamp_mode
     if is_dual_request(description):
         if digital_timing:
             raise ValueError("Digital shift-register timing is separate from SAR acquisition")
-        return generate_dual(description, output_dir, engine_version, opamp_model)
+        return generate_dual(description, output_dir, engine_version, opamp_model, filter_measurements)
+    if filter_measurements is not None:
+        raise ValueError("Filter measurements apply to the simultaneous SAR board")
     if is_register_request(unicodedata.normalize("NFKC", description)):
         if opamp_model is not None:
             raise ValueError("An op-amp model applies to an analog acquisition board")

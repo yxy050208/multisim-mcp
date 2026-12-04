@@ -4,7 +4,7 @@
 
 ## 双通道同步采样板
 
-“生成一块双通道同步采样板”选用 OPA2192ID 与 AD7866BRUZ，每个 CS 下降沿同时采集 VA1 和 VB1。两路各为 20 kS/s，使用独立的数据输出。传入 TI 模型后可复算 ADC 孔径时差、输入滤波器容差带来的相位失配，以及单路激励时另一保持电容上的串扰。[接线、命令与验收结果](../examples/simultaneous-acquisition/README.md)
+“生成一块双通道同步采样板”选用 OPA2192ID 与 AD7866BRUZ，每个 CS 下降沿同时采集 VA1 和 VB1。两路各为 20 kS/s，使用独立的数据输出。用 `--filter-measurements` 或 MCP 的 `filter_measurements` 传入两路阻容读数，可生成该板专用的 R6/R7 阻值和装配记录。传入 TI 模型后可复算 ADC 孔径时差、输入滤波器相位失配及保持电容上的双向串扰。25 °C 选配模型的 1 kHz 时差上界为 114.23 ns。[接线、命令与验收结果](../examples/simultaneous-acquisition/README.md)
 
 ## 双通道轮询采集板
 

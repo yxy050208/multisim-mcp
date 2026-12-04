@@ -1,4 +1,5 @@
 """Generate alternating and simultaneous single-ended SAR acquisition boards."""
+from dataclasses import replace
 import json
 from pathlib import Path
 import re
@@ -10,6 +11,8 @@ from .board_assets import DUAL_FILES, SIMULTANEOUS_FILES, copy_project
 from .board_revisions import digest, kicad_environment, save_json
 from .bridge_hardware import Part
 from .kicad_backend import resolve_kicad_cli
+from .kicad_records import replace_values
+from .sar_filter_matching import NOMINAL_TRIM, PHASE_LIMIT_NS, assembly, verify_filter_bom
 
 
 PINS = {"U1": ("OUTA", "-INA", "+INA", "V-", "+INB", "-INB", "OUTB", "V+"),
@@ -51,7 +54,8 @@ def requirements(description):
                 "opamp": "OPA2192ID", "adc": "AD7866BRUZ", "rails_v": [5., 3.3], "external_reference_v": 2.5,
                 "input_range_v": [0., 2.5], "clock_hz": ADC_CLOCK_HZ, "clocks_per_pair": 16,
                 "per_channel_sps": PAIR_RATE_HZ, "pairs_per_second": PAIR_RATE_HZ, "trigger": "falling CS",
-                "aperture_matching_spec_ps": 200, "board_aperture_budget_ps": APERTURE_BUDGET_PS}
+                "aperture_matching_spec_ps": 200, "board_aperture_budget_ps": APERTURE_BUDGET_PS,
+                "selected_filter_phase_limit_ns_at_1khz": PHASE_LIMIT_NS}
     return {"family": "dual-sar", "channels": 2, "mode": "alternating single-ended",
             "opamp": "OPA2192ID", "adc": "MCP3202-BI/SN", "rails_v": [5.0, 3.3],
             "input_range_v": [0.25, 3.05], "clock_hz": 500000, "total_frame_rate_hz": 20000,
@@ -71,14 +75,19 @@ def expected_parts(family="dual-sar"):
             for c in source["components"]}
 
 
-def generate_dual(description, output_dir, engine_version, model):
+def generate_dual(description, output_dir, engine_version, model, filter_measurements=None):
     spec = requirements(description)
     family = spec["family"]
     simultaneous = family == "simultaneous-sar"
-    input_filter = "10k / 10nF per channel" if simultaneous else "1k / 100nF per channel"
+    if filter_measurements is not None and not simultaneous:
+        raise ValueError("Filter measurements apply to the simultaneous SAR board")
+    assembly_record = assembly(filter_measurements) if simultaneous else None
+    input_filter = "9.76k + selected E96 trim / 10nF per channel" if simultaneous else "1k / 100nF per channel"
     result = {"schema_version": 1, "success": True, "description": description, "status": "planned",
               "plan": {"requirements": spec, "feasible": 1,
                        "candidates": [{"input_filter": input_filter, "adc_drive": "47 ohm / 1nF per channel"}]}}
+    if simultaneous:
+        result["plan"]["filter_assembly"] = assembly_record
     if output_dir is None:
         return result
     stem = family.replace("-", "_")
@@ -95,7 +104,21 @@ def generate_dual(description, output_dir, engine_version, model):
         copy_project(reference_root(family)/"project", project, files)
         sch, pcb = project/f"{stem}.kicad_sch", project/f"{stem}.kicad_pcb"
         parts = expected_parts(family)
+        if simultaneous:
+            edits = {}
+            for label, ref in assembly_record["trim_positions"].items():
+                value = str(assembly_record["channels"][label]["trim_ohm"])
+                if value != str(NOMINAL_TRIM):
+                    edits[ref] = (str(NOMINAL_TRIM), value)
+                    parts[ref] = replace(parts[ref], value=value)
+            if edits:
+                for path in (sch, pcb):
+                    updated = replace_values(path.read_text(encoding="utf-8"), path.suffix[1:], edits)
+                    path.write_text(updated, encoding="utf-8", newline="\n")
+            save_json(stage/"filter-assembly.json", assembly_record)
         physical = verify_board(cli, kicad_environment(work, version), stage, sch, pcb, parts, pins)
+        if simultaneous:
+            verify_filter_bom(stage/"netlist.xml", assembly_record)
         verified = {"kicad_version": version, "erc": "passed", "drc": "passed", "schematic_parity": "passed",
                     "physical": physical, "board_sha256": digest(pcb), "analog": "not-run"}
         if model is not None:
@@ -105,7 +128,8 @@ def generate_dual(description, output_dir, engine_version, model):
                 from .dual_sampling import simulate
             from .ngspice_backend import resolve_ngspice_executable
 
-            metrics = simulate(stage/"netlist.xml", stage/"analog", Path(model), str(resolve_ngspice_executable()))
+            args = (stage/"netlist.xml", stage/"analog", Path(model), str(resolve_ngspice_executable()))
+            metrics = simulate(*args, expected=parts, assembly_record=assembly_record) if simultaneous else simulate(*args)
             verified.update(analog="passed", measurements="analog/measurements.json", acquisition=metrics["summary"])
         (project/f"{stem}.kicad_prl").unlink(missing_ok=True)
         result.update(status="generated", output_dir=str(dest), project=f"project/{stem}.kicad_pro", verification=verified)
