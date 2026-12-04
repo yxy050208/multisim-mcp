@@ -56,16 +56,21 @@ def grid_replay(original, simulation, out):
     result = analyze_sar_bench(out/"grid.json", simulation, out/"grid-report.json", include_aligned_frames=True)
     joined = result["captures"][0]["reference_alignment"]
     errors = []
-    for sample, row in zip(joined["rows"], rows, strict=True):
-        index, t, a, b, v = sample
-        if t != float(row["t_sec"]) or [a, b] != codes(row):
+    for index, (sample, row) in enumerate(zip(joined["rows"], rows, strict=True)):
+        frame, t, a, b, v = sample
+        if frame != index or t != float(row["t_sec"]) or [a, b] != codes(row):
             raise ValueError("Alignment changed an original frame")
         err = abs(v-float(row["V3"]))
         if index % 2 and index < len(rows)-1:
+            # The original, uniformly spaced decimal timestamps put each held-out point at the midpoint.
+            midpoint = (float(rows[index-1]["V3"])+float(rows[index+1]["V3"]))/2
+            if abs(v-midpoint) > 1e-12:
+                raise ValueError("Interpolated frame differs from the independent midpoint of the published values")
             errors.append(err)
         elif err:
             raise ValueError("Reference differs at an original probe timestamp")
-    if (len(rows) != 5000 or len(errors) != joined["interpolated_frames"] or
+    if (len(rows) != 5000 or len(errors) != 2499 or joined["interpolated_frames"] != len(errors)
+            or joined["exact_frames"] != 2501 or
             result["timing_1khz"]["board_verdict"] != "not_measured"):
         raise ValueError("Unexpected public acquisition or timing verdict")
     return {"source": GRID_URL, "sha256": GRID_SHA, "original_frames": len(rows),
