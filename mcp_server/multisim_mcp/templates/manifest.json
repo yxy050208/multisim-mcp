@@ -6,6 +6,11 @@
       "status": "native-verified",
       "source": "existing project research template"
     },
+    "POT": {
+      "status": "native-open-save-dc-and-pinout-verified",
+      "source": "local NI sample Getting Started/Getting Started 1.ms14, component R3",
+      "notice": "Extracted into the licensed local pack"
+    },
     "C": {
       "status": "native-verified",
       "source": "local NI sample LowPassFilter.ms14.xml, component C9"

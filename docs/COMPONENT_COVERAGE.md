@@ -12,6 +12,7 @@ instruments. The project therefore defines coverage by capability tier.
 | Resistor | `R...` | Verified | Value mapped |
 | Capacitor | `C...` | Verified | Value mapped |
 | Inductor | `L...` | Verified | Value mapped |
+| Three-terminal potentiometer | `POT R5 top tap bottom 50k 25` | Multisim 14.3 native schematic, save/reopen and three physical terminals verified | Resistance and wiper percentage mapped. Two DC operating points verified with a loaded wiper. [Local template](NATIVE_COMPONENT_PROBING.md#三脚电位器) |
 | DC voltage source | `V...` | Verified | DC value mapped |
 | DC current source | `I...` | Verified | DC value mapped |
 | Waveform sources | `V... SIN/PULSE/...`, `I...` | Verified | Source specification retained |
