@@ -13,7 +13,7 @@ class ToneBlock:
     rounding_counts: float
 
 
-def measured_frequency(samples, rate, nominal):
+def measured_frequency(samples, rate, nominal, times=None):
     """Regress the times of successive positive crossings against cycle number."""
     center = fmean(samples)
     hysteresis = (max(samples)-min(samples)) * .12
@@ -25,24 +25,28 @@ def measured_frequency(samples, rate, nominal):
         if previous < -hysteresis:
             armed = True
         if armed and previous <= 0 < current:
-            edges.append(index - 1 - previous/(current-previous))
+            fraction = -previous/(current-previous)
+            edge = (index-1+fraction if times is None else
+                    (times[index-1]-times[0]) + fraction*(times[index]-times[index-1]))
+            edges.append(edge)
             armed = False
         previous = current
     if len(edges) < 5:
         raise ValueError("Insufficient crossings on the driven channel")
     mid = (len(edges)-1)/2
     period = sum((i-mid)*v for i,v in enumerate(edges)) / sum((i-mid)**2 for i in range(len(edges)))
-    hz = rate/period
+    hz = (rate if times is None else 1.)/period
     if abs(hz/nominal-1) > .05:
         raise ValueError(f"Measured {hz:.3f} Hz outside the nominal {nominal:g} Hz search band")
     return hz
 
 
-def tone_pair(a, b, rate, hz):
+def tone_pair(a, b, rate, hz, times=None):
     """Least squares at a shared frequency with an independent DC offset on each lane."""
-    omega = 2*math.pi*hz/rate
-    cos = [math.cos(omega*i) for i in range(len(a))]
-    sin = [math.sin(omega*i) for i in range(len(a))]
+    angles = ([math.tau*hz/rate*i for i in range(len(a))] if times is None else
+              [math.tau*hz*(t-times[0]) for t in times])
+    cos = [math.cos(x) for x in angles]
+    sin = [math.sin(x) for x in angles]
     mc, ms = fmean(cos), fmean(sin)
     cos = [x-mc for x in cos]
     sin = [x-ms for x in sin]
@@ -80,10 +84,11 @@ def fit_capture(capture, nominal, role):
     for i in range(blocks):
         lo, hi = i*frames//blocks, (i+1)*frames//blocks
         lanes = capture.a[lo:hi], capture.b[lo:hi]
-        hz = nominal if role == "quiet" else measured_frequency(lanes[driven], rate, nominal)
+        times = capture.times[lo:hi] if capture.times is not None else None
+        hz = nominal if role == "quiet" else measured_frequency(lanes[driven], rate, nominal, times)
         if hz*2 >= rate:
             raise ValueError("Measured tone reaches Nyquist")
-        results, rounding = tone_pair(*lanes, rate, hz)
+        results, rounding = tone_pair(*lanes, rate, hz, times)
         active = (0, 1) if role.startswith("common") else (() if role == "quiet" else (driven,))
         for k in active:
             amplitude, residual = abs(results[k][0]), results[k][1]

@@ -3184,7 +3184,7 @@ def generate_functional_board(
     opamp_model: str | None = None, digital_timing: bool = False,
     filter_measurements: dict[str, Any] | None = None,
     bench_manifest: str | None = None, simulation_dir: str | None = None, bench_report: str | None = None,
-    compare_solvers: bool = False,
+    compare_solvers: bool = False, include_aligned_frames: bool = False,
 ) -> dict[str, Any]:
     """Plan a bridge, alternating or simultaneous two-channel SAR, or 8/16-bit shift-register board from Chinese or English.
 
@@ -3198,9 +3198,11 @@ def generate_functional_board(
     To retest an existing simultaneous SAR board, supply its description, bench_manifest
     and simulation_dir. The manifest accepts four-probe AD7866 VCD and digital CSV
     and can request DC noise, sine SINAD/ENOB and reference traces.
+    Bench schema 2 joins the differential C11 voltage to conversion times for a single source
+    or a same-board onboard/J4 pair. include_aligned_frames returns codes and volts for every frame.
     Optional bench_report saves the measurement JSON to a new file.
     """
-    if any(v is not None for v in (bench_manifest, simulation_dir, bench_report)):
+    if include_aligned_frames or any(v is not None for v in (bench_manifest, simulation_dir, bench_report)):
         from .dual_acquisition import requirements
         from .sar_bench import analyze_sar_bench
 
@@ -3211,7 +3213,8 @@ def generate_functional_board(
         spec = requirements(description)
         if spec["family"] != "simultaneous-sar":
             raise ValueError("Bench retesting requires the dual-channel simultaneous sampling board")
-        return analyze_sar_bench(bench_manifest, simulation_dir, bench_report, reference_source=spec.get("reference_source"))
+        return analyze_sar_bench(bench_manifest, simulation_dir, bench_report, reference_source=spec.get("reference_source"),
+                                 include_aligned_frames=include_aligned_frames)
 
     from .functional_board import generate_board
 

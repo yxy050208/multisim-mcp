@@ -9,6 +9,12 @@ from .sar_bench_capture import field_text, finite, original_source
 
 
 def reference_trace(root, spec, board_id, project_nominal=None):
+    summary, _, _ = read_reference(root, spec, board_id, project_nominal)
+    summary.pop("columns")
+    return summary
+
+
+def read_reference(root, spec, board_id, project_nominal=None):
     if not isinstance(spec, dict):
         raise ValueError("Each reference trace must be an object")
     name = field_text(spec, "file")
@@ -30,12 +36,15 @@ def reference_trace(root, spec, board_id, project_nominal=None):
     rows = csv.reader(io.StringIO(raw.decode("utf-8-sig"), newline=""), strict=True)
     times, volts = [], []
     try:
-        if next(rows, None) != ["time_s", "voltage_v"]:
-            raise ValueError("Expected reference header time_s,voltage_v")
+        header = next(rows, None)
+        if header not in (["time_s", "voltage_v"], ["time_s", "positive_v", "negative_v"]):
+            raise ValueError("Expected reference header time_s,voltage_v or time_s,positive_v,negative_v")
         for row in rows:
-            if len(row) != 2:
-                raise ValueError("Each reference reading needs a time and voltage")
-            t, v = map(float, row)
+            if len(row) != len(header):
+                raise ValueError("Reference readings must match their column header")
+            t, v, *negative = map(float, row)
+            if negative:
+                v -= negative[0]
             if not math.isfinite(t) or not math.isfinite(v) or (times and t <= times[-1]):
                 raise ValueError("Reference readings need finite values and strictly increasing timestamps")
             times.append(t)
@@ -53,7 +62,7 @@ def reference_trace(root, spec, board_id, project_nominal=None):
     span = max(volts)-min(volts)
     result = {
         "file": name, "sha256": digest, "point": point, "board_id": board_id, "instrument": instrument,
-        "bandwidth": bandwidth, "coupling": coupling, "nominal_v": nominal, "readings": len(times),
+        "bandwidth": bandwidth, "coupling": coupling, "columns": header, "nominal_v": nominal, "readings": len(times),
         "start_s": times[0], "end_s": times[-1], "duration_s": times[-1]-times[0],
         "interval_s": {"min": min(intervals), "median": median(intervals), "max": max(intervals)},
         "ac_rms_v": rms, "peak_to_peak_v": span, "ac_rms_ppm": rms/nominal*1e6,
@@ -67,4 +76,4 @@ def reference_trace(root, spec, board_id, project_nominal=None):
         raise ValueError("Reference statistics exceed the numeric range")
     if "original" in spec:
         result["original"] = original_source(root, spec["original"])
-    return result
+    return result, times, volts

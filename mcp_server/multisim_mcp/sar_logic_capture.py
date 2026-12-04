@@ -92,7 +92,7 @@ def _frames(events, file, rate):
         raise LogicCaptureError(file, "partial_end", index, stamp, f"Capture ended with CS low after {edges} falling edges")
 
 
-def read_logic_capture(path, spec, rate, start, count):
+def read_logic_capture(path, spec, rate, start, count, *, times=None):
     digest = hashlib.sha256()
     names = probe_names(spec)
     reader = vcd_events if spec["format"] == "ad7866_vcd" else csv_events
@@ -121,6 +121,8 @@ def read_logic_capture(path, spec, rate, start, count):
                 if i >= start and (count is None or i < start + count):
                     if selected_first is None:
                         selected_first = stamp
+                    if times is not None:
+                        times.append(stamp / FS)
                     selected_last = stamp
                     a.append(left)
                     b.append(right)

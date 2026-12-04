@@ -26,6 +26,7 @@ def register_parser(subparsers):
     bench = commands.add_parser("bench", help="import same-frame AD7866 captures and compare with a simulated board")
     bench.add_argument("manifest", type=Path, help="capture manifest JSON")
     bench.add_argument("--simulation", required=True, type=Path, help="generated simultaneous SAR project directory")
+    bench.add_argument("--include-aligned-frames", action="store_true", help="include each ADC frame and its reference voltage (schema 2)")
     bench.add_argument("--output", type=Path, help="new JSON report file")
     bench.add_argument("--require-pass", action="store_true", help="require a guarded physical-board timing pass")
     bench.add_argument("--json", dest="json_command", action="store_true", help="emit structured JSON")
@@ -51,6 +52,29 @@ def _quality_summary(quality):
     return lines
 
 
+def _reference_bench_summary(run):
+    mode = run["reference_source"]
+    lines = []
+    timing = run["timing_1khz"]
+    if timing["absolute_interval_ns"] is not None:
+        lo, hi = timing["absolute_interval_ns"]
+        lines.append(f"{mode} 1 kHz |B-A| [{lo:.3g}, {hi:.3g}] ns, limit {timing['limit_ns']:g} ns, "
+                     f"interval {timing['interval_verdict']}, board {timing['board_verdict']}")
+    for freq, directions in run["crosstalk"].items():
+        for name, row in directions.items():
+            if row["status"] == "resolved":
+                observed = f"{row['measured_db']:.2f} dB"
+            elif row["status"] == "upper_bound":
+                observed = f"<= {row['upper_bound_db']:.2f} dB"
+            else:
+                observed = row["status"]
+            engines = row["solvers"]
+            lines.append(f"{mode} {freq} Hz {name} {observed}, "
+                         f"ngspice {engines['ngspice']['combined_db']:.2f} dB, "
+                         f"LTspice {engines['ltspice']['combined_db']:.2f} dB (combined model)")
+    return lines
+
+
 def run(args, json_output):
     try:
         if args.board_action == "design":
@@ -68,15 +92,20 @@ def run(args, json_output):
         elif args.board_action == "bench":
             from .sar_bench import analyze_sar_bench
 
-            report = analyze_sar_bench(args.manifest, args.simulation, args.output)
+            report = analyze_sar_bench(args.manifest, args.simulation, args.output, include_aligned_frames=args.include_aligned_frames)
             verdict = report["timing_1khz"]["board_verdict"]
             quality = report.get("signal_quality")
             quality_only = quality is not None and not report["crosstalk"]
             passed = verdict == "pass" or (not args.require_pass and (quality_only or verdict == "not_measured"))
             summary = f"1 kHz board timing {verdict}"
+            if "configurations" in report:
+                summary += " (" + ", ".join(f"{k}={v}" for k, v in report["timing_1khz"]["by_configuration"].items()) + ")"
             if quality:
                 lines = [] if quality_only and not args.require_pass else [summary]
                 summary = "\n".join([*lines, *_quality_summary(quality)])
+            if report["schema_version"] == 2 and not json_output:
+                runs = report["configurations"].values() if "configurations" in report else [report]
+                summary = "\n".join([summary, *(line for run in runs for line in _reference_bench_summary(run))])
         else:
             from .board_revisions import compare_boards
 

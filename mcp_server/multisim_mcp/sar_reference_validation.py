@@ -87,7 +87,7 @@ def settling_us(time, wave, start, end, target):
     return (t + (t1-t)*(edge-y)/(y1-y) - start)*1e6
 
 
-def _measure(case, data, parts):
+def measure_case(case, data, parts):
     ref = parts["U2"].nets[1]
     if case == "load":
         t,y = _vectors(data, ref)
@@ -141,14 +141,13 @@ def _measure(case, data, parts):
             "both_positive_input_ma": upper_current*1000, "bleed_ma": float(bleed)*1000}
 
 
-def _shared_coupling(output, parts, engine):
+def shared_coupling(sweeps, reference_node):
     """Linearize the quiet code Vin/Vref with a programmable reference-current sensitivity."""
-    raw = "ngspice.raw" if engine == "ngspice" else "case.raw"
     def phasors(case, node):
-        trace = parse_raw(str(output/case/raw))
+        trace = sweeps[case]
         i = [s.casefold() for s in trace["columns"]].index(f"v({node})")
         return [complex(re[i], im[i]) for re,im in zip(trace["real_rows"], trace["imaginary_rows"], strict=True)]
-    ripple = phasors("ref-ac", parts["U2"].nets[1])
+    ripple = phasors("ref-ac", reference_node)
     result = {}
     for name, direct, victim in (("a-to-b","ha","hb"), ("b-to-a","hb","ha")):
         drive, quiet = phasors(name, direct), phasors(name, victim)
@@ -203,6 +202,7 @@ def compare_native(xml, expected, model, output, assembly):
     tolerances = {"1khz_ohm":.01, "10khz_ohm":.01, "baseline_v":1e-5, "droop_mv":.05, "overshoot_mv":.05, "load_settle_us":.3, "release_settle_us":.3,
                   "a_us":1., "b_us":1., "1khz_db":.2, "10khz_db":.2, "j4_transfer_v_per_v":1e-4,
                   "low_clamp_v":.003, "high_clamp_v":.003, "both_positive_input_ma":.01, "bleed_ma":.001}
+    sweeps = {"ngspice": {}, "ltspice": {}}
     for name, lines in _decks(parts, model, assembly):
         work = output/name
         work.mkdir()
@@ -212,15 +212,18 @@ def compare_native(xml, expected, model, output, assembly):
                                  "-o","ngspice.log",deck.name],cwd=work, capture_output=True,timeout=120)
         if native.returncode:
             raise ValueError(f"ngspice {name}: " + (work/"ngspice.log").read_text(errors="replace")[-1000:])
-        first = _measure(name, parse_raw(str(work/"ngspice.raw")), parts)
-        report["versions"]["ltspice"], trace = run_native(lt, deck, 120)
-        second = _measure(name, trace, parts)
+        ng_trace = parse_raw(str(work/"ngspice.raw"))
+        first = measure_case(name, ng_trace, parts)
+        report["versions"]["ltspice"], lt_trace = run_native(lt, deck, 120)
+        second = measure_case(name, lt_trace, parts)
+        if name in ("a-to-b", "b-to-a", "ref-ac"):
+            sweeps["ngspice"][name], sweeps["ltspice"][name] = ng_trace, lt_trace
         for key in first:
             if abs(first[key]-second[key]) > tolerances[key]:
                 raise ValueError(f"{name} {key}: solver disagreement {first[key]} vs {second[key]}")
         report["cases"][name] = {"ngspice":first, "ltspice":second, "deck_sha256":sha256(deck),
                                  "raw_sha256":{"ngspice":sha256(work/"ngspice.raw"), "ltspice":sha256(work/"case.raw")}}
-    shared = {engine: _shared_coupling(output, parts, engine) for engine in ("ngspice","ltspice")}
+    shared = {engine: shared_coupling(traces, parts["U2"].nets[1]) for engine, traces in sweeps.items()}
     for lane, levels in shared["ngspice"].items():
         for freq, metrics in levels.items():
             if any(abs(value-shared["ltspice"][lane][freq][k]) > .2 for k,value in metrics.items()):

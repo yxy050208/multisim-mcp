@@ -15,7 +15,7 @@ from .sar_reference_trace import reference_trace
 from .sar_signal_quality import dc_noise, sine_quality
 
 
-def _simulation_reference(root):
+def _simulation_reference(root, dual=False):
     report, report_hash = read_json(root/"board-report.json")
     measurements, measurements_hash = read_json(root/"analog"/"measurements.json")
     info = report["verification"]
@@ -55,18 +55,24 @@ def _simulation_reference(root):
             drive, victim = matches[0]
             if not math.isclose(20*math.log10(victim/drive), paths[lane][str(hz)], abs_tol=1e-6):
                 raise ValueError("Reported coupling disagrees with the native waveform")
-    return {**reference, "board_sha256": pcb_hash, "netlist_sha256": netlist_hash, "board_report_sha256": report_hash,
+    result = {**reference, "board_sha256": pcb_hash, "netlist_sha256": netlist_hash, "board_report_sha256": report_hash,
             "assembly_sha256": assembly_hash, "assembly_board_id": assembly.get("board_id"),
             "measurements_sha256": measurements_hash, "model_sha256": TI_MODEL_SHA256,
             "engine": measurements["engine"], "kicad_version": info["kicad_version"],
             "temperature_c": measurements["temperature_c"], "reference_v": measurements["external_reference_v"],
             "nominal_pairs_per_second": measurements["pairs_per_second"], "coupling_pf": 2, "coupling_db": paths,
             "selected_filter_bound_1khz_ns": measurements["input_filter"]["loaded_phase_bound_ns"]["1000"]}
+    if dual:
+        from .sar_bench_model import dual_solver_reference
+        if not reference:
+            raise ValueError("Synchronized retests require the protected board with a declared reference source")
+        result["dual_solver"] = dual_solver_reference(root, report, result)
+    return result
 
 
-def simulation_reference(root):
+def simulation_reference(root, dual=False):
     try:
-        return _simulation_reference(root)
+        return _simulation_reference(root, dual)
     except (KeyError, TypeError, AttributeError, IndexError) as exc:
         raise ValueError("Incomplete or invalid native simulation evidence") from exc
 
@@ -108,7 +114,7 @@ def time_difference(group, source, rate, cal):
             "code_bound_used_ns": code_bound, "absolute_interval_ns": [lo,hi]}
 
 
-def read_groups(root, manifest, source, reference_v):
+def read_groups(root, manifest, source, reference_v, timelines=None):
     captures = manifest.get("captures", [])
     if not isinstance(captures, list) or (not captures and not manifest.get("reference_traces")):
         raise ValueError("Supply paired captures or independent voltage reference traces")
@@ -121,8 +127,8 @@ def read_groups(root, manifest, source, reference_v):
         rate = finite(spec.get("sample_rate_hz", manifest.get("sample_rate_hz")), "sample_rate_hz")
         if rate <= 0:
             raise ValueError("sample_rate_hz must be positive")
-        hz = None if role == "dc_noise" else finite(spec.get("frequency_hz", 1000), "frequency_hz")
-        standalone = role in ("sine", "dc_noise")
+        hz = None if role in ("dc_noise", "alignment") else finite(spec.get("frequency_hz", 1000), "frequency_hz")
+        standalone = role in ("sine", "dc_noise") or (role == "alignment" and timelines is not None)
         if role not in ("common", "common_swapped", "drive_a", "drive_b", "quiet") and not standalone:
             raise ValueError(f"Unknown capture role {role}")
         extra = spec.get("quality", False)
@@ -139,7 +145,7 @@ def read_groups(root, manifest, source, reference_v):
                 raise ValueError(f"Duplicate {role} capture at {hz} Hz")
         if hz is not None and (hz <= 0 or rate <= 2*hz):
             raise ValueError("Capture tone must be positive and strictly below Nyquist")
-        cap = read_capture(root, spec, rate)
+        cap = read_capture(root, spec, rate, synchronized=timelines is not None)
         info = cap.info
         if source == "project_board" and info["format"] == "pcm16_wav":
             raise ValueError("Use original AD7866 words or 12-bit payloads for project board evidence")
@@ -150,10 +156,14 @@ def read_groups(root, manifest, source, reference_v):
         if any(start < end and begin < stop for begin,end in entry):
             raise ValueError("Overlapping frames reused for different stimulus conditions")
         entry.append((start,stop))
+        if timelines is not None:
+            info["reference_alignment"] = timelines.bind(cap, spec)
+            if source == "synthetic" and role.startswith("common"):
+                info["identical_lane_codes"] = cap.a == cap.b
         inputs.append(dict(info, role=role, frequency_hz=hz))
         if not standalone:
             group[role] = fit_capture(cap, hz, role)
-        if standalone or extra:
+        if (standalone and role != "alignment") or extra:
             if role in ("dc_noise", "quiet"):
                 volts_per_count = reference_v/4096 if reference_v is not None else None
                 measurement = dc_noise(cap, volts_per_count)
@@ -163,14 +173,15 @@ def read_groups(root, manifest, source, reference_v):
     return groups, rates, inputs, quality
 
 
-def analyze_sar_bench(manifest_path, simulation_dir, output_path=None, *, reference_source=None):
-    path = Path(manifest_path).resolve()
-    manifest, manifest_hash = read_json(path)
+def _analyze_run(path, manifest, manifest_hash, simulation_dir, reference_source, include_aligned_frames):
+    version = manifest.get("schema_version")
     source = manifest.get("evidence_kind")
-    if manifest.get("schema_version") != 1 or source not in ("project_board","public_capture","synthetic"):
-        raise ValueError("Expected bench schema 1 and a declared evidence_kind")
+    if type(version) is not int or version not in (1, 2) or source not in ("project_board","public_capture","synthetic"):
+        raise ValueError("Expected bench schema 1 or 2 and a declared evidence_kind")
     identity = {k: field_text(manifest, k) for k in ("board_id","source","instrument")}
-    model = simulation_reference(Path(simulation_dir))
+    model = simulation_reference(Path(simulation_dir), dual=version == 2)
+    if version == 2 and field_text(manifest, "reference_source") != model["reference_source"]:
+        raise ValueError("Manifest reference source disagrees with the simulated JP1 assembly")
     if reference_source and model.get("reference_source") != reference_source:
         raise ValueError("Requested reference source disagrees with the simulated board assembly")
     if source == "project_board":
@@ -189,18 +200,34 @@ def analyze_sar_bench(manifest_path, simulation_dir, output_path=None, *, refere
             raise ValueError("Physical acquisition requires a positive residual fixture bound")
         if "code_bias_bound_ns" in cal:
             field_text(cal,"code_bias_reference")
-            if finite(cal["code_bias_bound_ns"],"code_bias_bound_ns") <= 0:
+            code_bound = finite(cal["code_bias_bound_ns"],"code_bias_bound_ns")
+            if code_bound < 0 or (code_bound == 0 and (version != 2 or source != "synthetic")):
                 raise ValueError("Provide a positive independently calibrated code bias bound")
     trace_specs = manifest.get("reference_traces", [])
     if not isinstance(trace_specs, list):
         raise ValueError("reference_traces must be a list")
-    references = [reference_trace(path.parent, record, identity["board_id"],
-                                  model["reference_v"] if source == "project_board" else None)
-                  for record in trace_specs]
-    if len({row["sha256"] for row in references}) != len(references):
-        raise ValueError("A reference trace was reused for multiple measurement conditions")
-    groups, rates, inputs, quality = read_groups(path.parent, manifest, source, identity.get("reference_v"))
+    nominal = model["reference_v"] if source == "project_board" else None
+    references, timelines = [], None
+    if version == 2:
+        from .sar_bench_timeline import ReferenceTimelines
+        timelines = ReferenceTimelines(path.parent, trace_specs, identity["board_id"], model["reference_source"],
+                                       source, nominal, include_aligned_frames)
+    else:
+        references = [reference_trace(path.parent, record, identity["board_id"], nominal) for record in trace_specs]
+        if len({row["sha256"] for row in references}) != len(references):
+            raise ValueError("A reference trace was reused for multiple measurement conditions")
+    groups, rates, inputs, quality = read_groups(path.parent, manifest, source, identity.get("reference_v"), timelines)
+    if timelines is not None:
+        references = timelines.summaries()
+    if cal is not None and cal.get("code_bias_bound_ns") == 0:
+        common = [cap for cap in inputs if cap["role"].startswith("common")]
+        if len(common) != 2 or not all(cap.get("identical_lane_codes") for cap in common):
+            raise ValueError("Zero digital code bias requires identical lanes in both common captures")
     timing = time_difference(groups.get(1000,{}), source, rates.get(1000), cal)
+    if version == 2 and source == "project_board":
+        common = [cap for cap in inputs if cap["role"].startswith("common")]
+        if any(not cap["reference_alignment"]["within_reference_spec"] for cap in common):
+            timing.update(board_verdict="inconclusive", reason="common_capture_reference_outside_spec")
     crosstalk = {}
     for hz, group in sorted(groups.items()):
         at_hz = {}
@@ -217,19 +244,43 @@ def analyze_sar_bench(manifest_path, simulation_dir, output_path=None, *, refere
                 row["comparison"] = "missing_drive"
             elif any(abs(block.hz/hz-1) > .001 for block in group[role]):
                 row.update(comparison="off_frequency", measured_minus_simulated_db=None)
-            elif not (math.isclose(identity["reference_v"], model["reference_v"]) and
-                      math.isclose(identity["temperature_c"], model["temperature_c"])):
+            elif version == 2 and any(not cap["reference_alignment"]["within_reference_spec"] for cap in inputs
+                                      if cap["frequency_hz"] == hz and cap["role"] in (role, "quiet")):
+                row["comparison"] = "observed_reference_outside_spec"
+            elif not (math.isclose(identity["reference_v"], model["reference_v"], rel_tol=.01 if version == 2 else 1e-9)
+                      and math.isclose(identity["temperature_c"], model["temperature_c"])):
                 row["comparison"] = "different_reference_or_temperature"
             else:
                 row["comparison"] = "board_and_fixture_vs_tracking_model"
+            if version == 2:
+                from .sar_bench_model import compare_direction
+                if row["comparison"] != "board_and_fixture_vs_tracking_model":
+                    row["measured_minus_simulated_db"] = None
+                compare_direction(row, model["dual_solver"], hz, direction)
         crosstalk[str(hz)] = at_hz
-    result = {"schema_version": 1, "evidence_kind": source, "identity": identity, "manifest_sha256": manifest_hash,
+    result = {"schema_version": version, "evidence_kind": source, "identity": identity, "manifest_sha256": manifest_hash,
               "captures": inputs, "calibration": cal, "simulation": model, "timing_1khz": timing, "crosstalk": crosstalk,
               "comparison_scope": "declared_board_and_fixture" if source == "project_board" else "pipeline_reference_only"}
+    if version == 2:
+        result["reference_source"] = model["reference_source"]
     if quality or references:
         scope = {"project_board": "board_and_fixture", "public_capture": "external_measurement",
                  "synthetic": "digital_control"}[source]
         result["signal_quality"] = {"scope": scope, "adc_captures": quality, "reference_traces": references}
+    return result
+
+
+def analyze_sar_bench(manifest_path, simulation_dir, output_path=None, *, reference_source=None, include_aligned_frames=False):
+    path = Path(manifest_path).resolve()
+    manifest, manifest_hash = read_json(path)
+    if "configurations" in manifest:
+        from .sar_bench_pair import analyze_pair
+        result = analyze_pair(path, manifest, manifest_hash, Path(simulation_dir), reference_source,
+                              include_aligned_frames, _analyze_run)
+    else:
+        if include_aligned_frames and manifest.get("schema_version") != 2:
+            raise ValueError("Per-frame reference export requires bench schema 2")
+        result = _analyze_run(path, manifest, manifest_hash, simulation_dir, reference_source, include_aligned_frames)
     if output_path is not None:
         dest = Path(output_path).resolve()
         dest.parent.mkdir(parents=True, exist_ok=True)
