@@ -41,6 +41,10 @@ Set `engine_version` to an exact installed release to pin execution. The executa
 
 The analog primitives above use passive pins by default. `lookup_component_mapping` returns ordered pin roles, physical pin numbers and datasheet links for the named parts. The exporter rejects unsupported models and instance parameters before publication.
 
+## Bridge amplifier and SPI ADC
+
+For the physical bridge frontend, use `kind="IC"` with `model="OPA4192ID"` (14 nodes) or `model="MCP3201-CI/SN"` (8 nodes). Supply nodes in ascending package-pin order. The project-local SOIC packages are `MultisimMCP:D0014A` and `MultisimMCP:SOIC8_SN`. The ADC library identifier uses an underscore in place of the slash. Its schematic value and BOM retain the manufacturer's full ordering code. Both packages were checked against the top-view pin tables and native PCB fabrication export on KiCad 9 and 10. [Routed bridge board and acquisition tests](../examples/sensor-bridge/sar-board/README.md)
+
 ## Shift registers, vector buses and PCB footprints
 
 Pass the [parallel shift-register example](../examples/kicad/shift-register-bus.json) as the `design` argument. For `kind="IC"` the 16 entries in `nodes` follow physical package pins 1 through 16. The exact manufacturer ordering code selects the symbol and package.

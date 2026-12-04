@@ -1,4 +1,4 @@
-"""Project-local TI land patterns, dimensioned in mm from the package drawings."""
+"""Project-local IC land patterns, dimensioned in mm from the package drawings."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,12 +14,16 @@ class LandPattern:
     pad_width: float
     body_width: float
     body_length: float
+    pin_count: int = 16
+    roundrect_ratio: float = 0.2
 
     def pads(self):
-        for number in range(1, 17):
-            left = number <= 8
-            row = number - 1 if left else 16 - number
-            yield str(number), ((-1 if left else 1) * self.row_spacing / 2, round((row - 3.5) * self.pitch, 4))
+        per_side = self.pin_count // 2
+        for number in range(1, self.pin_count + 1):
+            left = number <= per_side
+            row = number - 1 if left else self.pin_count - number
+            yield str(number), ((-1 if left else 1) * self.row_spacing / 2,
+                                round((row - (per_side - 1) / 2) * self.pitch, 4))
 
     def render(self):
         def rect(x, y, layer, width):
@@ -27,7 +31,7 @@ class LandPattern:
                     f' (stroke (width {width}) (type default)) (fill none) (layer "{layer}"))')
 
         bx, by = self.body_width / 2, self.body_length / 2
-        text_y = max(by, 3.5 * self.pitch + self.pad_width / 2) + 1.5
+        text_y = max(by, (self.pin_count // 2 - 1) * self.pitch / 2 + self.pad_width / 2) + 1.5
         lines = [f'(footprint "{self.name}" (version 20240108) (generator multisim_mcp) (layer "F.Cu") (attr smd)',
                  f'(fp_text reference "REF**" (at 0 {-text_y:g}) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))',
                  f'(fp_text value "{self.name}" (at 0 {text_y:g}) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))))',
@@ -41,7 +45,7 @@ class LandPattern:
                      ' (stroke (width 0.12) (type default)) (fill solid) (layer "F.SilkS"))')
         for number, (x, y) in self.pads():
             lines.append(f'(pad "{number}" smd roundrect (at {x:g} {y:g}) (size {self.pad_length} {self.pad_width})'
-                         ' (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio 0.2))')
+                         f' (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio {self.roundrect_ratio:g}))')
         return "\n".join([*lines, ")", ""])
 
     def verify_resaved(self, path: Path):
@@ -68,4 +72,7 @@ class LandPattern:
 PATTERNS = {
     "DW0016A": LandPattern("DW0016A", 1.27, 9.3, 2.0, 0.6, 7.5, 10.3),
     "DB0016A": LandPattern("DB0016A", 0.65, 7.0, 1.85, 0.45, 5.3, 6.2),
+    # TI drawing D0014A and Microchip drawing C04-2057-SN, respectively.
+    "D0014A": LandPattern("D0014A", 1.27, 5.4, 1.55, 0.60, 3.9, 8.65, 14, 0.05 / 0.60),
+    "SOIC8_SN": LandPattern("SOIC8_SN", 1.27, 5.4, 1.55, 0.60, 3.9, 4.9, 8),
 }

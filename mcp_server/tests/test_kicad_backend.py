@@ -20,6 +20,7 @@ from multisim_mcp.engineering_capabilities import lookup_component_mapping
 from multisim_mcp.kicad_backend import KiCadBackend, resolve_kicad_cli, verify_native_netlist
 from multisim_mcp.kicad_schematic import KiCadProject
 from multisim_mcp.kicad_footprints import PATTERNS
+from multisim_mcp.kicad_symbols import symbol_value
 from multisim_mcp.ngspice_backend import resolve_ngspice_executable
 from multisim_mcp.safety import validate_spice_netlist
 from multisim_mcp.conformance import load_ladder
@@ -50,6 +51,33 @@ def register_fixture(width=8):
 
 
 class KiCadContractTest(unittest.TestCase):
+    def test_bridge_part_numbers_pin_order_and_land_patterns(self):
+        parts = {
+            "OPA4192ID": ("OPA4192ID", "D0014A", "OUTA -INA +INA V+ +INB -INB OUTB OUTC -INC +INC V- +IND -IND OUTD"),
+            "MCP3201-CI/SN": ("MCP3201-CI_SN", "SOIC8_SN", "VREF IN+ IN- VSS ~{CS}/SHDN DOUT CLK VDD"),
+        }
+        for order_code, (symbol_id, footprint, roles) in parts.items():
+            signatures = roles.split()
+            numbers = [str(i) for i in range(1, len(signatures)+1)]
+            ic = CircuitComponent("U1", "IC", tuple("n"+n for n in numbers), model=order_code.lower())
+            symbol, value = symbol_value(ic)
+            self.assertEqual((symbol.name, value), (symbol_id, order_code))
+            self.assertIn(f'(property "Value" "{order_code}"', symbol.definition(embedded=False))
+            for version in ("9.0.9", "10.0.8"):
+                with self.subTest(part=order_code, version=version):
+                    [mapping] = lookup_component_mapping(order_code, "kicad", version)["mappings"]
+                    self.assertEqual(mapping["native_name"], "MultisimMCP:"+symbol_id)
+                    self.assertEqual(mapping["footprint"], "MultisimMCP:"+footprint)
+                    self.assertEqual(mapping["pin_signature"], signatures)
+                    self.assertEqual(mapping["pin_numbers"], numbers)
+            pattern = PATTERNS[footprint]
+            self.assertEqual(len(list(pattern.pads())), len(numbers))
+            self.assertEqual((pattern.row_spacing, pattern.pitch, pattern.pad_length, pattern.pad_width),
+                             (5.40, 1.27, 1.55, .60))
+            with self.assertRaisesRegex(ValueError, "no KiCad symbol"):
+                symbol_value(replace(ic, nodes=ic.nodes[:-1]))
+        self.assertEqual(lookup_component_mapping("MCP3201-CI/P", "kicad", "10.0.8")["mappings"], [])
+
     def test_register_part_lookup_and_bus_declarations(self):
         design = register_fixture()
         for part, package in (("SN74HC595DWR", "DW0016A"), ("SN74HC165DBR", "DB0016A")):

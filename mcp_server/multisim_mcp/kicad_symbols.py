@@ -48,6 +48,11 @@ class Symbol:
     datasheet: str = ""
     package: str = ""
     simulation_only: bool = False
+    order_code: str = ""
+
+    @property
+    def part_number(self) -> str:
+        return self.order_code or self.name
 
     @property
     def assembly_flags(self) -> str:
@@ -73,7 +78,7 @@ class Symbol:
             f'(symbol {quote(name)} {pin_display}'
             f' {self.assembly_flags}\n'
             f' (property "Reference" "{self.prefix}" (at 0 {ref_y} 0) {EFFECTS})\n'
-            f' (property "Value" {quote(self.name)} (at 0 {value_y} 0) {EFFECTS})\n'
+            f' (property "Value" {quote(self.part_number)} (at 0 {value_y} 0) {EFFECTS})\n'
             f' (property "Footprint" {quote(footprint)} (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))\n'
             f' (property "Datasheet" {quote(self.datasheet)} (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))\n'
             f' (symbol "{self.name}_1_1" {self.graphic}\n  ' + "\n  ".join(pins) + "))"
@@ -118,26 +123,38 @@ SYMBOLS = {
 }
 
 
-def _register(name, left, right, package, datasheet):
+def _packaged_ic(name, left, right, package, datasheet, order_code=""):
     pins = []
+    top = 2 * (max(len(left), len(right)) - 1)
     for x, side in ((-14, left), (14, right)):
         for row, (number, role, electrical) in enumerate(side):
-            pins.append(Pin(str(number), role, x, 14 - row * 4, electrical))
-    body = f"(rectangle (start -12.7 20.32) (end 12.7 -20.32) {STROKE} {NO_FILL})"
-    return Symbol(name, "U", tuple(sorted(pins, key=lambda p: int(p.number))), body, datasheet, package)
+            pins.append(Pin(str(number), role, x, top - row * 4, electrical))
+    body = f"(rectangle (start -12.7 {mm(top + 2)}) (end 12.7 {mm(-top - 2)}) {STROKE} {NO_FILL})"
+    return Symbol(name, "U", tuple(sorted(pins, key=lambda p: int(p.number))), body, datasheet, package,
+                  order_code=order_code)
 
 
 ICS = {
-    "SN74HC595DWR": _register("SN74HC595DWR",
+    "SN74HC595DWR": _packaged_ic("SN74HC595DWR",
         [(14, "SER", "input"), (11, "SRCLK", "input"), (12, "RCLK", "input"), (10, "~{SRCLR}", "input"),
          (13, "~{OE}", "input"), (9, "QH'", "output"), (16, "VCC", "power_in"), (8, "GND", "power_in")],
         [(n, "Q" + letter, "tri_state") for n, letter in zip((15, 1, 2, 3, 4, 5, 6, 7), "ABCDEFGH")],
         "DW0016A", "https://www.ti.com/lit/ds/symlink/sn74hc595.pdf"),
-    "SN74HC165DBR": _register("SN74HC165DBR",
+    "SN74HC165DBR": _packaged_ic("SN74HC165DBR",
         [(n, letter, "input") for n, letter in zip((11, 12, 13, 14, 3, 4, 5, 6), "ABCDEFGH")],
         [(1, "SH/~{LD}", "input"), (2, "CLK", "input"), (15, "CLK_INH", "input"), (10, "SER", "input"),
          (9, "QH", "output"), (7, "~{QH}", "output"), (16, "VCC", "power_in"), (8, "GND", "power_in")],
         "DB0016A", "https://www.ti.com/lit/ds/symlink/sn74hc165.pdf"),
+    "OPA4192ID": _packaged_ic("OPA4192ID",
+        [(3, "+INA", "input"), (2, "-INA", "input"), (5, "+INB", "input"), (6, "-INB", "input"),
+         (10, "+INC", "input"), (9, "-INC", "input"), (4, "V+", "power_in")],
+        [(1, "OUTA", "output"), (7, "OUTB", "output"), (8, "OUTC", "output"), (12, "+IND", "input"),
+         (13, "-IND", "input"), (14, "OUTD", "output"), (11, "V-", "power_in")],
+        "D0014A", "https://www.ti.com/lit/ds/symlink/opa4192.pdf"),
+    "MCP3201-CI/SN": _packaged_ic("MCP3201-CI_SN",
+        [(1, "VREF", "power_in"), (2, "IN+", "input"), (3, "IN-", "input"), (4, "VSS", "power_in")],
+        [(8, "VDD", "power_in"), (7, "CLK", "input"), (6, "DOUT", "tri_state"), (5, "~{CS}/SHDN", "input")],
+        "SOIC8_SN", "https://ww1.microchip.com/downloads/en/DeviceDoc/21290F.pdf", "MCP3201-CI/SN"),
 }
 _DC_SUPPLY = Symbol("DC_SUPPLY", "V", (Pin("1", "+", -6, electrical="power_out"),
                     Pin("2", "-", 6, electrical="power_out")), SYMBOLS["V"].graphic)
@@ -161,9 +178,9 @@ def symbol_value(component: CircuitComponent) -> tuple[Symbol, str]:
     if component.parameters:
         raise ValueError(f"{component.refdes}: KiCad symbol does not model instance parameters")
     if symbol.datasheet:
-        if (component.model or "").upper() != symbol.name or component.value is not None:
-            raise ValueError(f"{component.refdes}: supported {kind} schematic model is {symbol.name}")
-        return symbol, symbol.name
+        if (component.model or "").upper() != symbol.part_number or component.value is not None:
+            raise ValueError(f"{component.refdes}: supported {kind} schematic model is {symbol.part_number}")
+        return symbol, symbol.part_number
     value = component.value
     if kind in {"I", "V"} and value is None:
         value = re.sub(r"^DC\s+", "", component.model or "", flags=re.I)
