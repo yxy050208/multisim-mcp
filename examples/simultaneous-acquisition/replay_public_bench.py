@@ -1,5 +1,7 @@
 """Replay published stereo measurements or digital reference tracks against a SAR project."""
 import argparse
+import math
+import struct
 import hashlib
 import json
 from pathlib import Path
@@ -59,14 +61,17 @@ def hfs75(originals, stage):
     return manifest
 
 
-def lindos(originals, stage):
+def lindos(originals, stage, signal_quality=False):
     archive = (originals/"CD1wav-1.zip").resolve()
     if digest(archive) != ARCHIVE_SHA256:
         raise ValueError("The Lindos CD1 ZIP differs from the pinned original")
     src = {"file": str(archive), "sha256": ARCHIVE_SHA256, "url": ARCHIVE}
     captures = []
     with zipfile.ZipFile(archive) as cd:
-        for role, number in (("common",1), ("common_swapped",44), ("drive_a",59), ("drive_b",63), ("quiet",9)):
+        tracks = [("common",1), ("common_swapped",44), ("drive_a",59), ("drive_b",63), ("quiet",9)]
+        if signal_quality:
+            tracks.append(("sine",16))
+        for role, number in tracks:
             file = stage/f"Track No{number:02}.wav"
             file.write_bytes(cd.read(file.name))
             if role.startswith("common"):
@@ -85,7 +90,35 @@ def lindos(originals, stage):
                             "fixture_bound_ns": 0}, "captures": captures}
 
 
-def replay(originals, simulation, output, dataset="hfs75"):
+def verify_lindos_quality(report, stage):
+    # Exactly one second at 1 kHz permits a second method: the coherent DFT and Parseval.
+    with wave.open(str(stage/"Track No16.wav"), "rb") as stream:
+        rate = stream.getframerate()
+        stream.setpos(rate)
+        pairs = list(struct.iter_unpack("<hh", stream.readframes(rate)))
+    sine = next(m for m in report["signal_quality"]["adc_captures"] if m["role"] == "sine")
+    quiet = next(m for m in report["signal_quality"]["adc_captures"] if m["kind"] == "dc_noise")
+    for i, lane in enumerate("AB"):
+        idle = quiet["channels"][lane]
+        if abs(idle["ac_rms_counts"]-.5) > .015 or idle["peak_to_peak_counts"] != 2:
+            raise ValueError("Unexpected code distribution on the dithered silence track")
+        samples = [row[i] for row in pairs]
+        dc = math.fsum(samples)/rate
+        power = math.fsum((v-dc)**2 for v in samples)/rate
+        omega = math.tau*1000/rate
+        real = math.fsum(v*math.cos(omega*k) for k,v in enumerate(samples))/rate
+        imag = math.fsum(v*math.sin(omega*k) for k,v in enumerate(samples))/rate
+        fundamental = 2*(real*real+imag*imag)
+        error = power-fundamental
+        sinad = 10*math.log10(fundamental/error)
+        bits = math.log2(65536/math.sqrt(12*error))
+        channel = sine["channels"][lane]
+        if (channel["status"] != "measured" or abs(channel["amplitude_dbfs"]+1) > .02 or
+                abs(channel["sinad_db"]-sinad) > .01 or abs(channel["enob_bits"]-bits) > .002):
+            raise ValueError(f"Channel {lane} differs from the published level or coherent DFT")
+
+
+def replay(originals, simulation, output, dataset="hfs75", signal_quality=False):
     output = output.resolve()
     if output.exists():
         raise FileExistsError(output)
@@ -93,11 +126,23 @@ def replay(originals, simulation, output, dataset="hfs75"):
     with TemporaryDirectory(dir=output.parent) as work:
         stage = Path(work)/"replay"
         stage.mkdir()
-        manifest = {"hfs75": hfs75, "lindos": lindos}[dataset](originals, stage)
+        if dataset == "xdevs":
+            from xdevs_reference import xdevs, verify_xdevs
+            manifest = xdevs(originals, stage)
+        elif dataset == "lindos":
+            manifest = lindos(originals, stage, signal_quality)
+        elif dataset == "hfs75":
+            manifest = hfs75(originals, stage)
+        else:
+            raise ValueError(f"Unknown public dataset {dataset}")
+        if signal_quality:
+            for capture in manifest["captures"]:
+                if capture["role"] in ("common", "quiet"):
+                    capture["quality"] = True
         save_json(stage/"manifest.json", manifest)
         report = analyze_sar_bench(stage/"manifest.json", simulation, stage/"bench-report.json")
         timing = report["timing_1khz"]
-        rows = report["crosstalk"]["1000"]
+        rows = report["crosstalk"].get("1000", {})
         if timing["board_verdict"] != "not_measured":
             raise ValueError("External source was treated as board evidence")
         if dataset == "hfs75":
@@ -105,11 +150,20 @@ def replay(originals, simulation, output, dataset="hfs75"):
                 row = rows[direction]
                 if row["status"] != "resolved" or abs(row["measured_db"]-published) > 1.5:
                     raise ValueError(f"{direction} differs from the author's approximate channel separation")
+            if signal_quality:
+                common = next(m for m in report["signal_quality"]["adc_captures"] if m["role"] == "common")
+                if any(row["status"] != "unstable_tone" or row["enob_bits"] is not None
+                       for row in common["channels"].values()):
+                    raise ValueError("Frequency drift in the mechanical recording was missed")
             if timing["within_1hz_of_1khz"]:
                 raise ValueError("Unexpected HFS75 common-tone frequency")
+        elif dataset == "xdevs":
+            verify_xdevs(report)
         elif (timing["interval_verdict"] != "pass" or abs(timing["b_minus_a_ns"]) > 1e-6
               or any(row["status"] != "upper_bound" for row in rows.values())):
             raise ValueError("Digital reference failed its known timing or isolation controls")
+        if signal_quality and dataset == "lindos":
+            verify_lindos_quality(report, stage)
         stage.rename(output)
     return report
 
@@ -119,7 +173,8 @@ if __name__ == "__main__":
     parser.add_argument("originals", type=Path, help="directory containing the original public archive or FLAC files")
     parser.add_argument("simulation", type=Path, help="generated simultaneous SAR project with analog/measurements.json")
     parser.add_argument("output", type=Path, help="new local replay directory")
-    parser.add_argument("--dataset", choices=("hfs75","lindos"), default="hfs75")
+    parser.add_argument("--dataset", choices=("hfs75", "lindos", "xdevs"), default="hfs75")
+    parser.add_argument("--signal-quality", action="store_true", help="also analyze sine and idle stereo codes")
     args = parser.parse_args()
-    result = replay(args.originals, args.simulation, args.output, args.dataset)
-    print(json.dumps({"timing_1khz": result["timing_1khz"], "crosstalk": result["crosstalk"]}, indent=2))
+    result = replay(args.originals, args.simulation, args.output, args.dataset, args.signal_quality)
+    print(json.dumps({k: result[k] for k in ("timing_1khz", "crosstalk", "signal_quality") if k in result}, indent=2))

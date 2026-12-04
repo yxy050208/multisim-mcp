@@ -11,6 +11,8 @@ from .dual_acquisition import PAIR_RATE_HZ
 from .sar_bench_capture import field_text, finite, read_capture, read_json
 from .sar_bench_signal import coupling, fit_capture, phase_run
 from .sar_filter_matching import PHASE_LIMIT_NS
+from .sar_reference_trace import reference_trace
+from .sar_signal_quality import dc_noise, sine_quality
 
 
 def _simulation_reference(root):
@@ -99,29 +101,37 @@ def time_difference(group, source, rate, cal):
             "code_bound_used_ns": code_bound, "absolute_interval_ns": [lo,hi]}
 
 
-def read_groups(root, manifest, source):
-    captures = manifest.get("captures")
-    if not isinstance(captures, list) or not captures:
-        raise ValueError("Supply a list of paired captures")
+def read_groups(root, manifest, source, reference_v):
+    captures = manifest.get("captures", [])
+    if not isinstance(captures, list) or (not captures and not manifest.get("reference_traces")):
+        raise ValueError("Supply paired captures or independent voltage reference traces")
     groups, rates, inputs, windows = {}, {}, [], {}
+    quality = []
     for spec in captures:
         if not isinstance(spec, dict):
             raise ValueError("Each capture must be an object")
         role = field_text(spec, "role")
-        hz = finite(spec.get("frequency_hz", 1000), "frequency_hz")
         rate = finite(spec.get("sample_rate_hz", manifest.get("sample_rate_hz")), "sample_rate_hz")
-        if hz not in (1000,10000) or (role.startswith("common") and hz != 1000):
-            raise ValueError("Use 1 kHz for skew and 1 or 10 kHz for crosstalk")
-        if role not in ("common","common_swapped","drive_a","drive_b","quiet"):
+        if rate <= 0:
+            raise ValueError("sample_rate_hz must be positive")
+        hz = None if role == "dc_noise" else finite(spec.get("frequency_hz", 1000), "frequency_hz")
+        standalone = role in ("sine", "dc_noise")
+        if role not in ("common", "common_swapped", "drive_a", "drive_b", "quiet") and not standalone:
             raise ValueError(f"Unknown capture role {role}")
-        if rate <= 2*hz:
-            raise ValueError("Capture tone must be strictly below Nyquist")
-        hz = int(hz)
-        if rates.setdefault(hz, rate) != rate:
-            raise ValueError("Use the same paired sample rate for captures at a given frequency")
-        group = groups.setdefault(hz, {})
-        if role in group:
-            raise ValueError(f"Duplicate {role} capture at {hz} Hz")
+        extra = spec.get("quality", False)
+        if type(extra) is not bool or (extra and role not in ("common", "common_swapped", "quiet")):
+            raise ValueError("Use quality=true with common, common_swapped or quiet")
+        if not standalone:
+            if hz not in (1000, 10000) or (role.startswith("common") and hz != 1000):
+                raise ValueError("Use 1 kHz for skew and 1 or 10 kHz for crosstalk")
+            hz = int(hz)
+            if rates.setdefault(hz, rate) != rate:
+                raise ValueError("Use the same paired sample rate for captures at a given frequency")
+            group = groups.setdefault(hz, {})
+            if role in group:
+                raise ValueError(f"Duplicate {role} capture at {hz} Hz")
+        if hz is not None and (hz <= 0 or rate <= 2*hz):
+            raise ValueError("Capture tone must be positive and strictly below Nyquist")
         cap = read_capture(root, spec, rate)
         info = cap.info
         if source == "project_board" and info["format"] == "pcm16_wav":
@@ -134,8 +144,16 @@ def read_groups(root, manifest, source):
             raise ValueError("Overlapping frames reused for different stimulus conditions")
         entry.append((start,stop))
         inputs.append(dict(info, role=role, frequency_hz=hz))
-        group[role] = fit_capture(cap, hz, role)
-    return groups, rates, inputs
+        if not standalone:
+            group[role] = fit_capture(cap, hz, role)
+        if standalone or extra:
+            if role in ("dc_noise", "quiet"):
+                volts_per_count = reference_v/4096 if reference_v is not None else None
+                measurement = dc_noise(cap, volts_per_count)
+            else:
+                measurement = sine_quality(cap, hz)
+            quality.append({"capture_index": len(inputs)-1, "role": role, **measurement})
+    return groups, rates, inputs, quality
 
 
 def analyze_sar_bench(manifest_path, simulation_dir, output_path=None):
@@ -164,7 +182,15 @@ def analyze_sar_bench(manifest_path, simulation_dir, output_path=None):
             field_text(cal,"code_bias_reference")
             if finite(cal["code_bias_bound_ns"],"code_bias_bound_ns") <= 0:
                 raise ValueError("Provide a positive independently calibrated code bias bound")
-    groups, rates, inputs = read_groups(path.parent, manifest, source)
+    trace_specs = manifest.get("reference_traces", [])
+    if not isinstance(trace_specs, list):
+        raise ValueError("reference_traces must be a list")
+    references = [reference_trace(path.parent, record, identity["board_id"],
+                                  model["reference_v"] if source == "project_board" else None)
+                  for record in trace_specs]
+    if len({row["sha256"] for row in references}) != len(references):
+        raise ValueError("A reference trace was reused for multiple measurement conditions")
+    groups, rates, inputs, quality = read_groups(path.parent, manifest, source, identity.get("reference_v"))
     timing = time_difference(groups.get(1000,{}), source, rates.get(1000), cal)
     crosstalk = {}
     for hz, group in sorted(groups.items()):
@@ -191,6 +217,10 @@ def analyze_sar_bench(manifest_path, simulation_dir, output_path=None):
     result = {"schema_version": 1, "evidence_kind": source, "identity": identity, "manifest_sha256": manifest_hash,
               "captures": inputs, "calibration": cal, "simulation": model, "timing_1khz": timing, "crosstalk": crosstalk,
               "comparison_scope": "declared_board_and_fixture" if source == "project_board" else "pipeline_reference_only"}
+    if quality or references:
+        scope = {"project_board": "board_and_fixture", "public_capture": "external_measurement",
+                 "synthetic": "digital_control"}[source]
+        result["signal_quality"] = {"scope": scope, "adc_captures": quality, "reference_traces": references}
     if output_path is not None:
         dest = Path(output_path).resolve()
         dest.parent.mkdir(parents=True, exist_ok=True)

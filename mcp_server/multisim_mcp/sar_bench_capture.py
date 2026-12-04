@@ -134,13 +134,16 @@ def read_capture(root, spec, rate):
         struct.pack_into("<hh", pcm, 4*i, left, right)
     info["paired_counts_sha256"] = hashlib.sha256(pcm).hexdigest()
     if "original" in spec:
-        original = spec["original"]
-        if not isinstance(original, dict):
-            raise ValueError("Original source must describe its file, URL and SHA-256")
-        source = field_text(original, "file")
-        url = field_text(original, "url")
-        pinned = hashlib.sha256((root/source).read_bytes()).hexdigest()
-        if pinned != original.get("sha256"):
-            raise ValueError("Original source SHA-256 mismatch")
-        info["original"] = {"file": source, "url": url, "sha256": pinned}
+        info["original"] = original_source(root, spec["original"])
     return Capture(a, b, rate, info)
+
+
+def original_source(root, original):
+    if not isinstance(original, dict):
+        raise ValueError("Original source must describe its file, URL and SHA-256")
+    name = field_text(original, "file")
+    url = field_text(original, "url")
+    sha = hashlib.sha256((root/name).read_bytes()).hexdigest()
+    if sha != original.get("sha256"):
+        raise ValueError("Original source SHA-256 mismatch")
+    return {"file": name, "url": url, "sha256": sha}

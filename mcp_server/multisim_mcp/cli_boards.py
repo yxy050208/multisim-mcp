@@ -33,6 +33,23 @@ def register_parser(subparsers):
         command.add_argument("--json", dest="json_command", action="store_true", help="emit structured JSON")
 
 
+def _quality_summary(quality):
+    lines = []
+    for capture in quality["adc_captures"]:
+        for lane, row in capture["channels"].items():
+            label = f"{capture['role']} {lane}"
+            if capture["kind"] == "dc_noise":
+                lines.append(f"{label} RMS {row['ac_rms_counts']:.4g} counts, {row['peak_to_peak_counts']} counts peak to peak")
+            elif row["enob_bits"] is not None:
+                lines.append(f"{label} SINAD {row['sinad_db']:.2f} dB, ENOB {row['enob_bits']:.3f} bits")
+            else:
+                lines.append(f"{label} ENOB unavailable ({row['status']})")
+    for row in quality["reference_traces"]:
+        lines.append(f"{row['point']} ({row['coupling'].upper()}) AC RMS {row['ac_rms_v']:.5g} V, "
+                     f"{row['peak_to_peak_v']:.5g} V peak to peak")
+    return lines
+
+
 def run(args, json_output):
     try:
         if args.board_action == "design":
@@ -52,8 +69,13 @@ def run(args, json_output):
 
             report = analyze_sar_bench(args.manifest, args.simulation, args.output)
             verdict = report["timing_1khz"]["board_verdict"]
-            passed = verdict == "pass" or (verdict == "not_measured" and not args.require_pass)
+            quality = report.get("signal_quality")
+            quality_only = quality is not None and not report["crosstalk"]
+            passed = verdict == "pass" or (not args.require_pass and (quality_only or verdict == "not_measured"))
             summary = f"1 kHz board timing {verdict}"
+            if quality:
+                lines = [] if quality_only and not args.require_pass else [summary]
+                summary = "\n".join([*lines, *_quality_summary(quality)])
         else:
             from .board_revisions import compare_boards
 
