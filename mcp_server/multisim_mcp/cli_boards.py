@@ -24,6 +24,7 @@ def register_parser(subparsers):
     compare.add_argument("--output", required=True)
     compare.add_argument("--contract", type=Path, help="JSON file with components and/or pins to assert")
     compare.add_argument("--review", type=Path, help="compare rule findings and simulation with a review JSON file")
+    compare.add_argument("--fail-on-change", action="store_true", help="exit 1 for detected changes in the review")
     bench = commands.add_parser("bench", help="import same-frame AD7866 captures and compare with a simulated board")
     bench.add_argument("manifest", type=Path, help="capture manifest JSON")
     bench.add_argument("--simulation", required=True, type=Path, help="generated simultaneous SAR project directory")
@@ -140,6 +141,8 @@ def run(args, json_output):
                 from .revision_review import load_review
 
                 review = load_review(args.review)
+            if args.fail_on_change and review is None:
+                raise ValueError("--fail-on-change requires --review")
             report = compare_boards(args.baseline, args.candidate, args.output, contract, args.engine_version, review=review)
             passed = report["contract_passed"] is not False
             summary = ("BOM changes: {0}, added: {1}, removed: {2}, pin changes: {3}".format(
@@ -148,8 +151,10 @@ def run(args, json_output):
                 summary += f", contract: {'passed' if passed else 'failed'}"
             if review is not None:
                 checks = report["review"]
-                summary += "\n" + ", ".join(f"{name}: {checks[name]['status']}" for name in ("erc", "drc", "simulation"))
-                passed = passed and checks["complete"]
+                summary += f"\nReview {checks['outcome']}. Changed domains: {', '.join(checks['changed_domains']) or 'none'}"
+                if checks["unassessed_domains"]:
+                    summary += ". Missing evidence: " + ", ".join(checks["unassessed_domains"])
+                passed = passed and checks["complete"] and (not args.fail_on_change or not checks["changed_domains"])
     except (OSError, ValueError, KeyError, ParseError, RuntimeError, subprocess.SubprocessError) as exc:
         if json_output:
             error = _cli_error("board", exc)

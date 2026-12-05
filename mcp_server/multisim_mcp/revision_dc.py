@@ -23,6 +23,8 @@ def resistance(value):
     if match and (match[1] or match[3]):
         scale = {"r": 1, "R": 1, "k": 1e3, "K": 1e3, "M": 1e6, "m": 1e-3}[match[2]]
         result = float((match[1] or "0") + "." + (match[3] or "0")) * scale
+    elif re.fullmatch(r"(?:\d+(?:\.\d*)?|\.\d+)M", text):
+        result = float(text[:-1]) * 1e6
     else:
         result = float(parse_spice_scalar(text))
     if not math.isfinite(result) or result <= 0:
@@ -37,7 +39,8 @@ def dc_operating_point(board, fixture):
     refs, ground, rails, loads, probe = (fixture[k] for k in ("resistors", "ground", "rails_v", "loads_ohm", "probe_net"))
     if (not isinstance(refs, list) or not refs or not all(isinstance(r, str) and r for r in refs)
             or len(set(refs)) != len(refs) or not isinstance(ground, str) or not isinstance(probe, str)
-            or not isinstance(rails, dict) or not rails or not isinstance(loads, dict)):
+            or not isinstance(rails, dict) or not rails or not isinstance(loads, dict)
+            or not all(isinstance(name, str) for name in (*rails, *loads))):
         raise ValueError("Supply distinct two-pin resistor references, ground, rails, loads and probe net")
     board_nets = set(board.pins.values()) - {None}
     named = {ground, probe, *rails, *loads}

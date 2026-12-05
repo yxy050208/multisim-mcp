@@ -25,7 +25,7 @@ def stage_project(pcb, dest):
         hashes[rel.as_posix()] = digest(dest/rel)
 
     def dependency(value, directory):
-        value = value.replace("\u0024{KIPRJMOD}", str(root))
+        value = value.replace("${KIPRJMOD}", str(root))
         return directory/value
 
     copy(pcb)
@@ -50,6 +50,8 @@ def stage_project(pcb, dest):
         for lib in document(path.read_text(encoding="utf-8-sig"), kind).children("lib"):
             uri = next(lib.children("uri")).values(2)[1]
             # Global library locations remain available through the operator's own KiCad environment.
+            if "://" in uri or ("${" in uri and "${KIPRJMOD}" not in uri):
+                continue
             local = dependency(uri, root)
             if local.resolve().is_relative_to(root) and local.exists():
                 if local.is_dir():

@@ -298,8 +298,22 @@ def compare_boards(baseline, candidate, output_dir, contract=None, engine_versio
         if review is not None:
             from .revision_review import review_checks
 
-            result["review"] = review_checks(review, (baseline, candidate), (before, after), stage, engine_version,
-                                             (left["sha256"], right["sha256"]))
+            checks = review_checks(review, (baseline, candidate), (before, after), stage, engine_version,
+                                   (left["sha256"], right["sha256"]))
+            changes = {"bom": bool(delta["added"] or delta["removed"] or delta["component_changes"]),
+                       "pins": bool(delta["pin_changes"])}
+            for kind in ("erc", "drc"):
+                changes[kind] = bool(checks[kind].get("added"))
+            changes["simulation"] = checks["simulation"].get("changed")
+            missing = [k for k in ("erc", "drc", "simulation") if checks[k]["status"] != "compared"]
+            if any(result["missing_bom_values"].values()):
+                missing.append("bom")
+            checks["changed_domains"] = [k for k, changed in changes.items() if changed]
+            checks["unassessed_domains"] = missing
+            checks["complete"] = not missing
+            checks["outcome"] = ("incomplete" if missing else
+                                 "changes_detected" if checks["changed_domains"] else "no_changes_detected")
+            result["review"] = checks
         save_json(stage/"revision.json", result)
         stage.rename(dest)
     return result

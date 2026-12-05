@@ -2,6 +2,7 @@
 from collections import Counter
 import json
 from pathlib import Path
+import shutil
 
 from .board_revisions import digest, save_json
 from .revision_dc import UnmodeledFixture, dc_operating_point, finite
@@ -49,7 +50,8 @@ def evidence(spec, side, filename, output, version, board_hash):
             raise ValueError("rules must be 'kicad' or a baseline/candidate evidence file pair")
         if not isinstance(spec[side], str) or not spec[side].strip():
             raise ValueError(f"Expected {side} evidence file path")
-        body = Path(spec[side]).read_bytes()
+        evidence_path = Path(spec[side]).resolve(strict=True)
+        body = evidence_path.read_bytes()
         record = json.loads(body)
         (output/"evidence.json").write_bytes(body)
     if not isinstance(record, dict) or record.get("schema") != "eda-review-evidence-v1":
@@ -61,6 +63,26 @@ def evidence(spec, side, filename, output, version, board_hash):
         text(record, key)
     if version and record["version"] != version:
         raise ValueError(f"{side} evidence version differs from the requested version")
+    if spec != "kicad" and "simulation_source" in record:
+        source = record["simulation_source"]
+        if not isinstance(source, dict):
+            raise ValueError("Expected native simulation source metadata")
+        for key in ("engine", "version", "file", "sha256"):
+            text(source, key)
+        name = Path(source["file"])
+        path = (evidence_path.parent/name).resolve(strict=True)
+        if name.is_absolute() or ".." in name.parts or not path.is_relative_to(evidence_path.parent):
+            raise ValueError("Native simulation source must be inside its evidence directory")
+        copied = output/"simulation-input"/name.name
+        copied.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, copied)
+        if digest(copied) != source["sha256"]:
+            raise ValueError(f"{side} native simulation source digest differs")
+        archived_path = copied.relative_to(output).as_posix()
+        if source["file"] != archived_path:
+            (output/"source-evidence.json").write_bytes(body)
+            source["file"] = archived_path
+            save_json(output/"evidence.json", record)
     return record
 
 
@@ -99,6 +121,11 @@ def metric_change(records, tolerances):
         return {"status": "not_run", "reason": "missing simulation metrics"}
     if text(records[0], "test_condition") != text(records[1], "test_condition"):
         raise ValueError("Simulation fixture or analysis conditions differ")
+    sources = [r.get("simulation_source") for r in records]
+    if any(s is not None for s in sources):
+        if (not all(isinstance(s, dict) for s in sources)
+                or any(text(sources[0], k) != text(sources[1], k) for k in ("engine", "version"))):
+            raise ValueError("Native simulation sources must use the same engine and version")
     output = {}
     missing = []
     for name, tol in tolerances.items():
@@ -123,7 +150,8 @@ def metric_change(records, tolerances):
         delta = values[1]-values[0]
         output[name] = {"baseline": values[0], "candidate": values[1], "unit": unit, "delta": delta,
                         "absolute_tolerance": limit, "changed": abs(delta) > limit}
-    return {"status": "not_run" if missing else "compared", "method": "supplied_native_metrics",
+    return {"status": "not_run" if missing else "compared",
+            "method": "supplied_native_metrics" if sources[0] else "supplied_metrics", "sources": sources,
             "metrics": output, "missing": missing, "changed": None if missing else any(m["changed"] for m in output.values())}
 
 
@@ -133,8 +161,9 @@ def review_checks(spec, files, boards, stage, version, board_hashes):
     if "dc_fixture" in spec and "metric_tolerances" in spec:
         raise ValueError("Choose a DC fixture or native metrics")
     engine = spec.get("dc_engine", "nodal")
-    if engine not in ("nodal", "kicad-ngspice") or ("dc_engine" in spec and "dc_fixture" not in spec):
-        raise ValueError("dc_engine requires dc_fixture and must be nodal or kicad-ngspice")
+    engines = ("nodal", "kicad-ngspice", "ngspice", "ltspice", "gnucap")
+    if engine not in engines or ("dc_engine" in spec and "dc_fixture" not in spec):
+        raise ValueError("dc_engine requires dc_fixture and one of " + ", ".join(engines))
     rules = spec.get("rules")
     records = [{}, {}]
     result = {"evidence": {}}
@@ -151,13 +180,16 @@ def review_checks(spec, files, boards, stage, version, board_hashes):
     if "dc_fixture" in spec:
         fixture = spec["dc_fixture"]
         models = {}
+        if engine != "nodal":
+            from .platform_profiles import selected_platform
+
+            owner = "kicad" if engine == "kicad-ngspice" else engine
+            if selected_platform() not in (None, owner):
+                raise ValueError("Choose the portable nodal simulation or evidence from the selected platform")
         if engine == "kicad-ngspice":
             from .kicad_backend import resolve_kicad_cli
-            from .platform_profiles import selected_platform
             from .revision_spice import kicad_dc
 
-            if selected_platform() not in (None, "kicad"):
-                raise ValueError("Choose the portable nodal simulation or evidence from the selected platform")
             cli, _ = resolve_kicad_cli(version)
         for side, board in zip(SIDES, boards):
             try:
@@ -167,14 +199,22 @@ def review_checks(spec, files, boards, stage, version, board_hashes):
                 continue
             path = stage/side/"fixture.cir"
             path.write_text(deck, encoding="ascii")
-            if engine == "kicad-ngspice":
-                point = kicad_dc(path, model["probe_node"], cli)
+            if engine != "nodal":
+                if engine == "kicad-ngspice":
+                    point = kicad_dc(path, model["probe_node"], cli)
+                    native_file = "ngspice.json"
+                else:
+                    from .revision_batch import batch_dc
+
+                    point = batch_dc(engine, path, model["probe_node"])
+                    native_file = f"{engine}-op.json"
                 model["nodal_v"] = model["voltage_v"]
-                model["voltage_v"] = point["voltage_v"]
+                model["voltage_v"] = finite(point["voltage_v"], "native voltage")
                 if abs(model["nodal_v"]-model["voltage_v"]) > 1e-7 * max(1, abs(model["nodal_v"])):
                     raise ValueError(f"{side} native SPICE and the independent nodal solution disagree")
-                save_json(stage/side/"ngspice.json", point)
-                model["native_output_sha256"] = digest(stage/side/"ngspice.json")
+                save_json(stage/side/native_file, point)
+                model["native_output"] = f"{side}/{native_file}"
+                model["native_output_sha256"] = digest(stage/side/native_file)
             models[side] = {**model, "deck": f"{side}/fixture.cir", "deck_sha256": digest(path)}
         simulation = {"status": "not_run", "method": engine, "fixture": fixture, **models}
         if all("voltage_v" in models[s] for s in SIDES):
@@ -185,5 +225,4 @@ def review_checks(spec, files, boards, stage, version, board_hashes):
         result["simulation"] = metric_change(records, spec["metric_tolerances"])
     else:
         result["simulation"] = {"status": "not_run"}
-    result["complete"] = all(result[k]["status"] == "compared" for k in ("erc", "drc", "simulation"))
     return result

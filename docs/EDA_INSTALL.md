@@ -33,6 +33,10 @@ python install.py kicad ngspice --client codex
 
 DeepSeek Harness 插件市场继续使用 `multisim-mcp-dsh-plugin` 和仓库的 `integrations/deepseek-harness` 目录。固定版本的安装命令是 `dsh plugin --profile web add "multisim-mcp-dsh-plugin@1.3.1"`。原有插件的默认工具配置为 `experiment`。[插件安装说明](../integrations/deepseek-harness/README.md)
 
+## 单平台改版复核
+
+五种连接都提供 `compare_board_revisions`。只装 KiCad 9 或 10 中的一个版本即可完成低压板的 BOM、引脚、ERC、DRC 和指定工况 DC 改版复核。已有 Multisim、ngspice、LTspice 或 GNUCAP 的用户可在该连接中使用自己的求解器、导入板级规则报告或运行内置线性计算。报告注明每项证据来自本次原生运行、导入文件或内置计算。[单平台改版复核及支持范围](../examples/board-review/README.md)
+
 ## 接入下一个平台
 
 在应用服务注册后端，在 `PLATFORM_PROFILES` 添加同名条目，列出能执行的工具、本机探测方法和可传递给客户端的运行时环境变量。安装器、CLI 和工具发现都会读取这份目录。提供完整电路实验的平台还需接入实验执行器。给新操作添加真实的 MCP 调用测试，并根据它支持的操作通过共享电阻链的仿真或引脚验收。[平台目录](../mcp_server/multisim_mcp/platform_profiles.py) · [后端验收约定](EDA_LADDER_CONFORMANCE.md)

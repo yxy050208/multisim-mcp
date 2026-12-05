@@ -44,7 +44,8 @@ def digest(path):
 
 
 def save(path, data):
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    # Round one was sealed on Windows. Use its wire bytes on every host.
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\r\n")
 
 
 def source_cache(cache, key, source):
@@ -86,7 +87,7 @@ def instance(root, ref, kind):
     return matches[0]
 
 
-def change(path, action):
+def change(path, action, sync_instances):
     src = path.read_text(encoding="utf-8")
     pcb = path.suffix == ".kicad_pcb"
     root = document(src, "kicad_pcb" if pcb else "kicad_sch")
@@ -96,6 +97,12 @@ def change(path, action):
         v = field(obj, "Value").tokens(3)[2]
         assert v[1] == '"10k"'
         edits.append((v.start(1), v.end(1), json.dumps(action[2])))
+        if sync_instances and not pcb:
+            for group in root.children("symbol_instances"):
+                for row in group.children("path"):
+                    if next(row.children("reference")).values(2)[1] == action[1]:
+                        old = next(row.children("value")).tokens(2)[1]
+                        edits.append((old.start(1), old.end(1), json.dumps(action[2])))
     elif action[0] == "swap":
         obj = instance(root, action[1], "footprint")
         pads = {p.values(2)[1]: next(p.children("net"), None) for p in obj.children("pad")}
@@ -135,10 +142,10 @@ def change(path, action):
         raise ValueError(action)
     updated = apply_edits(src, edits)
     assert updated != src
-    path.write_text(updated, encoding="utf-8")
+    path.write_text(updated, encoding="utf-8", newline="\r\n")
 
 
-def prepare(cache, output, seed):
+def prepare(cache, output, seed, sync_instances=False):
     sources = json.loads((HERE/"sources.json").read_bytes())
     for name, spec in sources.items():
         source_cache(cache, name, spec)
@@ -164,7 +171,7 @@ def prepare(cache, output, seed):
             if action[0] == "value" and action[3] == "both":
                 suffixes.append(".kicad_sch")
             for suffix in suffixes:
-                change((folder/"after"/project.name).with_suffix(suffix), action)
+                change((folder/"after"/project.name).with_suffix(suffix), action, sync_instances)
         pcb = project.name+".kicad_pcb"
         tickets.append({"id":ticket,"source":board,"pcb":pcb,"dc_fixture":source["fixture"],
                         "inputs":{f.relative_to(folder).as_posix():digest(f) for f in sorted(folder.glob("*/*"))}})
@@ -179,4 +186,7 @@ if __name__ == "__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("cache", type=Path); p.add_argument("output", type=Path)
     p.add_argument("--seed", type=int, default=20261205)
-    args=p.parse_args(); prepare(args.cache, args.output, args.seed)
+    p.add_argument("--sync-legacy-instances", action="store_true",
+                   help="synchronize pre-KiCad-7 instance values on new experiments; omit to replay round one")
+    args=p.parse_args()
+    prepare(args.cache, args.output, args.seed, args.sync_legacy_instances)
