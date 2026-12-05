@@ -1,17 +1,22 @@
-# 1.3.1 npm bundle / 1.3.1 core compatibility
+# 1.3.2 npm bundle / 1.3.2 core compatibility
 
-The npm bundle is `multisim-mcp-dsh-plugin@1.3.1`. The public Python
-package is `multisim-mcp==1.3.1`. The bundle remains a thin adapter: it does not
-include Python, Multisim, or local component templates. It uses the configured Python MCP
-server and does not bundle Python or Multisim. New capabilities remain limited to the
-documented validated circuit families.
+This candidate pairs `multisim-mcp-dsh-plugin@1.3.2` with `multisim-mcp==1.3.2`. Install the wheel and tarball from the same candidate directory using the commands below. The bundle connects Harness to the configured Python server over stdio.
 
 # EDA-mcp 的 DeepSeek Harness 插件
 
 这是一个可独立安装的 Harness bundle。它把 EDA-mcp 注册为
 `mcp__multisim__*` 工具，并默认使用 `experiment` Tool Profile。
 
-## 安装
+## 安装 1.3.2 候选包
+
+从同一候选目录取 wheel 和 npm tarball，校验 SHA-256 后安装。
+
+```powershell
+& $env:MULTISIM_MCP_PYTHON -m pip install .\multisim_mcp-1.3.2-py3-none-any.whl
+dsh plugin --profile web add (Resolve-Path .\multisim-mcp-dsh-plugin-1.3.2.tgz).Path
+```
+
+## 安装已发布的 1.3.1
 
 先在 32 位 Python 中安装与 bundle 同版本的 `multisim-mcp`，设置该解释器路径，
 再把固定版本的 bundle 加入 Harness profile：
@@ -20,7 +25,7 @@ documented validated circuit families.
 $env:MULTISIM_MCP_PYTHON = "C:\path\to\python32\python.exe"
 & $env:MULTISIM_MCP_PYTHON -m pip install "multisim-mcp==1.3.1"
 dsh plugin --profile web add "multisim-mcp-dsh-plugin@1.3.1"
-dsh --profile web --dump-config
+dsh web --dump-config
 ```
 
 安装或升级 bundle 后应重新启动该 profile。发布前验证当前源码时，应先用

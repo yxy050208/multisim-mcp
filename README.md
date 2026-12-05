@@ -13,6 +13,8 @@
 
 ## 开源发布状态
 
+1.3.2 候选包包含嘉立创专业版的改版复核和旧版 Multisim worker 提示。候选包的安装、校验和证据范围见[中英文发布说明](docs/RELEASE_NOTES_v1.3.2.md)。
+
 稳定版 MCP Core 1.3.1 已发布，包含 Python MCP 服务、CLI、EDA 核心和 Issue #41 修复。DeepSeek Harness 插件单独以 npm 包发行。安装稳定版可查对应发布说明，跟进主干开发可看路线图。[GitHub Release](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.1) · [PyPI](https://pypi.org/project/multisim-mcp/1.3.1/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.1) · [npm](https://www.npmjs.com/package/multisim-mcp-dsh-plugin/v/1.3.1) · [1.3.1 发布说明](docs/RELEASE_NOTES_v1.3.1.md)
 
 主干已验证 Multisim 14.3 的原生保存重开、分层电路的 ngspice 仿真，以及 KiCad 9.0.9 和 10.0.8 的可编辑原理图。两款移位寄存器另有整板 DRC 与时序样例。其他 Multisim 版本按操作分别记录支持范围。[文档导航](docs/README.md) · [兼容矩阵](docs/EDA_COMPATIBILITY.md) · [整板样例](examples/kicad/shift-register-board/README.md) · [开发路线图](docs/ROADMAP_TO_2.0.md)

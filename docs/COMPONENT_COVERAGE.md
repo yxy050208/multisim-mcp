@@ -5,6 +5,18 @@ contains many vendor part numbers, multi-section devices, electromechanical and
 power models, interactive controls, digital models, MCU peripherals, and virtual
 instruments. The project therefore defines coverage by capability tier.
 
+## Look up a part by backend and version
+
+The installed CLI and MCP tool `lookup_component_mapping` read the same records. The query returns the match type, evidence scope and exact target version. A missing suffix or an unlisted version can change the result. For KiCad, a matching schematic symbol may also supply a footprint and physical pin numbers.
+
+```sh
+multisim-mcp capabilities --part-number SN74HC595DWR --backend kicad --target-version 9.0.9 --json
+multisim-mcp capabilities --part-number 2N3904 --backend multisim --target-version 14.3 --json
+multisim-mcp capabilities --part-number 7474N --backend ngspice --target-version 47 --json
+```
+
+The Multisim 14.3 manifest contains 18 mappings, of which 16 have recorded native verification. A query for `74LS74D` returns an unverified functional substitute. The KiCad 9.0.9 and 10.0.8 index includes 12 datasheet-linked part numbers. For example, `SN74HC595DWR` resolves to the DW0016A package while `SN74HC165DBR` resolves to DB0016A. The ngspice entry for `7474N` describes a behavioral reference. New purchasing variants require their own pin and package checks, and model-dependent claims require simulation evidence.
+
 ## Current native topology coverage
 
 | Family | Input form | Native topology | Value/model fidelity |

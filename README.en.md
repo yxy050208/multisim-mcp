@@ -120,6 +120,8 @@ directory schema and integrity contract.
 
 ## Public-release asset policy
 
+The 1.3.2 candidate adds EasyEDA Pro revision review and diagnostics for older Multisim workers. [Candidate installation, verification and release notes](docs/RELEASE_NOTES_v1.3.2.md#english)
+
 Project-owned code is MIT licensed. XML templates derived from locally licensed
 NI samples are not covered by that code license and must not be uploaded without
 a separate redistribution review. The public repository should contain the
