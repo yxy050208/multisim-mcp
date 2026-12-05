@@ -53,3 +53,5 @@ multisim-mcp board compare before/project.epro2 after/project.epro2 --engine-ver
 ```
 
 本地验收使用 Linux x64 发行版验证了客户端版本和协议桥，文件读取、直流夹具和 MCP 调用在 Windows 上验证。原生报告定位与 CSV 比较使用带已知答案的接口样例测试。第二轮公开板卡的原生 ERC/DRC 和厂商仿真波形尚缺实采报告。
+
+第三轮使用新选的 VERSO-2 公开工程和作者在 4.1.105 上保存的逐页原理图规则结果。研究用导入程序将作者的 `strictPass/verbose` 格式接到现有解析器，在 17 个留出图页中找回 28 个原生告警图元，每一项都能回指原件。独立的单引脚网表预测漏掉了全部 10 个有告警的图页。这些页分别编辑，作者的集成 ERC 为 0 项，两个整板 DRC 阶段均公布 0 项。Luna 和 VERSO-2 的同板改版原生波形均待取得。研究用格式的常规 CLI/MCP 接入列入 1.3.2 计划。[公开原件](https://github.com/Masafuro/ADX/tree/2b6394b986f940a7857bba2931b3c30043e8d736/hardware/SANDBOX/SPECIAL/VERSO-2) · [1.3.2 验收计划](../../docs/PLAN_v1.3.2.md)

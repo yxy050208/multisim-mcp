@@ -1,0 +1,28 @@
+# 1.3.2 三天开发与发布计划
+
+目标是在北京时间 **2026 年 12 月 8 日 18:00 前**交付可上线的兼容更新。已有用户照常从 PyPI 或 DeepSeek Harness 市场安装。嘉立创 EDA 专业版 4.1.105 用户能从改版报告追到原始图页、对象和证据文件。发布日期取决于候选包验收和发布渠道回读。
+
+## 起点与范围
+
+12 月 5 日查询时，GitHub Release、PyPI、MCP Registry 和 DSH 插件 npm 的 `latest` 均为 1.3.1。本地评估所用提交为 `d41e87f`，比公开主干 `fc01cc1` 多 21 个提交，主干是其祖先。第一天逐项记录这些提交的依赖和验收面，尤其是 AD7866 台架、原生模板、板卡复核和公开包边界。[GitHub Release](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.1) · [PyPI](https://pypi.org/project/multisim-mcp/) · [DSH 插件](https://www.npmjs.com/package/multisim-mcp-dsh-plugin) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/latest)
+
+本次优先交付嘉立创单平台安装、带来源的规则报告导入、受相同采样条件约束的波形比较，以及原有用户的升级路径。采样板的实测指标按有实板数据的工况列示。新 EDA 后端、桌面工作环境迁移和包名迁移另排版本。
+
+| 截止时间（北京） | 开发任务 | 验收产物 |
+| --- | --- | --- |
+| **12 月 6 日 18:00** | 从公开主干建立候选清单。识别采用 V3 内容的 `.epro` 与 `.epro2`，用归档目录与文档结构判别。为公开的 `strictPass/verbose` 原理图报告补导入入口，保存原件摘要、图页 UUID、规则、图元 ID 和原始 JSON 指针。项目或范围不匹配时给出具体原因。 | 候选提交清单、解析回归和可追溯报告。VERSO-2 的 17 个留出图页应重现 28 个原生图元。可复用既有样本作回归，再冻结一组未参与修复的资料作验收。 |
+| **12 月 7 日 18:00** | 校验 PCB 报告的接口类型、单位和对象粒度。补查间距违规与仅有差分网络名的报告。完善波形 CSV 的来源、版本、激励、负载、探针、单位、频率或时间轴校验。用 1.3.1 用户的配置安装候选包，演练同步更新 DSH 插件。 | 正负样例分别覆盖错板、错页、不同轴和不同求解器。PCB 位置能回到原始坐标，缺图元 ID 时显示网络对。若取得同板同版的嘉立创波形，逐点复算并标注误差。缺原件时，相关工况标为待验证。 |
+| **12 月 8 日 18:00** | 同步 Python 包、运行时版本、MCP Registry 元数据、DSH 包与固定兼容契约中的 1.3.2。构建干净的 wheel、sdist、npm tarball。跑完整 CI、市场安装演练、单平台与通用 stdio，并复查中英文发布说明。 | 生成带 SHA-256 的候选清单。发布阶段依次核对 PyPI 实际下载、Registry 发现及 GitHub Release 附件。按 DSH 现有 staged publishing 流程由维护者确认，再从市场重新安装并调用 `runtime_status`。 |
+
+## 上线判定
+
+- **电路证据**。原生报告回读、离线规则推断、仿真模型和台架测量分别注明来源。VERSO-2 的独立页可能出现跨页端口悬空警告，集成工程应使用自己的 ERC。缺原生报告时返回未判定。单引脚网表推断本轮漏掉 10 个告警页，在其他独立样本验证前保持实验状态。[原始单页设计和报告](https://github.com/Masafuro/ADX/tree/2b6394b986f940a7857bba2931b3c30043e8d736/hardware/SANDBOX/SPECIAL/VERSO-2/2_pages)
+- **安装与兼容**。Windows、Linux、macOS 验证通用安装及 1.3.1 → 候选包升级。嘉立创专用连接验证 2 个工具，通用连接验证当前 128 个工具及名称，分别跑现代与兼容协议。KiCad 9/10 Linux、ngspice、GNUCAP 和已受影响的 Windows 原生路径按现有 CI 与实机条件复核，缺项写入版本说明。[平台安装](EDA_INSTALL.md) · [CI](../.github/workflows/ci.yml)
+- **分发**。核对 `mcp_server/pyproject.toml`、`multisim_mcp.__version__`、`server.json` 的两个版本字段、`integrations/deepseek-harness/package.json` 和 `compatibility/deepseek-harness.json`。CI 里的已发布升级起点继续指向 1.3.1。检查公开包内容、许可证、发布审计和下载哈希。DSH 用既有包名、客户端注册名及启动参数做真实安装。安装回归、错误通过规则检查或哈希冲突均阻断上线。某个渠道延迟时，在发布说明单独记录各渠道的实际状态。[发布说明](PUBLISHING.md) · [DSH 发布流程](DEEPSEEK_HARNESS_NPM_RELEASE.md)
+- **恢复路径**。保留 1.3.1 的安装说明、包版本、配置和哈希，发布前在隔离环境验证显式安装旧版并恢复原有连接。已发布的版本如需修正，按发布渠道的版本规则另发修正版。
+
+## 项目名称
+
+建议在 1.3.2 使用展示名 **YXY EDA MCP**，副标题为“多平台电路设计与验证（原 multisim-mcp）”。它保留用户熟悉的 EDA MCP 表述，并用现有维护者的 GitHub 标识区别同名项目。将新定位写进中英文 README 和市场描述，安装命令继续用 `multisim-mcp`，Python 模块沿用 `multisim_mcp`。仓库地址、`io.github.yxy050208/multisim-mcp`、`multisim-mcp-dsh-plugin`、DSH 客户端注册名和原有环境变量继续承接现有用户升级。
+
+`eda-mcp` 在 PyPI 已指向探索性数据分析工具，GitHub 也有同名的 KiCad 项目。用户执行 `pip install eda-mcp` 会装到别的项目。另一个考虑过的名称 CircuitBench 已用于 AI 电路设计评估。1.3.2 发布前以现有安装命令做回归。如后续要迁移包名，应单独安排旧 CLI、PyPI 升级、Registry 发现、DSH 商店入口和回滚演练。[PyPI 上现有的 eda-mcp](https://pypi.org/project/eda-mcp/) · [GitHub 上同名的 KiCad 项目](https://github.com/SaeronLab/eda-mcp) · [CircuitBench 项目](https://github.com/ksaad20/Circuit-Bench)
