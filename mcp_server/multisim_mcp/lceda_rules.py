@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from .board_revisions import digest, save_json
-from .lceda_board import VERSION, project_documents
+from .lceda_board import VERSION, metadata, project_documents
 
 ENGINE = "LCEDA Pro"
 SCOPE = "one board; strict schematic electrical rules and full PCB checkDetailed"
@@ -99,6 +99,8 @@ def erc_findings(entry):
 def drc_findings(entry):
     if entry is None:
         return None
+    if entry.get("error", {}).get("code") == "INCOMPLETE_RESULT":
+        return None
     report = entry["result"]
     if report["state"] in ("checking", "notChecked", "incomplete") or report["failedItems"]:
         return None
@@ -131,8 +133,17 @@ def normalize(raw, board_path, pcb_id=None):
     target = pcb_id or (next(iter(pcbs)) if len(pcbs) == 1 else None)
     if target not in pcbs or (raw["drc"] is not None and raw["drc"].get("document") != target):
         raise ValueError("Native report PCB document differs from the selected PCB")
-    if raw["erc"] is not None and ("SCH", raw["erc"].get("document")) not in documents:
-        raise ValueError("Native report schematic is not present in this project")
+    if raw["erc"] is not None:
+        schematic = raw["erc"].get("document")
+        owner = metadata(documents["PCB", target]).get("board")
+        schematics = {uid: metadata(data).get("board") for (kind, uid), data in documents.items() if kind == "SCH"}
+        if schematic not in schematics or (owner and schematics[schematic] != owner) or (not owner and len(schematics) != 1):
+            raise ValueError("Native report schematic does not identify the selected board")
+        pages = {uid for (kind, uid), data in documents.items() if kind == "SCH_PAGE"
+                 and metadata(data).get("schematic") == schematic}
+        recorded = raw["erc"].get("pages")
+        if not isinstance(recorded, list) or not pages or set(recorded) != pages:
+            raise ValueError("Native schematic page coverage differs from the project")
     return {"schema": "eda-review-evidence-v1", "engine": ENGINE, "version": VERSION, "scope": SCOPE,
             "board_sha256": raw["board_sha256"], "erc": erc_findings(raw["erc"]), "drc": drc_findings(raw["drc"])}
 
@@ -166,9 +177,14 @@ await open(pages[0].uuid);
 const passed = await eda.sch_Drc.check(true, false, false);
 const violations = await eda.sch_Drc.check(true, false, true);
 await open(pcb.uuid);
-const result = await eda.pcb_Drc.checkDetailed();
-return {erc:{document:sch.uuid, pages:pages.map(p=>p.uuid),passed,violations},
-        drc:{document:pcb.uuid,result}};
+const drc = {document:pcb.uuid};
+try {
+    drc.result = await eda.pcb_Drc.checkDetailed();
+} catch (e) {
+    if (e?.code !== 'INCOMPLETE_RESULT') throw e;
+    drc.error = {code:e.code, message:e.message, details:e.details};
+}
+return {erc:{document:sch.uuid, pages:pages.map(p=>p.uuid),passed,violations}, drc};
 """
 
 

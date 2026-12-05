@@ -1,12 +1,13 @@
 # 按 EDA 平台安装 MCP 接入
 
-从仓库根目录运行下表中的一条命令。使用 Python 3.10 或更高版本的虚拟环境。安装器用当前解释器安装仓库中的 Python 包，为选定的平台生成 stdio 客户端配置。五种接入共用一个 wheel，已有的 EDA 软件继续由用户管理。
+从仓库根目录运行下表中的一条命令。使用 Python 3.10 或更高版本的虚拟环境。安装器用当前解释器安装仓库中的 Python 包，为选定的平台生成 stdio 客户端配置。各平台接入共用一个 wheel，已有的 EDA 软件继续由用户管理。
 
 | 需要的接入 | 仓库内安装命令 | 可以做什么 |
 | --- | --- | --- |
 | 通用 | `python install.py` | 使用完整工具集，按操作选择后端 |
 | Multisim | `python install.py multisim` | 在已授权的 Windows 主机上生成、打开和仿真原理图，读取实验结果 |
 | KiCad | `python install.py kicad` | 生成可编辑原理图，使用本机 KiCad 9/10 检查引脚、运行 ERC、导出 BOM 和 PDF |
+| 嘉立创 EDA 专业版 4.1.105 | `python install.py lceda-pro` | 复核原生工程 BOM、物理引脚和直流夹具，定位原生 ERC/DRC 报告并对比波形。[使用说明](../examples/board-review/LCEDA_PRO.md) |
 | ngspice | `python install.py ngspice` | SPICE 仿真、完整电路实验与波形测量 |
 | LTspice | `python install.py ltspice` | 在 Windows 上对结构化线性电路运行工作点、直流与交流扫描 |
 | GNUCAP | `python install.py gnucap` | 在 Linux 上运行结构化线性电路的直流工作点分析 |

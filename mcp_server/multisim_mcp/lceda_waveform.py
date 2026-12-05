@@ -6,13 +6,13 @@ from pathlib import Path
 import shutil
 
 from .board_revisions import digest
-from .lceda_board import VERSION
+from .lceda_board import VERSION, project_documents
 from .platform_profiles import selected_platform
 from .revision_dc import finite
 from .revision_review import SIDES, text
 
 
-def compare_waveforms(spec, files, board_hashes, stage):
+def compare_waveforms(spec, files, board_hashes, stage, pcb_id=None):
     if selected_platform() not in (None, "lceda-pro") or any(Path(f).suffix.lower() != ".epro2" for f in files):
         raise ValueError("LCEDA waveform comparison requires the corresponding .epro2 pair")
     if not isinstance(spec, dict):
@@ -24,12 +24,19 @@ def compare_waveforms(spec, files, board_hashes, stage):
         raise ValueError("Invalid waveform columns or tolerance")
     previous, worst, count = None, None, 0
     origins, conditions = {}, []
+    delimiter = spec.get("delimiter", ",")
+    if delimiter not in (",", ";", "\t"):
+        raise ValueError("Expected a comma, tab or semicolon CSV separator")
     with ExitStack() as stack:
         readers = []
-        for side, expected in zip(SIDES, board_hashes):
+        for side, expected, project in zip(SIDES, board_hashes, files):
             record = spec.get(side)
             if not isinstance(record, dict) or record.get("board_sha256") != expected or record.get("version") != VERSION:
                 raise ValueError(f"{side} waveform revision or version mismatch")
+            if pcb_id is not None and record.get("pcb_document") != pcb_id:
+                raise ValueError(f"{side} waveform PCB document differs from the selected board")
+            if "pcb_document" in record and ("PCB", record["pcb_document"]) not in project_documents(project):
+                raise ValueError(f"{side} waveform PCB document is absent")
             conditions.append(text(record, "test_condition"))
             dst = stage/side/"waveform.csv"
             shutil.copyfile(text(record, "file"), dst)
@@ -37,7 +44,7 @@ def compare_waveforms(spec, files, board_hashes, stage):
                 raise ValueError(f"{side} waveform hash mismatch")
             origins[side] = {"file": f"{side}/waveform.csv", "sha256": digest(dst), "board_sha256": expected}
             stream = stack.enter_context(dst.open(encoding="utf-8-sig", newline=""))
-            reader = csv.DictReader(stream, delimiter=spec.get("delimiter", ","))
+            reader = csv.DictReader(stream, delimiter=delimiter)
             headers = reader.fieldnames or []
             if headers.count(axis) != 1 or headers.count(signal) != 1:
                 raise ValueError(f"Missing or ambiguous waveform columns in {side}")
@@ -47,6 +54,8 @@ def compare_waveforms(spec, files, board_hashes, stage):
         for pair in zip_longest(*readers):
             if None in pair:
                 raise ValueError("Waveforms have different sample counts")
+            if any(not isinstance(r.get(k), str) or not r[k].strip() for r in pair for k in (axis, signal)):
+                raise ValueError("Missing waveform sample value")
             x, y = (finite(float(r[axis]), axis) for r in pair)
             if x != y or (previous is not None and x <= previous):
                 raise ValueError("Waveforms require identical strictly increasing sample axes")

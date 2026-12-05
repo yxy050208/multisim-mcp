@@ -67,7 +67,7 @@ def evidence(spec, side, filename, output, version, board_hash, sessions=None, p
         save_json(output/"evidence.json", record)
     else:
         if not isinstance(spec, dict) or set(spec) != set(SIDES):
-            raise ValueError("rules must be 'kicad' or a baseline/candidate evidence file pair")
+            raise ValueError("rules must be 'kicad', 'lceda-pro' or a baseline/candidate evidence file pair")
         if not isinstance(spec[side], str) or not spec[side].strip():
             raise ValueError(f"Expected {side} evidence file path")
         evidence_path = Path(spec[side]).resolve(strict=True)
@@ -206,7 +206,7 @@ def review_checks(spec, files, boards, stage, version, board_hashes):
     if "sessions" in spec and spec.get("rules") != "lceda-pro":
         raise ValueError("Editor sessions apply only to LCEDA Pro live capture")
     if sum(k in spec for k in ("dc_fixture", "metric_tolerances", "lceda_waveforms")) > 1:
-        raise ValueError("Choose a DC fixture or native metrics")
+        raise ValueError("Choose one simulation input: dc_fixture, metric_tolerances or lceda_waveforms")
     engine = spec.get("dc_engine", "nodal")
     engines = ("nodal", "kicad-ngspice", "ngspice", "ltspice", "gnucap")
     if engine not in engines or ("dc_engine" in spec and "dc_fixture" not in spec):
@@ -274,7 +274,7 @@ def review_checks(spec, files, boards, stage, version, board_hashes):
         result["simulation"] = simulation
     elif "lceda_waveforms" in spec:
         from .lceda_waveform import compare_waveforms
-        result["simulation"] = compare_waveforms(spec["lceda_waveforms"], files, board_hashes, stage)
+        result["simulation"] = compare_waveforms(spec["lceda_waveforms"], files, board_hashes, stage, spec.get("lceda_pcb"))
     elif "metric_tolerances" in spec:
         result["simulation"] = metric_change(records, spec["metric_tolerances"])
     else:
