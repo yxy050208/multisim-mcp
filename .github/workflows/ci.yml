@@ -81,7 +81,8 @@ jobs:
               assert hashlib.sha256((dist / filename).read_bytes()).hexdigest() == digest, filename
           def run(*args):
               subprocess.run(args, check=True, cwd=root)
-          run(sys.executable, "-m", "pip", "install", "--upgrade", wheel)
+          interpreter = json.loads((root / "published.json").read_bytes())["command"]
+          run(interpreter, "-m", "pip", "install", "--upgrade", wheel)
           run(sys.executable, "-m", "pip", "check")
           registry = json.loads(Path("server.json").read_bytes())
           for platform, name in ((None, "existing-client"), ("all", "eda"), ("lceda-pro", "eda-lceda-pro")):
@@ -89,9 +90,14 @@ jobs:
               run("multisim-mcp", "config", "--client", "generic", *options, "--output", root / (name + ".json"))
           run(sys.executable, Path("tools/check_installed_upgrade.py").resolve(), root, registry["version"])
       - name: Recheck the source installer against the wheel-generated universal connection
+        shell: python
         run: |
-          python install.py --client generic --output-dir "${{ runner.temp }}/connections"
-          python -c "import json, os, pathlib; p = pathlib.Path(os.environ['RUNNER_TEMP']); assert json.loads((p/'connections/eda.json').read_bytes()) == json.loads((p/'eda.json').read_bytes())"
+          import json, os, subprocess, sys
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          version = json.loads(Path("server.json").read_bytes())["version"]
+          subprocess.run([sys.executable, "install.py", "--client", "generic", "--output-dir", root / "connections"], check=True)
+          subprocess.run([sys.executable, "tools/check_installed_upgrade.py", root, version, "--source-installer"], check=True)
 
   checks:
     runs-on: windows-latest

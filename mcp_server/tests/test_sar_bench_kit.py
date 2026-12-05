@@ -182,7 +182,8 @@ class BenchKitTest(unittest.TestCase):
         (self.session/"captures/onboard/common/adc.csv").unlink()
         with self.assertRaises(IncompleteKit):
             import_session(self.kit)
-        self.assertEqual(list((self.kit/"results").iterdir()),[out])
+        archived, = (self.kit / "results").iterdir()
+        self.assertTrue(archived.samefile(out))
         replay=analyze_sar_bench(out/"pair.json",self.kit/"models")
         self.assertEqual(report["timing_1khz"],replay["timing_1khz"])
         self.acquire()

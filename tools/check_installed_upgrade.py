@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 from importlib.metadata import version
 from pathlib import Path
 import sys
@@ -14,6 +15,14 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 from multisim_mcp import __version__
 from multisim_mcp.platform_profiles import PLATFORM_ENV, PLATFORM_PROFILES
 from multisim_mcp.tool_profiles import ALL_TOOL_NAMES
+
+
+def check_same_entry(original: dict, regenerated: dict) -> None:
+    # Windows launchers can spell the same interpreter as python.exe or python.EXE.
+    def comparable(spec: dict) -> dict:
+        return {**spec, "command": os.path.normcase(spec["command"])}
+
+    assert comparable(original) == comparable(regenerated), (original, regenerated)
 
 
 async def check_entry(spec: dict, platform: str | None, expected_version: str) -> None:
@@ -40,13 +49,18 @@ async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("expected_version")
+    parser.add_argument("--source-installer", action="store_true")
     args = parser.parse_args()
     assert version("multisim-mcp") == __version__ == args.expected_version
     root = args.directory
-    original = (root / "published.json").read_bytes()
-    assert original == (root / "existing-client.json").read_bytes(), "The original client entry has changed"
+    if args.source_installer:
+        check_same_entry(json.loads((root / "eda.json").read_bytes()),
+                         json.loads((root / "connections/eda.json").read_bytes()))
+        return
+    original = json.loads((root / "published.json").read_bytes())
+    check_same_entry(original, json.loads((root / "existing-client.json").read_bytes()))
     print(f"Installed {__version__} on {sys.platform} Python {sys.version.split()[0]}", flush=True)
-    await check_entry(json.loads(original), None, args.expected_version)
+    await check_entry(original, None, args.expected_version)
     for platform, filename in (("all", "eda.json"), ("lceda-pro", "eda-lceda-pro.json")):
         await check_entry(json.loads((root / filename).read_bytes()), platform, args.expected_version)
 
