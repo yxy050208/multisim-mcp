@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile
 
 from .cli_common import _cli_error
 
@@ -23,12 +24,17 @@ def register_parser(subparsers):
     capture.add_argument("--pcb", help="native PCB document UUID for a multi-layout project")
     capture.add_argument("--output", required=True, type=Path)
     capture.add_argument("--json", dest="json_command", action="store_true")
+    erc = commands.add_parser("import-lceda-erc", help="locate an original LCEDA Pro strict schematic report")
+    erc.add_argument("project", help="V3 project archive or exported project reference JSON")
+    erc.add_argument("manifest", help="lceda-pro-erc-source-v1 manifest for the original report")
+    erc.add_argument("--pcb", help="expected PCB document UUID")
+    erc.add_argument("--output", required=True, type=Path, help="new directory for the original and its locations")
     compare = commands.add_parser("compare", help="compare two board files and check candidate pad/BOM assertions")
     compare.add_argument("baseline")
     compare.add_argument("candidate")
     compare.add_argument("--output", required=True)
     compare.add_argument("--contract", type=Path, help="JSON file with components and/or pins to assert")
-    compare.add_argument("--review", type=Path, help="compare rule findings and simulation with a review JSON file")
+    compare.add_argument("--review", type=Path, help="review JSON for board rules and simulation, or scope=erc for native schematic reports")
     compare.add_argument("--fail-on-change", action="store_true", help="exit 1 for detected changes in the review")
     bench = commands.add_parser("bench", help="import same-frame AD7866 captures and compare with a simulated board")
     bench.add_argument("manifest", type=Path, help="capture manifest JSON")
@@ -49,8 +55,8 @@ def register_parser(subparsers):
     importer.add_argument("directory", type=Path)
     for command in (kit, importer):
         command.add_argument("--json", dest="json_command", action="store_true", help="emit structured JSON")
-    for command in (design, compare):
-        command.add_argument("--engine-version", help="exact installed KiCad version")
+    for command in (design, compare, erc):
+        command.add_argument("--engine-version", help="exact EDA engine version for this operation")
         command.add_argument("--json", dest="json_command", action="store_true", help="emit structured JSON")
 
 
@@ -113,6 +119,12 @@ def run(args, json_output):
 
             report = capture(args.session, args.output, args.pcb)
             passed, summary = True, report["rules"]
+        elif args.board_action == "import-lceda-erc":
+            from .lceda_erc import import_report
+
+            report = import_report(args.project, args.manifest, args.output, args.pcb, args.engine_version)
+            passed = True
+            summary = f"Imported {len(report['erc'])} native ERC findings (strict pass: {report['strict_pass']})"
         elif args.board_action == "bench-kit":
             from .sar_bench_kit import create_bench_kit
 
@@ -154,18 +166,23 @@ def run(args, json_output):
             if args.fail_on_change and review is None:
                 raise ValueError("--fail-on-change requires --review")
             report = compare_boards(args.baseline, args.candidate, args.output, contract, args.engine_version, review=review)
-            passed = report["contract_passed"] is not False
-            summary = ("BOM changes: {0}, added: {1}, removed: {2}, pin changes: {3}".format(
-                *(len(report["delta"][key]) for key in ("component_changes", "added", "removed", "pin_changes"))))
-            if report["checks"]:
-                summary += f", contract: {'passed' if passed else 'failed'}"
+            if report.get("scope") == "erc":
+                passed = True
+                erc = report["review"]["erc"]
+                summary = f"Native ERC findings: {erc['baseline']} baseline, {erc['candidate']} candidate"
+            else:
+                passed = report["contract_passed"] is not False
+                summary = ("BOM changes: {0}, added: {1}, removed: {2}, pin changes: {3}".format(
+                    *(len(report["delta"][key]) for key in ("component_changes", "added", "removed", "pin_changes"))))
+                if report["checks"]:
+                    summary += f", contract: {'passed' if passed else 'failed'}"
             if review is not None:
                 checks = report["review"]
                 summary += f"\nReview {checks['outcome']}. Changed domains: {', '.join(checks['changed_domains']) or 'none'}"
                 if checks["unassessed_domains"]:
                     summary += ". Missing evidence: " + ", ".join(checks["unassessed_domains"])
                 passed = passed and checks["complete"] and (not args.fail_on_change or not checks["changed_domains"])
-    except (OSError, ValueError, KeyError, ParseError, RuntimeError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, KeyError, ParseError, BadZipFile, RuntimeError, subprocess.SubprocessError) as exc:
         if json_output:
             error = _cli_error("board", exc)
             details = getattr(exc, "details", None)

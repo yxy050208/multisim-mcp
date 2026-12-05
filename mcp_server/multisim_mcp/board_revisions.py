@@ -179,19 +179,21 @@ IMPORTS = {".pcbdoc": ("altium", "Altium Designer"), ".asc": ("pads", "PADS"), "
 
 
 def load_board(path, stage, required_version=None, *, portable=False, lceda_pcb=None):
+    from .lceda_board import VERSION, is_v3_project, read_board
+
     path = Path(path).resolve(strict=True)
     ext = path.suffix.lower()
     stage.mkdir()
     source = {"file": path.name, "sha256": digest(path)}
-    if ext == ".epro2":
-        from .lceda_board import VERSION, read_board
-
+    if is_v3_project(path):
         if required_version and required_version != VERSION:
             raise ValueError(f"LCEDA Pro review targets {VERSION}")
         diagnostics = {}
         board = read_board(path, pcb_id=lceda_pcb, diagnostics=diagnostics)
         return board, {**source, "diagnostics": diagnostics, "format": "EasyEDA Pro V3", "reader": "lceda-pro-project",
                                   "target_version": VERSION}
+    if lceda_pcb is not None:
+        raise ValueError("lceda_pcb requires an EasyEDA Pro V3 project for each revision")
     if ext == ".brd":
         return eagle_board(path), {**source, "format": "EAGLE XML", "reader": "eagle-xml"}
     if ext in (".xml", ".ipc2581"):
@@ -201,7 +203,7 @@ def load_board(path, stage, required_version=None, *, portable=False, lceda_pcb=
     if portable and ext in IMPORTS:
         raise ValueError("This reader requires KiCad 10. Use an IPC-2581 export from your own PCB editor for portable review.")
     if ext != ".kicad_pcb" and ext not in IMPORTS:
-        raise ValueError("Expected .kicad_pcb, .PcbDoc, PADS ASCII .asc, EasyEDA Standard PCB .json, EAGLE XML .brd or IPC-2581 .xml")
+        raise ValueError("Expected an EasyEDA Pro V3 .epro/.epro2, .kicad_pcb, .PcbDoc, PADS ASCII .asc, EasyEDA Standard PCB .json, EAGLE XML .brd or IPC-2581 .xml")
     cli, version = resolve_kicad_cli(required_version, required_major=10 if ext in IMPORTS else None)
     env = kicad_environment(stage, version)
     warnings = []
@@ -298,10 +300,18 @@ def compare_boards(baseline, candidate, output_dir, contract=None, engine_versio
     with TemporaryDirectory(dir=dest.parent, prefix=".board-review-") as tmp:
         stage = Path(tmp)/"review"
         stage.mkdir()
+        if isinstance(review, dict) and review.get("scope") == "erc":
+            from .lceda_erc import compare_erc
+
+            if contract is not None:
+                raise ValueError("A BOM or pin contract requires full board review")
+            result = compare_erc((baseline, candidate), stage, review, engine_version)
+            save_json(stage/"revision.json", result)
+            stage.rename(dest)
+            return result
         selection = review.get("lceda_pcb") if isinstance(review, dict) else None
-        if selection is not None and (not isinstance(selection, str) or not selection.strip() or
-                any(Path(f).suffix.lower() != ".epro2" for f in (baseline, candidate))):
-            raise ValueError("lceda_pcb must identify a PCB document in both .epro2 sources")
+        if selection is not None and (not isinstance(selection, str) or not selection.strip()):
+            raise ValueError("lceda_pcb must be a nonempty PCB document UUID")
         before, left = load_board(baseline, stage/"baseline", engine_version, portable=portable, lceda_pcb=selection)
         after, right = load_board(candidate, stage/"candidate", engine_version, portable=portable, lceda_pcb=selection)
         checks = check_contract(after, {} if contract is None else contract)

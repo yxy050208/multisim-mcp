@@ -73,13 +73,17 @@ def evidence(spec, side, filename, output, version, board_hash, sessions=None, p
         evidence_path = Path(spec[side]).resolve(strict=True)
         body = evidence_path.read_bytes()
         record = json.loads(body)
+        from .lceda_erc import SCHEMA as ERC_SCHEMA, import_erc
         from .lceda_rules import RAW_SCHEMA, normalize
-        if isinstance(record, dict) and record.get("schema") == RAW_SCHEMA:
+        if isinstance(record, dict) and record.get("schema") == ERC_SCHEMA:
+            record = import_erc(evidence_path, filename, output, pcb_id=pcb_id, version=version, whole=True)
+        elif isinstance(record, dict) and record.get("schema") == RAW_SCHEMA:
+            from .lceda_board import is_v3_project
             from .platform_profiles import selected_platform
             if selected_platform() not in (None, "lceda-pro"):
                 raise ValueError("Select LCEDA Pro to review its native rule report")
-            if Path(filename).suffix.lower() != ".epro2":
-                raise ValueError("LCEDA Pro native reports require the matching .epro2")
+            if not is_v3_project(filename):
+                raise ValueError("LCEDA Pro native reports require the matching EasyEDA Pro V3 project")
             (output/"native-rules.json").write_bytes(body)
             record = normalize(record, filename, pcb_id)
             record["native_rules_sha256"] = digest(output/"native-rules.json")
@@ -216,9 +220,10 @@ def review_checks(spec, files, boards, stage, version, board_hashes):
     result = {"evidence": {}}
     if rules is not None:
         if rules == "lceda-pro":
+            from .lceda_board import is_v3_project
             from .platform_profiles import selected_platform
-            if selected_platform() not in (None, "lceda-pro") or any(Path(f).suffix.lower() != ".epro2" for f in files):
-                raise ValueError("Use LCEDA Pro with two .epro2 projects")
+            if selected_platform() not in (None, "lceda-pro") or not all(is_v3_project(f) for f in files):
+                raise ValueError("Use LCEDA Pro with two EasyEDA Pro V3 projects")
         for i, (side, file) in enumerate(zip(SIDES, files)):
             records[i] = evidence(rules, side, file, stage/side, version, board_hashes[i], spec.get("sessions"), spec.get("lceda_pcb"))
             result["evidence"][side] = {key: records[i][key] for key in ("engine","version","scope","board_sha256")}
@@ -226,6 +231,11 @@ def review_checks(spec, files, boards, stage, version, board_hashes):
                                             origin="native_run" if isinstance(rules, str) else "supplied")
         if any(records[0][k] != records[1][k] for k in ("engine","version","scope")):
             raise ValueError("Both rule reports must use the same engine, version and scope")
+        from .lceda_erc import SCHEMA as ERC_SCHEMA, same_scope
+        if any(rec.get("source_schema") == ERC_SCHEMA for rec in records):
+            if not all(rec.get("source_schema") == ERC_SCHEMA for rec in records):
+                raise ValueError("Both revisions require bound native ERC manifests")
+            same_scope(*records)
     for name in ("erc", "drc"):
         result[name] = rule_change(*records, name)
     if "dc_fixture" in spec:

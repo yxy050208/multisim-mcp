@@ -1,6 +1,6 @@
 # 嘉立创 EDA 专业版单平台改版复核
 
-本接入面向专业版 **4.1.105**。一个项目导出的 `.epro2` 同时包含封装、物理焊盘和网络。前端直接读取工程，以位号比较元件值、封装、制造商及供应商料号，以焊盘编号比较网络。对只提供图纸、缺少嵌入封装的输入，会报告缺项。原生规则采集需要已完成厂商首次注册、并已打开工程的专业版桌面编辑器。[厂商 CLI](https://prodocs.lceda.cn/cn/api/guide/cli.html) · [原生文件格式](https://github.com/easyeda/easyeda-client-cli/blob/main/easyeda-format.md)
+本接入面向专业版 **4.1.105**。导出的 V3 工程（`.epro` 或 `.epro2`）同时包含封装、物理焊盘和网络。前端直接读取工程，以位号比较元件值、封装、制造商及供应商料号，以焊盘编号比较网络。对只提供图纸、缺少嵌入封装的输入，会报告缺项。原生规则采集需要已完成厂商首次注册、并已打开工程的专业版桌面编辑器。导入已保存的报告可以离线完成。[厂商 CLI](https://prodocs.lceda.cn/cn/api/guide/cli.html) · [原生文件格式](https://github.com/easyeda/easyeda-client-cli/blob/main/easyeda-format.md)
 
 ## 安装与基本比较
 
@@ -37,6 +37,40 @@ multisim-mcp board compare before/project.epro2 after/project.epro2 --engine-ver
 
 该夹具由 MCP 根据板内两个实际焊盘及阻值做直流节点分析。请将示例网络名换成本板的网络名。缺少模型或对应网络的通道会报告未判定。带 `--review` 的命令退出码为 0 表示所有要求的域均可判定，1 表示缺项或触发显式失败条件，2 表示数据或命令错误。查看 `review.unassessed_domains` 获取缺项。
 
+## 导入公开的原生 ERC
+
+对于已有的 `strictPass/verbose` JSON，使用同一修订的 V3 工程（`.epro` 或 `.epro2`），或作者从该编辑工程导出的 `project_ref.json`。V3 读取器检查归档中的 `project2.json` 和 `.epru` 设计记录。工程引用中的 `projectUuid`、`pcbUuid`、`schUuid` 和 `pages` 可用于只复核原理图的情形。独立编辑的图页和后来合并的整板可能具有不同 UUID。
+
+下面的清单对应 VERSO-2 的 S01 USB 原始图页。把作者的 `project_ref.json`、`drc.json` 与这份 `erc-source.json` 放在同一目录。准备自己的清单时，从同一次导出或固定的发布记录取得工程标识、检查版本、页范围及两个文件的 SHA-256。空报告本身没有页标识，来源由这份清单提供。[示例原件及项目引用](https://github.com/Masafuro/ADX/tree/2b6394b986f940a7857bba2931b3c30043e8d736/hardware/SANDBOX/SPECIAL/VERSO-2/2_pages/S01_USB_OTG_16P)
+
+```json
+{
+  "schema": "lceda-pro-erc-source-v1",
+  "version": "4.1.105",
+  "board_sha256": "d287e7e94094bc798abc5ef220fc5f09a6121661981f1c09277f63c8b75f4516",
+  "pcb_document": "36480b20c6818d1d",
+  "schematic_document": "fadd5119e40a6622",
+  "pages": ["d17edac3294e0adb"],
+  "report": "drc.json",
+  "report_sha256": "3bbce6fd2af2252d6c3ed91c5df0bfef648f7a5763e77d6b448c9998b3a2b2a1"
+}
+```
+
+```sh
+multisim-mcp board import-lceda-erc project_ref.json erc-source.json --output located --json
+```
+
+在 `located/evidence.json` 中读取 `strict_pass` 与 `erc`。`location.primitive_pointers` 与 `location.primitives` 一一对应。S01 的告警位于保留原始字节的 `located/native-erc.json`，路径为 `/verbose/0/primitives/0`。成功导入退出 0，即使原生检查有告警。错板、错页、摘要不符或输入损坏退出 2，输出目录只在导入成功后创建。
+
+要比较两个修订，继续使用 `board compare` 或 MCP 的 `compare_board_revisions`。给 `baseline` 和 `candidate` 传实际工程或工程引用，在 `review` 传入下列对象。CLI 用 `--review review.json` 读取它，清单路径相对于该文件。MCP 使用绝对清单路径。仅复核 ERC 时，返回两边的全部图元位置和增减统计，`complete` 专指所选页的 ERC。两边须能对应到同一 PCB、原理图与页范围。做完整板卡比较时可省去 `scope`，以两份 V3 工程为输入，并为每边提供覆盖该原理图所有页的清单。DRC 和仿真按各自的证据判定。
+
+```json
+{
+  "scope": "erc",
+  "rules": {"baseline": "before/erc-source.json", "candidate": "after/erc-source.json"}
+}
+```
+
 ## 比较专业版导出的波形
 
 在两版工程上使用相同激励、探针、单位和采样设置，导出各自的 CSV。将下例的 `lceda_waveforms` 替换上例的 `dc_fixture`。实际列名与导出标题一致时，复核器逐点比较，返回差异最大处的时间、两版数值及差值。它会核对原始文件摘要，拒绝样本轴、单位约定或文件绑定不完整的输入。单位由复核人按导出设置声明。多布局工程还需在两边波形记录中填入与 `lceda_pcb` 相同的 `pcb_document`。
@@ -54,4 +88,4 @@ multisim-mcp board compare before/project.epro2 after/project.epro2 --engine-ver
 
 本地验收使用 Linux x64 发行版验证了客户端版本和协议桥，文件读取、直流夹具和 MCP 调用在 Windows 上验证。原生报告定位与 CSV 比较使用带已知答案的接口样例测试。第二轮公开板卡的原生 ERC/DRC 和厂商仿真波形尚缺实采报告。
 
-第三轮使用新选的 VERSO-2 公开工程和作者在 4.1.105 上保存的逐页原理图规则结果。研究用导入程序将作者的 `strictPass/verbose` 格式接到现有解析器，在 17 个留出图页中找回 28 个原生告警图元，每一项都能回指原件。独立的单引脚网表预测漏掉了全部 10 个有告警的图页。这些页分别编辑，作者的集成 ERC 为 0 项，两个整板 DRC 阶段均公布 0 项。Luna 和 VERSO-2 的同板改版原生波形均待取得。研究用格式的常规 CLI/MCP 接入列入 1.3.2 计划。[公开原件](https://github.com/Masafuro/ADX/tree/2b6394b986f940a7857bba2931b3c30043e8d736/hardware/SANDBOX/SPECIAL/VERSO-2) · [1.3.2 验收计划](../../docs/PLAN_v1.3.2.md)
+在 VERSO-2 公开工程的 17 个留出图页上，CLI 和 MCP stdio 均找回 28 个原生告警图元，每项均可回指原件。先前的独立单引脚网表预测漏掉了全部 10 个阳性图页。这些页分别编辑，作者的集成 ERC 为 0 项，两个整板 DRC 阶段均公布 0 项。Luna 和 VERSO-2 的同板改版原生波形均待取得。[公开原件](https://github.com/Masafuro/ADX/tree/2b6394b986f940a7857bba2931b3c30043e8d736/hardware/SANDBOX/SPECIAL/VERSO-2) · [1.3.2 验收计划](../../docs/PLAN_v1.3.2.md)

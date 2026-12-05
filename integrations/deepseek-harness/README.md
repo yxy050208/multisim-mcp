@@ -6,9 +6,9 @@ include Python, Multisim, or local component templates. It uses the configured P
 server and does not bundle Python or Multisim. New capabilities remain limited to the
 documented validated circuit families.
 
-# Multisim MCP 的 DeepSeek Harness 插件
+# EDA-mcp 的 DeepSeek Harness 插件
 
-这是一个可独立安装的 Harness bundle。它把 Multisim MCP 注册为
+这是一个可独立安装的 Harness bundle。它把 EDA-mcp 注册为
 `mcp__multisim__*` 工具，并默认使用 `experiment` Tool Profile。
 
 ## 安装

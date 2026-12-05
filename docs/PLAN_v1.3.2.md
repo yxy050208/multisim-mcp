@@ -8,6 +8,8 @@
 
 本次优先交付嘉立创单平台安装、带来源的规则报告导入、受相同采样条件约束的波形比较，以及原有用户的升级路径。采样板的实测指标按有实板数据的工况列示。新 EDA 后端、桌面工作环境迁移和包名迁移另排版本。
 
+已有实现的 21 个提交已按父提交顺序核对，逐项列出功能依赖和验收范围。[候选提交清单](RELEASE_1_3_2_COMMITS.md)
+
 | 截止时间（北京） | 开发任务 | 验收产物 |
 | --- | --- | --- |
 | **12 月 6 日 18:00** | 从公开主干建立候选清单。识别采用 V3 内容的 `.epro` 与 `.epro2`，用归档目录与文档结构判别。为公开的 `strictPass/verbose` 原理图报告补导入入口，保存原件摘要、图页 UUID、规则、图元 ID 和原始 JSON 指针。项目或范围不匹配时给出具体原因。 | 候选提交清单、解析回归和可追溯报告。VERSO-2 的 17 个留出图页应重现 28 个原生图元。可复用既有样本作回归，再冻结一组未参与修复的资料作验收。 |
@@ -16,6 +18,8 @@
 
 ## 上线判定
 
+第一天的本地验收已完成。CLI 与 MCP stdio 在 VERSO-2 的 17 个留出图页定位了 28 条原生告警，9 组错配输入均被拒绝。原始 V3 整板工程使用两种扩展名读得相同的 127 个元件、386 个有编号引脚和 73 个网络。两种协议的通用、嘉立创连接分别列出 128 和 2 个工具。[原生 ERC 用法及样本](../examples/board-review/LCEDA_PRO.md#导入公开的原生-erc)
+
 - **电路证据**。原生报告回读、离线规则推断、仿真模型和台架测量分别注明来源。VERSO-2 的独立页可能出现跨页端口悬空警告，集成工程应使用自己的 ERC。缺原生报告时返回未判定。单引脚网表推断本轮漏掉 10 个告警页，在其他独立样本验证前保持实验状态。[原始单页设计和报告](https://github.com/Masafuro/ADX/tree/2b6394b986f940a7857bba2931b3c30043e8d736/hardware/SANDBOX/SPECIAL/VERSO-2/2_pages)
 - **安装与兼容**。Windows、Linux、macOS 验证通用安装及 1.3.1 → 候选包升级。嘉立创专用连接验证 2 个工具，通用连接验证当前 128 个工具及名称，分别跑现代与兼容协议。KiCad 9/10 Linux、ngspice、GNUCAP 和已受影响的 Windows 原生路径按现有 CI 与实机条件复核，缺项写入版本说明。[平台安装](EDA_INSTALL.md) · [CI](../.github/workflows/ci.yml)
 - **分发**。核对 `mcp_server/pyproject.toml`、`multisim_mcp.__version__`、`server.json` 的两个版本字段、`integrations/deepseek-harness/package.json` 和 `compatibility/deepseek-harness.json`。CI 里的已发布升级起点继续指向 1.3.1。检查公开包内容、许可证、发布审计和下载哈希。DSH 用既有包名、客户端注册名及启动参数做真实安装。安装回归、错误通过规则检查或哈希冲突均阻断上线。某个渠道延迟时，在发布说明单独记录各渠道的实际状态。[发布说明](PUBLISHING.md) · [DSH 发布流程](DEEPSEEK_HARNESS_NPM_RELEASE.md)
@@ -23,6 +27,6 @@
 
 ## 项目名称
 
-建议在 1.3.2 使用展示名 **YXY EDA MCP**，副标题为“多平台电路设计与验证（原 multisim-mcp）”。它保留用户熟悉的 EDA MCP 表述，并用现有维护者的 GitHub 标识区别同名项目。将新定位写进中英文 README 和市场描述，安装命令继续用 `multisim-mcp`，Python 模块沿用 `multisim_mcp`。仓库地址、`io.github.yxy050208/multisim-mcp`、`multisim-mcp-dsh-plugin`、DSH 客户端注册名和原有环境变量继续承接现有用户升级。
+1.3.2 采用展示名 **EDA-mcp**，英文说明为 “Multi-platform circuit design, simulation and board revision review”。中英文 README、Python 包和市场元数据使用这个名称。安装命令继续用 `multisim-mcp`，Python 模块沿用 `multisim_mcp`。仓库地址、`io.github.yxy050208/multisim-mcp`、`multisim-mcp-dsh-plugin`、DSH 客户端注册名和原有环境变量继续承接现有用户升级。
 
 `eda-mcp` 在 PyPI 已指向探索性数据分析工具，GitHub 也有同名的 KiCad 项目。用户执行 `pip install eda-mcp` 会装到别的项目。另一个考虑过的名称 CircuitBench 已用于 AI 电路设计评估。1.3.2 发布前以现有安装命令做回归。如后续要迁移包名，应单独安排旧 CLI、PyPI 升级、Registry 发现、DSH 商店入口和回滚演练。[PyPI 上现有的 eda-mcp](https://pypi.org/project/eda-mcp/) · [GitHub 上同名的 KiCad 项目](https://github.com/SaeronLab/eda-mcp) · [CircuitBench 项目](https://github.com/ksaad20/Circuit-Bench)

@@ -1,8 +1,8 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.yxy050208/multisim-mcp",
-  "title": "Multisim MCP",
-  "description": "Generate Multisim circuits, run simulations, export data, and create experiment reports.",
+  "title": "EDA-mcp",
+  "description": "Design circuits, run simulations and review board revisions across EDA platforms.",
   "repository": {
     "url": "https://github.com/yxy050208/multisim-mcp",
     "source": "github"

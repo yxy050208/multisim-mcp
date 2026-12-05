@@ -1,16 +1,15 @@
-# Multisim MCP + Skills
+# EDA-mcp
 
 [![Glama MCP server score](https://glama.ai/mcp/servers/yxy050208/multisim-mcp/badges/score.svg)](https://glama.ai/mcp/servers/yxy050208/multisim-mcp)
 [![DeepSeek Harness npm bundle](https://img.shields.io/npm/v/multisim-mcp-dsh-plugin.svg?label=dsh%20plugin)](https://www.npmjs.com/package/multisim-mcp-dsh-plugin)
 
 [中文（当前）](README.md) | [English](README.en.md)
 
-让 AI Agent 根据实验要求自动生成 Multisim 电路、运行仿真、提取实验数据，并导出
-电路图、CSV、波形图和实验报告。
+多平台电路设计、仿真与改版复核。可以用 Multisim 生成可编辑电路，用 KiCad 验证板卡，或从嘉立创 EDA 专业版的原生报告追查 ERC 告警。公开安装包和原有命令继续使用 `multisim-mcp`。[平台与能力](docs/EDA_INSTALL.md)
 
 ## 按 EDA 平台安装
 
-从仓库根目录运行 `python install.py` 安装通用 MCP 接入。只用一个平台时，运行 `python install.py kicad`、`python install.py multisim`、`python install.py ngspice`、`python install.py gnucap` 或 `python install.py ltspice`。也可以用 `python install.py kicad ngspice --client codex` 一次生成两条独立连接。安装器复用本机已有的 EDA 软件，并打印客户端配置片段的位置。[安装与首次验证](docs/EDA_INSTALL.md)
+从仓库根目录运行 `python install.py` 安装通用 MCP 接入。只用一个平台时，可以运行 `python install.py lceda-pro` 接入嘉立创专业版，或选择 `kicad`、`multisim`、`ngspice`、`gnucap`、`ltspice`。用 `python install.py kicad ngspice --client codex` 可以一次生成两条独立连接。安装器复用本机已有的 EDA 软件，并打印客户端配置片段的位置。[安装与首次验证](docs/EDA_INSTALL.md)
 
 ## 开源发布状态
 

@@ -1,12 +1,44 @@
 """Physical BOM and pad connectivity in an EasyEDA Pro V3 project archive."""
 from collections import defaultdict
 import json
+from pathlib import Path
 import re
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile, is_zipfile
 
 from .board_revisions import Board
 
 VERSION = "4.1.105"
+
+
+def project_log(archive):
+    names = archive.namelist()
+    logs = [name for name in names if name.lower().endswith(".epru")]
+    if names.count("project2.json") != 1 or len(logs) != 1:
+        raise ValueError("Expected a single EasyEDA Pro V3 project with project2.json and one .epru log")
+    try:
+        project = json.loads(archive.read("project2.json"))
+    except (UnicodeError, ValueError) as exc:
+        raise ValueError("Invalid EasyEDA Pro V3 project2.json metadata") from exc
+    if not isinstance(project, dict):
+        raise ValueError("Invalid EasyEDA Pro V3 project2.json metadata")
+    return logs[0]
+
+
+def is_v3_project(path):
+    """Recognize the archive contents. Report older or damaged EDA archives explicitly."""
+    path = Path(path)
+    expected = path.suffix.lower() in (".epro", ".epro2")
+    if is_zipfile(path):
+        try:
+            with ZipFile(path) as archive:
+                if expected or "project2.json" in archive.namelist():
+                    project_log(archive)
+                    return True
+        except BadZipFile as exc:
+            raise ValueError("Damaged EasyEDA Pro V3 project archive") from exc
+    if expected:
+        raise ValueError("Expected an EasyEDA Pro V3 ZIP project with project2.json and an .epru log")
+    return False
 
 
 def project_documents(path):
@@ -15,13 +47,10 @@ def project_documents(path):
     kinds = {"PCB", "FOOTPRINT", "DEVICE", "SCH_PAGE", "SCH", "BOARD"}
     keep = {"META", "COMPONENT", "ATTR", "PAD", "VIA", "PAD_NET"}
     with ZipFile(path) as archive:
-        names = archive.namelist()
-        logs = [name for name in names if name.lower().endswith(".epru")]
-        if names.count("project2.json") != 1 or len(logs) != 1:
-            raise ValueError("Expected a single-project EasyEDA Pro .epro2 archive")
+        log = project_log(archive)
         current = None
         client = ""
-        with archive.open(logs[0]) as stream:
+        with archive.open(log) as stream:
             for number, line in enumerate(stream, 1):
                 line = line.strip()
                 if not line:
@@ -45,12 +74,26 @@ def project_documents(path):
                             current[item] = (ticket, client, json.loads(payload) if payload else None)
                 except (KeyError, TypeError, ValueError) as exc:
                     raise ValueError(f"Invalid EasyEDA Pro project record {number}: {exc}") from exc
+    if not documents:
+        raise ValueError("No supported EasyEDA Pro documents in the V3 project log")
     return {key: {k: v[2] for k, v in records.items() if isinstance(v[2], dict)}
             for key, records in documents.items()}
 
 
 def metadata(records):
     return records.get(("META", "META"), {})
+
+
+def schematic_pages(documents, pcb, schematic):
+    if ("PCB", pcb) not in documents:
+        raise ValueError("Native report PCB document differs from the selected PCB")
+    owner = metadata(documents["PCB", pcb]).get("board")
+    schematics = {uid: metadata(data).get("board") for (kind, uid), data in documents.items() if kind == "SCH"}
+    ambiguous = not owner and (len(schematics) != 1 or sum(kind == "PCB" for kind, _ in documents) != 1)
+    if schematic not in schematics or (owner and schematics[schematic] != owner) or ambiguous:
+        raise ValueError("Native report schematic does not identify the selected board")
+    return {uid for (kind, uid), data in documents.items() if kind == "SCH_PAGE"
+            and metadata(data).get("schematic") == schematic}
 
 
 def component_value(attrs, device):

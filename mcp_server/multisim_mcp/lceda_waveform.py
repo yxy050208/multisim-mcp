@@ -2,19 +2,18 @@
 import csv
 from contextlib import ExitStack
 from itertools import zip_longest
-from pathlib import Path
 import shutil
 
 from .board_revisions import digest
-from .lceda_board import VERSION, project_documents
+from .lceda_board import VERSION, is_v3_project, project_documents
 from .platform_profiles import selected_platform
 from .revision_dc import finite
 from .revision_review import SIDES, text
 
 
 def compare_waveforms(spec, files, board_hashes, stage, pcb_id=None):
-    if selected_platform() not in (None, "lceda-pro") or any(Path(f).suffix.lower() != ".epro2" for f in files):
-        raise ValueError("LCEDA waveform comparison requires the corresponding .epro2 pair")
+    if selected_platform() not in (None, "lceda-pro") or not all(is_v3_project(f) for f in files):
+        raise ValueError("LCEDA waveform comparison requires the corresponding EasyEDA Pro V3 project pair")
     if not isinstance(spec, dict):
         raise ValueError("Expected an LCEDA waveform contract")
     axis, signal = text(spec, "axis"), text(spec, "signal")

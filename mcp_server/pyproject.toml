@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "multisim-mcp"
 version = "1.3.1"
-description = "Unofficial MCP server for NI Multisim Automation API"
+description = "EDA-mcp for circuit design, simulation and board revision review across EDA platforms"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

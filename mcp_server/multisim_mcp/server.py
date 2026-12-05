@@ -336,8 +336,10 @@ class MultisimMCPServer(MCPServer):
 
 mcp = MultisimMCPServer(
     connection_name(_PLATFORM_ID),
+    title="EDA-mcp",
     version=__version__,
     instructions=_PLATFORM.instructions if _PLATFORM else (
+        "Design and review circuits across EDA platforms. Use compare_board_revisions for board and native ERC review. "
         "Generate editable Multisim circuits, run validated experiments, and "
         "read completed experiment artifacts through multisim:// resources. "
         "Use submit_circuit_experiment for resilient long runs and "
@@ -3256,12 +3258,15 @@ def compare_board_revisions(
 ) -> dict[str, Any]:
     """Diff board BOM values, footprints and named pad connections against optional expectations.
 
-    Read EasyEDA Pro .epro2, KiCad, IPC-2581, EAGLE XML, Altium PcbDoc, PADS ASCII or EasyEDA Standard
+    Read EasyEDA Pro V3 (.epro or .epro2), KiCad, IPC-2581, EAGLE XML, Altium PcbDoc, PADS ASCII or EasyEDA Standard
     PCB JSON. The latter three require KiCad 10. Optional review compares ERC/DRC
     findings and a loaded resistive DC fixture or supplied simulation metrics.
     Use rules="kicad" for local native rules, or provide revision-bound evidence
     paths from one installed EDA. LCEDA Pro 4.1.105 accepts its native-rules.json
     pair, or rules="lceda-pro" plus baseline/candidate session IDs for live capture.
+    For published strictPass/verbose checks, pass review={"scope":"erc","rules":{"baseline":MANIFEST_A,
+    "candidate":MANIFEST_B}}. Both project inputs may be V3 archives or exported project references.
+    Each lceda-pro-erc-source-v1 manifest binds the original report digest to its PCB, schematic and pages.
     Write reports to a new directory.
     """
     from .board_revisions import compare_boards

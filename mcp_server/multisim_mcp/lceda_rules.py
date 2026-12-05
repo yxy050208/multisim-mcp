@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from .board_revisions import digest, save_json
-from .lceda_board import VERSION, metadata, project_documents
+from .lceda_board import VERSION, project_documents, schematic_pages
 
 ENGINE = "LCEDA Pro"
 SCOPE = "one board; strict schematic electrical rules and full PCB checkDetailed"
@@ -61,7 +61,7 @@ def text(value, description):
     return value
 
 
-def erc_findings(entry):
+def erc_findings(entry, *, source="native-rules.json", root="/erc/violations", pages=None, require_sheet=False):
     if entry is None:
         return None
     report, passed = entry["violations"], entry["passed"]
@@ -78,19 +78,27 @@ def erc_findings(entry):
         typ = node.get("type")
         if typ not in ("warn", "warning", "fatalError", "error"):
             raise ValueError("Unknown native schematic severity")
-        primitives = node["primitives"]
+        primitives = node.get("primitives")
         if not isinstance(primitives, list) or not primitives:
             raise ValueError("Native electrical finding lacks locatable objects")
         ids = []
         for item in primitives:
+            if not isinstance(item, dict):
+                raise ValueError("Invalid native schematic primitive")
             ident = text(item.get("primitiveId"), "primitive ID")
-            ids.append(f"{item.get('sheet') or entry['document']}/{ident}")
+            sheet = item.get("sheet")
+            if require_sheet or sheet is not None:
+                sheet = text(sheet, "primitive sheet")
+                if pages is not None and sheet not in pages:
+                    raise ValueError(f"Native ERC primitive {ident} belongs to another page: {sheet}")
+            ids.append(f"{sheet or entry['document']}/{ident}")
         result.append({"section": "schematic", "rule": text(node.get("rule"), "ERC rule"),
                        "severity": "warning" if typ in ("warning", "warn") else "error", "objects": sorted(ids),
-                       "location": {"file": "native-rules.json", "pointer": pointer, "document": entry["document"],
-                                    "primitives": primitives, "net": node.get("net")}})
+                       "location": {"file": source, "pointer": pointer, "document": entry["document"],
+                                    "primitives": primitives, "net": node.get("net"),
+                                    "primitive_pointers": [f"{pointer}/primitives/{i}" for i in range(len(primitives))]}})
     for i, node in enumerate(report):
-        visit(node, f"/erc/violations/{i}")
+        visit(node, f"{root}/{i}")
     if passed != (not result):
         raise ValueError("Native schematic gate disagrees with its details")
     return result
@@ -133,19 +141,16 @@ def normalize(raw, board_path, pcb_id=None):
     target = pcb_id or (next(iter(pcbs)) if len(pcbs) == 1 else None)
     if target not in pcbs or (raw["drc"] is not None and raw["drc"].get("document") != target):
         raise ValueError("Native report PCB document differs from the selected PCB")
+    pages = None
     if raw["erc"] is not None:
         schematic = raw["erc"].get("document")
-        owner = metadata(documents["PCB", target]).get("board")
-        schematics = {uid: metadata(data).get("board") for (kind, uid), data in documents.items() if kind == "SCH"}
-        if schematic not in schematics or (owner and schematics[schematic] != owner) or (not owner and len(schematics) != 1):
-            raise ValueError("Native report schematic does not identify the selected board")
-        pages = {uid for (kind, uid), data in documents.items() if kind == "SCH_PAGE"
-                 and metadata(data).get("schematic") == schematic}
+        pages = schematic_pages(documents, target, schematic)
         recorded = raw["erc"].get("pages")
-        if not isinstance(recorded, list) or not pages or set(recorded) != pages:
+        if (not isinstance(recorded, list) or not pages or len(recorded) != len(pages)
+                or not all(isinstance(page, str) for page in recorded) or set(recorded) != pages):
             raise ValueError("Native schematic page coverage differs from the project")
     return {"schema": "eda-review-evidence-v1", "engine": ENGINE, "version": VERSION, "scope": SCOPE,
-            "board_sha256": raw["board_sha256"], "erc": erc_findings(raw["erc"]), "drc": drc_findings(raw["drc"])}
+            "board_sha256": raw["board_sha256"], "erc": erc_findings(raw["erc"], pages=pages), "drc": drc_findings(raw["drc"])}
 
 
 _ARCHIVE = """

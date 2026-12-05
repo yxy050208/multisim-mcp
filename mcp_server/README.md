@@ -1,13 +1,12 @@
-# Multisim MCP
+# EDA-mcp
 
 <!-- mcp-name: io.github.yxy050208/multisim-mcp -->
 
 From the source repository, `python install.py` configures a universal MCP connection.
-Append `multisim`, `kicad`, `ngspice` or `gnucap` to install the connection for a locally available platform.
+Append `multisim`, `kicad`, `lceda-pro`, `ngspice`, `gnucap` or `ltspice` to install the connection for a locally available platform.
 [Platform installation guide](https://github.com/yxy050208/multisim-mcp/blob/main/docs/EDA_INSTALL.md)
 
-Unofficial Windows MCP server for creating NI Multisim schematics, running
-experiments, exporting data, and generating reproducible reports.
+Multi-platform MCP server for circuit design, simulation and board revision review. Install the Python package and invoke the CLI as `multisim-mcp`.
 
 非官方 Multisim 自动化 MCP：从受限 SPICE 网表生成可编辑电路图，调用本机
 Multisim 执行实验，并导出 `.ms14`、原理图、raw、CSV、SVG 和 Markdown 报告。
