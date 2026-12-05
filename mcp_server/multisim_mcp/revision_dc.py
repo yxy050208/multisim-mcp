@@ -34,17 +34,20 @@ def resistance(value):
 
 def dc_operating_point(board, fixture):
     keys = {"resistors", "ground", "rails_v", "loads_ohm", "probe_net", "tolerance_v"}
-    if not isinstance(fixture, dict) or set(fixture) != keys:
+    if not isinstance(fixture, dict) or not keys <= set(fixture) <= (keys | {"pullups"}):
         raise ValueError(f"dc_fixture requires {', '.join(sorted(keys))}")
     refs, ground, rails, loads, probe = (fixture[k] for k in ("resistors", "ground", "rails_v", "loads_ohm", "probe_net"))
+    pullups = fixture.get("pullups", {})
+    if not isinstance(pullups, dict):
+        raise ValueError("pullups must map board nets to an external voltage and series resistance")
     if (not isinstance(refs, list) or not refs or not all(isinstance(r, str) and r for r in refs)
             or len(set(refs)) != len(refs) or not isinstance(ground, str) or not isinstance(probe, str)
-            or not isinstance(rails, dict) or not rails or not isinstance(loads, dict)
-            or not all(isinstance(name, str) for name in (*rails, *loads))):
+            or not isinstance(rails, dict) or not (rails or pullups) or not isinstance(loads, dict)
+            or not all(isinstance(name, str) for name in (*rails, *loads, *pullups))):
         raise ValueError("Supply distinct two-pin resistor references, ground, rails, loads and probe net")
     board_nets = set(board.pins.values()) - {None}
-    named = {ground, probe, *rails, *loads}
-    if ground in rails or ground in loads or any(not n for n in named):
+    named = {ground, probe, *rails, *loads, *pullups}
+    if ground in rails or ground in loads or ground in pullups or any(not n for n in named):
         raise ValueError("A fixture rail or load conflicts with ground or has no name")
     if not named <= board_nets:
         raise UnmodeledFixture(f"Missing fixture nets: {sorted(named-board_nets)}")
@@ -68,6 +71,14 @@ def dc_operating_point(board, fixture):
         lines.append(f"Rboard{len(components)} {node(pins['1'])} {node(pins['2'])} {ohms:.17g}")
     for i, (name, v) in enumerate(rails.items(), 1):
         lines.append(f"Vrail{i} {node(name)} 0 DC {finite(v, name):.17g}")
+    for i, (name, branch) in enumerate(pullups.items(), 1):
+        if not isinstance(branch, dict) or set(branch) != {"voltage_v", "resistance_ohm"}:
+            raise ValueError("An external pull-up requires voltage_v and resistance_ohm")
+        voltage = finite(branch["voltage_v"], name)
+        ohms = finite(branch["resistance_ohm"], name)
+        if ohms <= 0:
+            raise ValueError("External pull-up resistance must be positive")
+        lines.extend([f"Vpull{i} ext{i} 0 DC {voltage:.17g}", f"Rpull{i} ext{i} {node(name)} {ohms:.17g}"])
     for i, (name, ohms) in enumerate(loads.items(), 1):
         if finite(ohms, name) <= 0:
             raise ValueError("Fixture loads must be positive")

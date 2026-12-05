@@ -18,6 +18,11 @@ def register_parser(subparsers):
     design.add_argument("--compare-solvers", action="store_true", help="Compare protected reference load steps and crosstalk in ngspice and LTspice")
     design.add_argument("--filter-measurements", type=Path, help="JSON measurements for populating R6 and R7 on the simultaneous SAR board")
     design.add_argument("--digital-timing", action="store_true", help="simulate the digital board using Icarus Verilog")
+    capture = commands.add_parser("capture-lceda", help="export an open LCEDA Pro 4.1.105 revision and its native rule results")
+    capture.add_argument("--session", required=True)
+    capture.add_argument("--pcb", help="native PCB document UUID for a multi-layout project")
+    capture.add_argument("--output", required=True, type=Path)
+    capture.add_argument("--json", dest="json_command", action="store_true")
     compare = commands.add_parser("compare", help="compare two board files and check candidate pad/BOM assertions")
     compare.add_argument("baseline")
     compare.add_argument("candidate")
@@ -103,6 +108,11 @@ def run(args, json_output):
                                     args.digital_timing, filter_measurements=readings, compare_solvers=args.compare_solvers)
             passed = report["success"]
             summary = report["status"]
+        elif args.board_action == "capture-lceda":
+            from .lceda_rules import capture
+
+            report = capture(args.session, args.output, args.pcb)
+            passed, summary = True, report["rules"]
         elif args.board_action == "bench-kit":
             from .sar_bench_kit import create_bench_kit
 

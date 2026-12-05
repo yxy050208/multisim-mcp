@@ -180,6 +180,7 @@ from multisim_mcp.multisim_client import Ms14Codec
 from multisim_mcp.multisim_backend import MultisimBackend
 from multisim_mcp.ngspice_backend import NgspiceBackend, cancellable_process_runner
 from multisim_mcp.gnucap_backend import GnucapBackend
+from multisim_mcp.lceda_backend import LcedaReviewBackend
 from multisim_mcp.ltspice_backend import LtspiceBackend
 from multisim_mcp.kicad_backend import KiCadBackend
 from multisim_mcp.platform_profiles import PLATFORM_PROFILES, connection_name, selected_platform
@@ -2723,12 +2724,13 @@ def _eda_application_service(*, kicad_version: str | None = None) -> EdaApplicat
         MultisimBackend(_create_schematic_impl, _run_spice_netlist_impl),
         NgspiceBackend(),
         KiCadBackend(kicad_version),
+        LcedaReviewBackend(),
         GnucapBackend(),
         LtspiceBackend(),
     )
     return EdaApplicationService(
         (adapter for adapter in adapters if not _PLATFORM or adapter.backend_id == _PLATFORM_ID),
-        fallback_backends=("gnucap", "ltspice"),
+        fallback_backends=("gnucap", "ltspice", "lceda-pro"),
     )
 
 
@@ -3254,11 +3256,13 @@ def compare_board_revisions(
 ) -> dict[str, Any]:
     """Diff board BOM values, footprints and named pad connections against optional expectations.
 
-    Read KiCad, IPC-2581, EAGLE XML, Altium PcbDoc, PADS ASCII or EasyEDA Standard
+    Read EasyEDA Pro .epro2, KiCad, IPC-2581, EAGLE XML, Altium PcbDoc, PADS ASCII or EasyEDA Standard
     PCB JSON. The latter three require KiCad 10. Optional review compares ERC/DRC
     findings and a loaded resistive DC fixture or supplied simulation metrics.
     Use rules="kicad" for local native rules, or provide revision-bound evidence
-    paths from one installed EDA. Write reports to a new directory.
+    paths from one installed EDA. LCEDA Pro 4.1.105 accepts its native-rules.json
+    pair, or rules="lceda-pro" plus baseline/candidate session IDs for live capture.
+    Write reports to a new directory.
     """
     from .board_revisions import compare_boards
 

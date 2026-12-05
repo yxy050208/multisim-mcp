@@ -178,11 +178,20 @@ def kicad_board(path):
 IMPORTS = {".pcbdoc": ("altium", "Altium Designer"), ".asc": ("pads", "PADS"), ".json": ("auto", "EasyEDA")}
 
 
-def load_board(path, stage, required_version=None, *, portable=False):
+def load_board(path, stage, required_version=None, *, portable=False, lceda_pcb=None):
     path = Path(path).resolve(strict=True)
     ext = path.suffix.lower()
     stage.mkdir()
     source = {"file": path.name, "sha256": digest(path)}
+    if ext == ".epro2":
+        from .lceda_board import VERSION, read_board
+
+        if required_version and required_version != VERSION:
+            raise ValueError(f"LCEDA Pro review targets {VERSION}")
+        diagnostics = {}
+        board = read_board(path, pcb_id=lceda_pcb, diagnostics=diagnostics)
+        return board, {**source, "diagnostics": diagnostics, "format": "EasyEDA Pro V3", "reader": "lceda-pro-project",
+                                  "target_version": VERSION}
     if ext == ".brd":
         return eagle_board(path), {**source, "format": "EAGLE XML", "reader": "eagle-xml"}
     if ext in (".xml", ".ipc2581"):
@@ -259,7 +268,10 @@ def board_delta(before, after):
     removed = sorted(before.components.keys() - after.components.keys())
     changes = []
     for ref in sorted(before.components.keys() & after.components.keys()):
-        for key in ("value", "package"):
+        fields = ("value", "package", "manufacturer_part", "supplier_part")
+        for key in fields:
+            if key not in before.components[ref] or key not in after.components[ref]:
+                continue
             a, b = before.components[ref][key], after.components[ref][key]
             if a != b:
                 changes.append({"ref": ref, "field": key, "before": a, "after": b})
@@ -286,8 +298,12 @@ def compare_boards(baseline, candidate, output_dir, contract=None, engine_versio
     with TemporaryDirectory(dir=dest.parent, prefix=".board-review-") as tmp:
         stage = Path(tmp)/"review"
         stage.mkdir()
-        before, left = load_board(baseline, stage/"baseline", engine_version, portable=portable)
-        after, right = load_board(candidate, stage/"candidate", engine_version, portable=portable)
+        selection = review.get("lceda_pcb") if isinstance(review, dict) else None
+        if selection is not None and (not isinstance(selection, str) or not selection.strip() or
+                any(Path(f).suffix.lower() != ".epro2" for f in (baseline, candidate))):
+            raise ValueError("lceda_pcb must identify a PCB document in both .epro2 sources")
+        before, left = load_board(baseline, stage/"baseline", engine_version, portable=portable, lceda_pcb=selection)
+        after, right = load_board(candidate, stage/"candidate", engine_version, portable=portable, lceda_pcb=selection)
         checks = check_contract(after, {} if contract is None else contract)
         delta = board_delta(before, after)
         result = {"schema_version": 1, "baseline": {**left, **before.counts()}, "candidate": {**right, **after.counts()},

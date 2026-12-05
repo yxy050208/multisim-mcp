@@ -93,7 +93,16 @@ _EXPERIMENTS = _SHARED | {
     "export_formal_experiment_report",
 }
 
+def _lceda_runtime() -> dict[str, Any]:
+    from .lceda_rules import probe
+    return probe()
+
+
 PLATFORM_PROFILES = {
+    "lceda-pro": PlatformProfile(
+        "Review EasyEDA Pro project revisions, compare physical pins and DC fixtures, and locate native ERC/DRC findings.",
+        frozenset({"runtime_status", "compare_board_revisions"}), _lceda_runtime, ("MULTISIM_MCP_LCEDA_CLI",),
+    ),
     "multisim": PlatformProfile(
         "Use the local NI Multisim COM worker to create editable schematics, run simulations and read experiment artifacts.",
         _EXPERIMENTS | {

@@ -16,6 +16,11 @@ def load_review(path):
         for side, value in spec["rules"].items():
             if isinstance(value, str):
                 spec["rules"][side] = str((path.parent/value).resolve())
+    if isinstance(spec, dict) and isinstance(spec.get("lceda_waveforms"), dict):
+        for side in SIDES:
+            source = spec["lceda_waveforms"].get(side)
+            if isinstance(source, dict) and isinstance(source.get("file"), str):
+                source["file"] = str((path.parent/source["file"]).resolve())
     return spec
 
 
@@ -39,11 +44,26 @@ def verify_project_inputs(record, filename):
             raise ValueError(f"Project input differs from the rule evidence: {name}")
 
 
-def evidence(spec, side, filename, output, version, board_hash):
+def evidence(spec, side, filename, output, version, board_hash, sessions=None, pcb_id=None):
     if spec == "kicad":
         from .revision_rules import native_evidence
 
         record = native_evidence(filename, output, version)
+        save_json(output/"evidence.json", record)
+    elif spec == "lceda-pro":
+        from .lceda_rules import archive_contents, capture, normalize
+
+        if not isinstance(sessions, dict) or set(sessions) != set(SIDES):
+            raise ValueError("LCEDA Pro live capture requires baseline and candidate sessions")
+        captured = capture(text(sessions, side), output/"capture", pcb_id)
+        if archive_contents(filename) != archive_contents(captured["board"]):
+            raise ValueError("The open editor session differs from the supplied revision")
+        native_path = output/"native-rules.json"
+        raw = json.loads(Path(captured["rules"]).read_bytes())
+        raw["board_sha256"] = board_hash  # Same design members, possibly different ZIP timestamps.
+        save_json(native_path, raw)
+        record = normalize(raw, filename, pcb_id)
+        record["native_rules_sha256"] = digest(native_path)
         save_json(output/"evidence.json", record)
     else:
         if not isinstance(spec, dict) or set(spec) != set(SIDES):
@@ -53,7 +73,22 @@ def evidence(spec, side, filename, output, version, board_hash):
         evidence_path = Path(spec[side]).resolve(strict=True)
         body = evidence_path.read_bytes()
         record = json.loads(body)
-        (output/"evidence.json").write_bytes(body)
+        from .lceda_rules import RAW_SCHEMA, normalize
+        if isinstance(record, dict) and record.get("schema") == RAW_SCHEMA:
+            from .platform_profiles import selected_platform
+            if selected_platform() not in (None, "lceda-pro"):
+                raise ValueError("Select LCEDA Pro to review its native rule report")
+            if Path(filename).suffix.lower() != ".epro2":
+                raise ValueError("LCEDA Pro native reports require the matching .epro2")
+            (output/"native-rules.json").write_bytes(body)
+            record = normalize(record, filename, pcb_id)
+            record["native_rules_sha256"] = digest(output/"native-rules.json")
+            save_json(output/"evidence.json", record)
+        else:
+            from .platform_profiles import selected_platform
+            if selected_platform() == "lceda-pro":
+                raise ValueError("Supply the original LCEDA Pro native-rules.json for each revision")
+            (output/"evidence.json").write_bytes(body)
     if not isinstance(record, dict) or record.get("schema") != "eda-review-evidence-v1":
         raise ValueError("Supply an eda-review-evidence-v1 record")
     if record.get("board_sha256") != board_hash or digest(Path(filename)) != board_hash:
@@ -63,7 +98,7 @@ def evidence(spec, side, filename, output, version, board_hash):
         text(record, key)
     if version and record["version"] != version:
         raise ValueError(f"{side} evidence version differs from the requested version")
-    if spec != "kicad" and "simulation_source" in record:
+    if isinstance(spec, dict) and "simulation_source" in record:
         source = record["simulation_source"]
         if not isinstance(source, dict):
             raise ValueError("Expected native simulation source metadata")
@@ -109,9 +144,19 @@ def rule_change(left, right, kind):
     if left.get(kind) is None or right.get(kind) is None:
         return {"status": "not_run", "missing": [s for s, r in zip(SIDES, (left, right)) if r.get(kind) is None]}
     before, after = (rule_counts(row[kind]) for row in (left, right))
+    added, resolved = occurrence_list(after-before), occurrence_list(before-after)
+    for changes, record in ((added, right), (resolved, left)):
+        locations = {}
+        for row in record[kind]:
+            if "location" in row:
+                key = (row["section"], row["rule"], row["severity"], tuple(sorted(row["objects"])))
+                locations.setdefault(key, []).append(row["location"])
+        for change in changes:
+            key = (change["section"], change["rule"], change["severity"], tuple(change["objects"]))
+            if key in locations:
+                change["locations"] = locations[key]
     return {"status": "compared", "baseline": sum(before.values()), "candidate": sum(after.values()),
-            "retained": sum((before & after).values()), "added": occurrence_list(after-before),
-            "resolved": occurrence_list(before-after)}
+            "retained": sum((before & after).values()), "added": added, "resolved": resolved}
 
 
 def metric_change(records, tolerances):
@@ -156,9 +201,11 @@ def metric_change(records, tolerances):
 
 
 def review_checks(spec, files, boards, stage, version, board_hashes):
-    if not isinstance(spec, dict) or set(spec)-{"rules","dc_fixture","dc_engine","metric_tolerances"}:
+    if not isinstance(spec, dict) or set(spec)-{"rules","dc_fixture","dc_engine","metric_tolerances","lceda_waveforms","sessions","lceda_pcb"}:
         raise ValueError("Review supports rules and either dc_fixture or metric_tolerances")
-    if "dc_fixture" in spec and "metric_tolerances" in spec:
+    if "sessions" in spec and spec.get("rules") != "lceda-pro":
+        raise ValueError("Editor sessions apply only to LCEDA Pro live capture")
+    if sum(k in spec for k in ("dc_fixture", "metric_tolerances", "lceda_waveforms")) > 1:
         raise ValueError("Choose a DC fixture or native metrics")
     engine = spec.get("dc_engine", "nodal")
     engines = ("nodal", "kicad-ngspice", "ngspice", "ltspice", "gnucap")
@@ -168,11 +215,15 @@ def review_checks(spec, files, boards, stage, version, board_hashes):
     records = [{}, {}]
     result = {"evidence": {}}
     if rules is not None:
+        if rules == "lceda-pro":
+            from .platform_profiles import selected_platform
+            if selected_platform() not in (None, "lceda-pro") or any(Path(f).suffix.lower() != ".epro2" for f in files):
+                raise ValueError("Use LCEDA Pro with two .epro2 projects")
         for i, (side, file) in enumerate(zip(SIDES, files)):
-            records[i] = evidence(rules, side, file, stage/side, version, board_hashes[i])
+            records[i] = evidence(rules, side, file, stage/side, version, board_hashes[i], spec.get("sessions"), spec.get("lceda_pcb"))
             result["evidence"][side] = {key: records[i][key] for key in ("engine","version","scope","board_sha256")}
             result["evidence"][side].update(file=f"{side}/evidence.json", sha256=digest(stage/side/"evidence.json"),
-                                            origin="native_run" if rules == "kicad" else "supplied")
+                                            origin="native_run" if isinstance(rules, str) else "supplied")
         if any(records[0][k] != records[1][k] for k in ("engine","version","scope")):
             raise ValueError("Both rule reports must use the same engine, version and scope")
     for name in ("erc", "drc"):
@@ -221,6 +272,9 @@ def review_checks(spec, files, boards, stage, version, board_hashes):
             delta = models["candidate"]["voltage_v"]-models["baseline"]["voltage_v"]
             simulation.update(status="compared", delta_v=delta, changed=abs(delta) > fixture["tolerance_v"])
         result["simulation"] = simulation
+    elif "lceda_waveforms" in spec:
+        from .lceda_waveform import compare_waveforms
+        result["simulation"] = compare_waveforms(spec["lceda_waveforms"], files, board_hashes, stage)
     elif "metric_tolerances" in spec:
         result["simulation"] = metric_change(records, spec["metric_tolerances"])
     else:
