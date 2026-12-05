@@ -23,6 +23,7 @@ def register_parser(subparsers):
     compare.add_argument("candidate")
     compare.add_argument("--output", required=True)
     compare.add_argument("--contract", type=Path, help="JSON file with components and/or pins to assert")
+    compare.add_argument("--review", type=Path, help="compare rule findings and simulation with a review JSON file")
     bench = commands.add_parser("bench", help="import same-frame AD7866 captures and compare with a simulated board")
     bench.add_argument("manifest", type=Path, help="capture manifest JSON")
     bench.add_argument("--simulation", required=True, type=Path, help="generated simultaneous SAR project directory")
@@ -134,12 +135,21 @@ def run(args, json_output):
             from .board_revisions import compare_boards
 
             contract = json.loads(args.contract.read_text(encoding="utf-8-sig")) if args.contract else None
-            report = compare_boards(args.baseline, args.candidate, args.output, contract, args.engine_version)
+            review = None
+            if args.review:
+                from .revision_review import load_review
+
+                review = load_review(args.review)
+            report = compare_boards(args.baseline, args.candidate, args.output, contract, args.engine_version, review=review)
             passed = report["contract_passed"] is not False
             summary = ("BOM changes: {0}, added: {1}, removed: {2}, pin changes: {3}".format(
                 *(len(report["delta"][key]) for key in ("component_changes", "added", "removed", "pin_changes"))))
             if report["checks"]:
                 summary += f", contract: {'passed' if passed else 'failed'}"
+            if review is not None:
+                checks = report["review"]
+                summary += "\n" + ", ".join(f"{name}: {checks[name]['status']}" for name in ("erc", "drc", "simulation"))
+                passed = passed and checks["complete"]
     except (OSError, ValueError, KeyError, ParseError, RuntimeError, subprocess.SubprocessError) as exc:
         if json_output:
             error = _cli_error("board", exc)

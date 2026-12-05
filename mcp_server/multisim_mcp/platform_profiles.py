@@ -83,7 +83,7 @@ def _gnucap_runtime() -> dict[str, Any]:
     return {"available": version is not None, "version": version}
 
 
-_SHARED = frozenset({"runtime_status", "design_bridge_preamplifier"})
+_SHARED = frozenset({"runtime_status", "design_bridge_preamplifier", "compare_board_revisions"})
 _EXPERIMENTS = _SHARED | {
     "lookup_component_mapping", "run_spice_netlist", "run_circuit_experiment",
     "run_verified_circuit_experiment", "register_experiment_artifacts",
@@ -110,7 +110,7 @@ PLATFORM_PROFILES = {
     "kicad": PlatformProfile(
         "Export editable KiCad projects and check their physical pins, ERC, BOM and PDF with the local KiCad CLI.",
         _SHARED | {"export_kicad_schematic", "lookup_component_mapping",
-                   "generate_functional_board", "compare_board_revisions"},
+                   "generate_functional_board"},
         _kicad_runtime,
         ("MULTISIM_MCP_KICAD_CLI",),
     ),

@@ -3250,16 +3250,19 @@ def generate_functional_board(
 @mcp.tool(com_serialized=False)
 def compare_board_revisions(
     baseline: str, candidate: str, output_dir: str, contract: dict[str, Any] | None = None,
-    engine_version: str | None = None,
+    engine_version: str | None = None, review: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Diff board BOM values, footprints and named pad connections against optional expectations.
 
     Read KiCad, IPC-2581, EAGLE XML, Altium PcbDoc, PADS ASCII or EasyEDA Standard
-    PCB JSON. The latter three require KiCad 10. Write reports to a new directory.
+    PCB JSON. The latter three require KiCad 10. Optional review compares ERC/DRC
+    findings and a loaded resistive DC fixture or supplied simulation metrics.
+    Use rules="kicad" for local native rules, or provide revision-bound evidence
+    paths from one installed EDA. Write reports to a new directory.
     """
     from .board_revisions import compare_boards
 
-    return compare_boards(baseline, candidate, output_dir, contract, engine_version)
+    return compare_boards(baseline, candidate, output_dir, contract, engine_version, review=review)
 
 
 @mcp.tool(com_serialized=False)

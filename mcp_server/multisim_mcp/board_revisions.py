@@ -142,6 +142,12 @@ def kicad_board(path):
         texts = {p.values(2)[1].lower(): p.values(3)[2] for p in fp.children("fp_text")}
         ref = props["Reference"].values(3)[2] if "Reference" in props else texts.get("reference", "")
         value = props["Value"].values(3)[2] if "Value" in props else texts.get("value")
+        pads = list(fp.children("pad"))
+        attrs = next(fp.children("attr"), None)
+        flags = attrs.source[attrs.start+1:attrs.end-1].split() if attrs else []
+        if not pads and ("*" in ref or "exclude_from_bom" in flags):
+            # Board-only artwork often repeats a placeholder reference across logos.
+            continue
         if not ref:
             # IPC exporters can invent fresh random identifiers for unannotated mounting hardware.
             xy = next(fp.children("at")).values(3)[1:]
@@ -150,7 +156,7 @@ def kicad_board(path):
         if ref in parts:
             raise ValueError(f"Ambiguous board reference {ref}")
         parts[ref] = {"value": value, "package": ident.split(":", 1)[-1]}
-        for pad in fp.children("pad"):
+        for pad in pads:
             number = pad.values(2)[1]
             if not number:
                 continue
@@ -172,7 +178,7 @@ def kicad_board(path):
 IMPORTS = {".pcbdoc": ("altium", "Altium Designer"), ".asc": ("pads", "PADS"), ".json": ("auto", "EasyEDA")}
 
 
-def load_board(path, stage, required_version=None):
+def load_board(path, stage, required_version=None, *, portable=False):
     path = Path(path).resolve(strict=True)
     ext = path.suffix.lower()
     stage.mkdir()
@@ -181,6 +187,10 @@ def load_board(path, stage, required_version=None):
         return eagle_board(path), {**source, "format": "EAGLE XML", "reader": "eagle-xml"}
     if ext in (".xml", ".ipc2581"):
         return ipc_board(path), {**source, "format": "IPC-2581", "reader": "ipc-2581"}
+    if portable and ext == ".kicad_pcb":
+        return kicad_board(path), {**source, "format": "KiCad", "reader": "kicad-file"}
+    if portable and ext in IMPORTS:
+        raise ValueError("This reader requires KiCad 10. Use an IPC-2581 export from your own PCB editor for portable review.")
     if ext != ".kicad_pcb" and ext not in IMPORTS:
         raise ValueError("Expected .kicad_pcb, .PcbDoc, PADS ASCII .asc, EasyEDA Standard PCB .json, EAGLE XML .brd or IPC-2581 .xml")
     cli, version = resolve_kicad_cli(required_version, required_major=10 if ext in IMPORTS else None)
@@ -261,7 +271,14 @@ def board_delta(before, after):
     return {"added": added, "removed": removed, "component_changes": changes, "pin_changes": pins}
 
 
-def compare_boards(baseline, candidate, output_dir, contract=None, engine_version=None):
+def compare_boards(baseline, candidate, output_dir, contract=None, engine_version=None, *, review=None):
+    from .platform_profiles import selected_platform
+
+    platform = selected_platform()
+    native_rules = isinstance(review, dict) and review.get("rules") == "kicad"
+    if native_rules and platform not in (None, "kicad"):
+        raise ValueError("Use rule evidence from the selected platform or run the KiCad connection.")
+    portable = platform not in (None, "kicad") or (review is not None and not native_rules)
     dest = Path(output_dir).resolve()
     if dest.exists():
         raise FileExistsError(dest)
@@ -269,8 +286,8 @@ def compare_boards(baseline, candidate, output_dir, contract=None, engine_versio
     with TemporaryDirectory(dir=dest.parent, prefix=".board-review-") as tmp:
         stage = Path(tmp)/"review"
         stage.mkdir()
-        before, left = load_board(baseline, stage/"baseline", engine_version)
-        after, right = load_board(candidate, stage/"candidate", engine_version)
+        before, left = load_board(baseline, stage/"baseline", engine_version, portable=portable)
+        after, right = load_board(candidate, stage/"candidate", engine_version, portable=portable)
         checks = check_contract(after, {} if contract is None else contract)
         delta = board_delta(before, after)
         result = {"schema_version": 1, "baseline": {**left, **before.counts()}, "candidate": {**right, **after.counts()},
@@ -278,6 +295,11 @@ def compare_boards(baseline, candidate, output_dir, contract=None, engine_versio
                   "contract_passed": all(c["pass"] for c in checks) if checks else None,
                   "missing_bom_values": {label: sorted(r for r,v in b.components.items() if v["value"] is None)
                                          for label,b in (("baseline", before), ("candidate", after))}}
+        if review is not None:
+            from .revision_review import review_checks
+
+            result["review"] = review_checks(review, (baseline, candidate), (before, after), stage, engine_version,
+                                             (left["sha256"], right["sha256"]))
         save_json(stage/"revision.json", result)
         stage.rename(dest)
     return result
