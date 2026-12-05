@@ -300,12 +300,12 @@ def compare_boards(baseline, candidate, output_dir, contract=None, engine_versio
     with TemporaryDirectory(dir=dest.parent, prefix=".board-review-") as tmp:
         stage = Path(tmp)/"review"
         stage.mkdir()
-        if isinstance(review, dict) and review.get("scope") == "erc":
-            from .lceda_erc import compare_erc
+        if isinstance(review, dict) and review.get("scope") in ("erc", "drc"):
+            from .lceda_erc import compare_native_rules
 
             if contract is not None:
                 raise ValueError("A BOM or pin contract requires full board review")
-            result = compare_erc((baseline, candidate), stage, review, engine_version)
+            result = compare_native_rules((baseline, candidate), stage, review, engine_version)
             save_json(stage/"revision.json", result)
             stage.rename(dest)
             return result

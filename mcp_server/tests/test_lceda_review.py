@@ -152,11 +152,27 @@ class LcedaTest(unittest.TestCase):
             path = self.root/(side+".csv")
             path.write_text("t,V(out)\n0,0\n1,"+str(1 + i/2)+"\n2,0\n", encoding="utf-8-sig")
             spec[side] = {"file": str(path), "sha256": digest(path), "board_sha256": digest(board),
-                          "version": VERSION, "test_condition": "same source and load"}
+                          "version": VERSION, "test_condition": "same source and load", "source": "test export",
+                          "conditions": {"analysis": "transient", "solver": "test solver", "solver_version": "1",
+                                         "stimulus": "3.3 V step", "load": "10k", "probe": "out to GND",
+                                         "axis_unit": "s", "signal_unit": "V"}}
         run = lambda folder: compare_boards(*self.inputs, self.root/folder, review={"lceda_waveforms": spec})
         result = run("ok")["review"]["simulation"]
         self.assertEqual((result["samples"],result["worst"]["axis_value"],result["worst"]["delta"]), (3,1,0.5))
         self.assertTrue(result["changed"])
+        for key in ("solver", "solver_version", "stimulus", "load", "probe", "signal_unit", "axis_unit"):
+            with self.subTest(key=key):
+                conditions = spec["candidate"]["conditions"]
+                prior = conditions[key]
+                conditions[key] += "-different"
+                with self.assertRaisesRegex(ValueError, "conditions differ|units differ"):
+                    run("incompatible")
+                self.assertFalse((self.root/"incompatible").exists())
+                conditions[key] = prior
+        spec["candidate"]["conditions"]["temperature_C"] = 75
+        with self.assertRaisesRegex(ValueError, "temperature_C"):
+            run("temperature")
+        del spec["candidate"]["conditions"]["temperature_C"]
         source = Path(spec["candidate"]["file"])
         source.write_text("t,V(out)\n0,0\n1.1,1.5\n2,0\n",encoding="utf8")
         with self.assertRaisesRegex(ValueError, "hash"):
@@ -165,6 +181,11 @@ class LcedaTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "sample axes"):
             run("mismatched")
         self.assertFalse((self.root/"mismatched").exists())
+        for side in ("baseline", "candidate"):
+            del spec[side]["conditions"]
+        legacy = run("legacy")["review"]["simulation"]
+        self.assertEqual(legacy["status"], "not_run")
+        self.assertIsNone(legacy["changed"])
 
     def test_platform_stdio(self):
         from mcp import Client

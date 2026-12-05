@@ -25,16 +25,18 @@ def register_parser(subparsers):
     capture.add_argument("--output", required=True, type=Path)
     capture.add_argument("--json", dest="json_command", action="store_true")
     erc = commands.add_parser("import-lceda-erc", help="locate an original LCEDA Pro strict schematic report")
-    erc.add_argument("project", help="V3 project archive or exported project reference JSON")
-    erc.add_argument("manifest", help="lceda-pro-erc-source-v1 manifest for the original report")
-    erc.add_argument("--pcb", help="expected PCB document UUID")
-    erc.add_argument("--output", required=True, type=Path, help="new directory for the original and its locations")
+    drc = commands.add_parser("import-lceda-drc", help="locate an original LCEDA Pro PCB report")
+    for parser, kind in ((erc, "erc"), (drc, "drc")):
+        parser.add_argument("project", help="V3 project archive or exported project reference JSON")
+        parser.add_argument("manifest", help=f"lceda-pro-{kind}-source-v1 manifest for the original report")
+        parser.add_argument("--pcb", help="expected PCB document UUID")
+        parser.add_argument("--output", required=True, type=Path, help="new directory for the original and its locations")
     compare = commands.add_parser("compare", help="compare two board files and check candidate pad/BOM assertions")
     compare.add_argument("baseline")
     compare.add_argument("candidate")
     compare.add_argument("--output", required=True)
     compare.add_argument("--contract", type=Path, help="JSON file with components and/or pins to assert")
-    compare.add_argument("--review", type=Path, help="review JSON for board rules and simulation, or scope=erc for native schematic reports")
+    compare.add_argument("--review", type=Path, help="review JSON for rules and simulation, or scope=erc/drc for native reports")
     compare.add_argument("--fail-on-change", action="store_true", help="exit 1 for detected changes in the review")
     bench = commands.add_parser("bench", help="import same-frame AD7866 captures and compare with a simulated board")
     bench.add_argument("manifest", type=Path, help="capture manifest JSON")
@@ -55,7 +57,7 @@ def register_parser(subparsers):
     importer.add_argument("directory", type=Path)
     for command in (kit, importer):
         command.add_argument("--json", dest="json_command", action="store_true", help="emit structured JSON")
-    for command in (design, compare, erc):
+    for command in (design, compare, erc, drc):
         command.add_argument("--engine-version", help="exact EDA engine version for this operation")
         command.add_argument("--json", dest="json_command", action="store_true", help="emit structured JSON")
 
@@ -125,6 +127,13 @@ def run(args, json_output):
             report = import_report(args.project, args.manifest, args.output, args.pcb, args.engine_version)
             passed = True
             summary = f"Imported {len(report['erc'])} native ERC findings (strict pass: {report['strict_pass']})"
+        elif args.board_action == "import-lceda-drc":
+            from .lceda_drc import import_drc
+            from .lceda_erc import import_report
+
+            report = import_report(args.project, args.manifest, args.output, args.pcb, args.engine_version, importer=import_drc)
+            passed = report["drc"] is not None
+            summary = f"{report['scope']}: {len(report['drc'])} findings" if passed else "Native PCB check incomplete"
         elif args.board_action == "bench-kit":
             from .sar_bench_kit import create_bench_kit
 
@@ -166,10 +175,12 @@ def run(args, json_output):
             if args.fail_on_change and review is None:
                 raise ValueError("--fail-on-change requires --review")
             report = compare_boards(args.baseline, args.candidate, args.output, contract, args.engine_version, review=review)
-            if report.get("scope") == "erc":
+            if report.get("scope") in ("erc", "drc"):
                 passed = True
-                erc = report["review"]["erc"]
-                summary = f"Native ERC findings: {erc['baseline']} baseline, {erc['candidate']} candidate"
+                kind = report["scope"]
+                diff = report["review"][kind]
+                summary = (f"Native {kind.upper()} findings: {diff['baseline']} baseline, {diff['candidate']} candidate"
+                           if diff["status"] == "compared" else f"Native {kind.upper()} check incomplete")
             else:
                 passed = report["contract_passed"] is not False
                 summary = ("BOM changes: {0}, added: {1}, removed: {2}, pin changes: {3}".format(

@@ -339,7 +339,7 @@ mcp = MultisimMCPServer(
     title="EDA-mcp",
     version=__version__,
     instructions=_PLATFORM.instructions if _PLATFORM else (
-        "Design and review circuits across EDA platforms. Use compare_board_revisions for board and native ERC review. "
+        "Design and review circuits across EDA platforms. Use compare_board_revisions for board, ERC and DRC review. "
         "Generate editable Multisim circuits, run validated experiments, and "
         "read completed experiment artifacts through multisim:// resources. "
         "Use submit_circuit_experiment for resilient long runs and "
@@ -3267,6 +3267,9 @@ def compare_board_revisions(
     For published strictPass/verbose checks, pass review={"scope":"erc","rules":{"baseline":MANIFEST_A,
     "candidate":MANIFEST_B}}. Both project inputs may be V3 archives or exported project references.
     Each lceda-pro-erc-source-v1 manifest binds the original report digest to its PCB, schematic and pages.
+    Use scope="drc" with lceda-pro-drc-source-v1 manifests for located PCB reports, including non-connection
+    checks. Full board review accepts lceda_waveforms with per-export solver, version, stimulus, load, probe
+    and units on an identical time or frequency grid.
     Write reports to a new directory.
     """
     from .board_revisions import compare_boards

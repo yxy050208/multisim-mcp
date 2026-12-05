@@ -20,6 +20,10 @@
 
 第一天的本地验收已完成。CLI 与 MCP stdio 在 VERSO-2 的 17 个留出图页定位了 28 条原生告警，9 组错配输入均被拒绝。原始 V3 整板工程使用两种扩展名读得相同的 127 个元件、386 个有编号引脚和 73 个网络。两种协议的通用、嘉立创连接分别列出 128 和 2 个工具。[原生 ERC 用法及样本](../examples/board-review/LCEDA_PRO.md#导入公开的原生-erc)
 
+第二天接入了两种 PCB DRC 导出。VERSO-4 作者的布线脚本和原件复现了 13 条非连接性违规。7 条间距违规的坐标、实际间距和规则下限均可回查，另有 2 条定位到带正负极性的网络对。13 条坐标与作者两位小数毫米标注的最大单轴差为 0.00449 mm。该项目记录了 4.1.105 桥接环境，原始阳性报告自身未嵌入构建号。[原生 DRC 用法与来源](../examples/board-review/LCEDA_PRO.md#定位原生-pcb-drc)
+
+Luna 两版的 CC1 夹具用 ngspice 47 各生成 101 个瞬态点和 41 个频点。匹配工况下两版逐点差为零。真实 LTspice 26.1.1 输出、不同时间网格及不相符的激励、负载、探针和单位均受到校验。两版的嘉立创编辑器原生波形仍待取得。Windows 和本机 Linux 已从公开 1.3.1 演练隔离升级和回退，原客户端配置逐字节一致；DSH 已通过正式宿主安装本地候选包并调用 `mcp__multisim__runtime_status`。仅演练包使用预发布版本号。[波形工况](../examples/board-review/LCEDA_PRO.md#比较专业版导出的波形) · [DSH 安装入口](../integrations/deepseek-harness/README.md)
+
 - **电路证据**。原生报告回读、离线规则推断、仿真模型和台架测量分别注明来源。VERSO-2 的独立页可能出现跨页端口悬空警告，集成工程应使用自己的 ERC。缺原生报告时返回未判定。单引脚网表推断本轮漏掉 10 个告警页，在其他独立样本验证前保持实验状态。[原始单页设计和报告](https://github.com/Masafuro/ADX/tree/2b6394b986f940a7857bba2931b3c30043e8d736/hardware/SANDBOX/SPECIAL/VERSO-2/2_pages)
 - **安装与兼容**。Windows、Linux、macOS 验证通用安装及 1.3.1 → 候选包升级。嘉立创专用连接验证 2 个工具，通用连接验证当前 128 个工具及名称，分别跑现代与兼容协议。KiCad 9/10 Linux、ngspice、GNUCAP 和已受影响的 Windows 原生路径按现有 CI 与实机条件复核，缺项写入版本说明。[平台安装](EDA_INSTALL.md) · [CI](../.github/workflows/ci.yml)
 - **分发**。核对 `mcp_server/pyproject.toml`、`multisim_mcp.__version__`、`server.json` 的两个版本字段、`integrations/deepseek-harness/package.json` 和 `compatibility/deepseek-harness.json`。CI 里的已发布升级起点继续指向 1.3.1。检查公开包内容、许可证、发布审计和下载哈希。DSH 用既有包名、客户端注册名及启动参数做真实安装。安装回归、错误通过规则检查或哈希冲突均阻断上线。某个渠道延迟时，在发布说明单独记录各渠道的实际状态。[发布说明](PUBLISHING.md) · [DSH 发布流程](DEEPSEEK_HARNESS_NPM_RELEASE.md)

@@ -74,9 +74,12 @@ def evidence(spec, side, filename, output, version, board_hash, sessions=None, p
         body = evidence_path.read_bytes()
         record = json.loads(body)
         from .lceda_erc import SCHEMA as ERC_SCHEMA, import_erc
+        from .lceda_drc import SCHEMA as DRC_SCHEMA, import_drc
         from .lceda_rules import RAW_SCHEMA, normalize
         if isinstance(record, dict) and record.get("schema") == ERC_SCHEMA:
             record = import_erc(evidence_path, filename, output, pcb_id=pcb_id, version=version, whole=True)
+        elif isinstance(record, dict) and record.get("schema") == DRC_SCHEMA:
+            record = import_drc(evidence_path, filename, output, pcb_id=pcb_id, version=version, whole=True)
         elif isinstance(record, dict) and record.get("schema") == RAW_SCHEMA:
             from .lceda_board import is_v3_project
             from .platform_profiles import selected_platform
@@ -231,10 +234,10 @@ def review_checks(spec, files, boards, stage, version, board_hashes):
                                             origin="native_run" if isinstance(rules, str) else "supplied")
         if any(records[0][k] != records[1][k] for k in ("engine","version","scope")):
             raise ValueError("Both rule reports must use the same engine, version and scope")
-        from .lceda_erc import SCHEMA as ERC_SCHEMA, same_scope
-        if any(rec.get("source_schema") == ERC_SCHEMA for rec in records):
-            if not all(rec.get("source_schema") == ERC_SCHEMA for rec in records):
-                raise ValueError("Both revisions require bound native ERC manifests")
+        from .lceda_erc import same_scope
+        if any("binding" in rec and "source_schema" in rec for rec in records):
+            if not all("binding" in rec and "source_schema" in rec for rec in records):
+                raise ValueError("Both revisions require bound native rule manifests")
             same_scope(*records)
     for name in ("erc", "drc"):
         result[name] = rule_change(*records, name)

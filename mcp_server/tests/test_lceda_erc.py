@@ -134,6 +134,9 @@ class PublishedErcTest(unittest.TestCase):
             trace = self.root/(side+".csv")
             trace.write_text(f"time,out\n0,0\n1,{i}\n", encoding="utf8")
             waveform[side] = {"file": str(trace), "version": VERSION, "test_condition": "same step",
+                              "source": "test export", "conditions": {"analysis": "transient", "stimulus": "1 V step",
+                              "load": "10k", "probe": "out to GND", "axis_unit": "s", "signal_unit": "V",
+                              "solver": "fixture", "solver_version": "1"},
                               "sha256": digest(trace), "board_sha256": digest(project), "pcb_document": "pcb"}
         data = compare_boards(before, after, self.root/"full", review={
             "rules": files, "lceda_pcb": "pcb", "lceda_waveforms": waveform})["review"]

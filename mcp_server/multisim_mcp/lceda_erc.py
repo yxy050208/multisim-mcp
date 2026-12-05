@@ -80,46 +80,51 @@ def import_erc(manifest, project, output, *, pcb_id=None, version=None, whole=Fa
     return record
 
 
-def import_report(project, manifest, output_dir, pcb_id=None, version=None):
+def import_report(project, manifest, output_dir, pcb_id=None, version=None, *, importer=import_erc):
     dest = Path(output_dir).resolve()
     if dest.exists():
         raise FileExistsError(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=dest.parent, prefix=".erc-import-") as tmp:
+    with TemporaryDirectory(dir=dest.parent, prefix=".rule-import-") as tmp:
         stage = Path(tmp)/"report"
         stage.mkdir()
-        record = import_erc(manifest, project, stage, pcb_id=pcb_id, version=version)
+        record = importer(manifest, project, stage, pcb_id=pcb_id, version=version)
         stage.rename(dest)
     return record
 
 
 def same_scope(left, right):
     a, b = left["binding"], right["binding"]
-    if (any(a[field] != b[field] for field in ("pcb_document", "schematic_document", "pages"))
+    if (any(a.get(field) != b.get(field) for field in ("pcb_document", "schematic_document", "pages"))
             or ("project_uuid" in a and "project_uuid" in b and a["project_uuid"] != b["project_uuid"])
-            or left["whole_schematic"] != right["whole_schematic"]):
-        raise ValueError("Native ERC reports cover different boards, schematics or pages")
+            or any(left.get(k) != right.get(k) for k in ("source_schema", "whole_schematic", "scope", "interface"))):
+        raise ValueError("Native rule reports cover different boards, schematics or pages, or use different rule scopes")
 
 
-def compare_erc(files, stage, review, version):
+def compare_native_rules(files, stage, review, version):
+    from .lceda_drc import import_drc
     from .revision_review import SIDES, rule_change
 
+    kind = review["scope"]
+    importer = {"erc": import_erc, "drc": import_drc}[kind]
     if set(review) - {"scope", "rules", "lceda_pcb"}:
-        raise ValueError("scope=erc accepts only the rules pair and an optional lceda_pcb")
+        raise ValueError(f"scope={kind} accepts only the rules pair and an optional lceda_pcb")
     manifests = review.get("rules")
     if not isinstance(manifests, dict) or set(manifests) != set(SIDES):
-        raise ValueError("Supply a baseline and candidate ERC manifest")
+        raise ValueError(f"Supply a baseline and candidate {kind.upper()} manifest")
     records = {}
     for side, project in zip(SIDES, files):
         directory = stage/side
         directory.mkdir()
-        records[side] = import_erc(text(manifests[side], f"{side} manifest"), project, directory,
-                                   pcb_id=review.get("lceda_pcb"), version=version)
+        records[side] = importer(text(manifests[side], f"{side} manifest"), project, directory,
+                                 pcb_id=review.get("lceda_pcb"), version=version)
     left, right = (records[side] for side in SIDES)
     same_scope(left, right)
-    changes = rule_change(left, right, "erc")
-    changed = bool(changes["added"] or changes["resolved"])
-    return {"schema_version": 1, "scope": "erc", **records, "has_changes": changed,
-            "review": {"erc": changes, "assessed_domains": ["erc"], "changed_domains": ["erc"] if changed else [],
-                       "unassessed_domains": [], "complete": True,
-                       "outcome": "changes_detected" if changed else "no_changes_detected"}}
+    changes = rule_change(left, right, kind)
+    complete = changes["status"] == "compared"
+    changed = bool(changes.get("added") or changes.get("resolved"))
+    return {"schema_version": 1, "scope": kind, **records, "has_changes": changed if complete else None,
+            "review": {kind: changes, "assessed_domains": [kind] if complete else [],
+                       "changed_domains": [kind] if changed else [], "unassessed_domains": [] if complete else [kind],
+                       "complete": complete, "outcome": ("incomplete" if not complete else
+                                                        "changes_detected" if changed else "no_changes_detected")}}

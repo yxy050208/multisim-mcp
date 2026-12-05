@@ -71,6 +71,32 @@ multisim-mcp board import-lceda-erc project_ref.json erc-source.json --output lo
 }
 ```
 
+## 定位原生 PCB DRC
+
+已有报告可用 `board import-lceda-drc PROJECT MANIFEST --output located --json`。成对复核使用 `board compare` 或 MCP `compare_board_revisions`，将上例的 `scope` 设置为 `drc`。单份导入退出 0 表示成功定位，退出 1 表示原生检查未完成，退出 2 表示输入有误。成对结果包含两版各自的全部位置、保留数和新增、消除项。
+
+下例绑定 VERSO-4 的布线阶段与作者导出时实际打开的 PCB。将作者的工程引用和报告分别存为 `project_ref.json` 与 `pcb_drc_report.json`。报告没有内嵌版本，来源字段指向作者记录 4.1.105 编辑器的文件。[原始报告](https://github.com/Masafuro/ADX/blob/2b6394b986f940a7857bba2931b3c30043e8d736/hardware/SANDBOX/SPECIAL/VERSO-4/5_route/pcb_drc_report.json) · [导出脚本](https://github.com/Masafuro/ADX/blob/2b6394b986f940a7857bba2931b3c30043e8d736/hardware/SANDBOX/SPECIAL/VERSO-4/scripts/apply_route_batch.mjs)
+
+```json
+{
+  "schema": "lceda-pro-drc-source-v1",
+  "interface": "pcb_Drc.check/verbose-nonconnection",
+  "version": "4.1.105",
+  "version_source": "Masafuro/ADX@2b6394b986f940a7857bba2931b3c30043e8d736 hardware/SANDBOX/SPECIAL/VERSO-4/0_concept/README.md",
+  "board_sha256": "0516ede602d9469296bd5dcbf3e00fb1d8cbad7e9d46833a20bb4fef742b067e",
+  "pcb_document": "c6fee9687e67772e",
+  "report": "pcb_drc_report.json",
+  "report_sha256": "4630320b9d539e89e459db6429d5e9cb33f5ab02f2cdfb95f0037a5090107650"
+}
+```
+
+| 报告接口 | 坐标及检查范围 |
+| --- | --- |
+| `pcb_Drc.checkDetailed` | 输入为包含 `state`、`failedItems`、`totalCount`、`violations` 的原生结果。PCB API 使用 mil，每 mil 为 0.0254 mm。未完成检查保留为未判定。 |
+| `pcb_Drc.check/verbose-nonconnection` | 输入为作者导出的 `nonConnDrcErrors`。保留 `explanation.errData.position` 原值，每单位为 0.254 mm。逐轴与作者保留两位小数的 `pos_mm` 核对，容差 0.005 mm。该范围只覆盖非连接性违规。 |
+
+定位结果给出 PCB 文档、原始 JSON 指针、原坐标/单位、mil 与 mm。带对象的记录保留原生 ID 与图层；只有 `net_P`、`net_N` 的记录按正负极性返回 `location.net_pair`，若原件仅给网络名，则只输出网络对。要用于整板复核，请提供完整的 `checkDetailed` 结果。[厂商 PCB API 单位](https://prodocs.easyeda.com/en/api/guide/cli.html) · [厂商详细 DRC 接口](https://prodocs.lceda.cn/cn/api/reference/pro-api.pcb_drc.checkdetailed.html)
+
 ## 比较专业版导出的波形
 
 在两版工程上使用相同激励、探针、单位和采样设置，导出各自的 CSV。将下例的 `lceda_waveforms` 替换上例的 `dc_fixture`。实际列名与导出标题一致时，复核器逐点比较，返回差异最大处的时间、两版数值及差值。它会核对原始文件摘要，拒绝样本轴、单位约定或文件绑定不完整的输入。单位由复核人按导出设置声明。多布局工程还需在两边波形记录中填入与 `lceda_pcb` 相同的 `pcb_document`。
@@ -80,12 +106,24 @@ multisim-mcp board import-lceda-erc project_ref.json erc-source.json --output lo
   "lceda_waveforms": {
     "axis": "Time", "axis_unit": "s", "signal": "V(out)", "signal_unit": "V",
     "absolute_tolerance": 0.01,
-    "baseline": {"file": "before/trace.csv", "sha256": "<CSV SHA-256>", "board_sha256": "<工程 SHA-256>", "version": "4.1.105", "test_condition": "3.3 V step, 10 kOhm load"},
-    "candidate": {"file": "after/trace.csv", "sha256": "<CSV SHA-256>", "board_sha256": "<工程 SHA-256>", "version": "4.1.105", "test_condition": "3.3 V step, 10 kOhm load"}
+    "baseline": {
+      "file": "before/trace.csv", "sha256": "<旧 CSV SHA-256>", "board_sha256": "<旧工程 SHA-256>",
+      "version": "4.1.105", "source": "before/仿真导出记录",
+      "conditions": {"analysis": "transient", "solver": "<求解器>", "solver_version": "<精确版本>",
+        "stimulus": "0–3.3 V step, rise 1 us", "load": "10 kOhm to GND", "probe": "OUT to GND",
+        "axis_unit": "s", "signal_unit": "V", "temperature_C": 25}
+    },
+    "candidate": {
+      "file": "after/trace.csv", "sha256": "<新 CSV SHA-256>", "board_sha256": "<新工程 SHA-256>",
+      "version": "4.1.105", "source": "after/仿真导出记录",
+      "conditions": {"analysis": "transient", "solver": "<求解器>", "solver_version": "<精确版本>",
+        "stimulus": "0–3.3 V step, rise 1 us", "load": "10 kOhm to GND", "probe": "OUT to GND",
+        "axis_unit": "s", "signal_unit": "V", "temperature_C": 25}
+    }
   }
 }
 ```
 
-本地验收使用 Linux x64 发行版验证了客户端版本和协议桥，文件读取、直流夹具和 MCP 调用在 Windows 上验证。原生报告定位与 CSV 比较使用带已知答案的接口样例测试。第二轮公开板卡的原生 ERC/DRC 和厂商仿真波形尚缺实采报告。
+从各自导出记录填写求解器、版本、激励、负载、探针及单位。瞬态使用 `transient` 和时间单位，扫频使用 `ac` 和频率单位。所有额外工况字段也参与比较。两个 CSV 的轴值须逐点相同且严格递增。错轴、错求解器或错单位会给出原因；只有旧版自由文字 `test_condition` 的清单返回 `simulation.status=not_run`。可用外部求解器产生的 CSV 验证模型，导出来源与求解器需按实际填写。
 
 在 VERSO-2 公开工程的 17 个留出图页上，CLI 和 MCP stdio 均找回 28 个原生告警图元，每项均可回指原件。先前的独立单引脚网表预测漏掉了全部 10 个阳性图页。这些页分别编辑，作者的集成 ERC 为 0 项，两个整板 DRC 阶段均公布 0 项。Luna 和 VERSO-2 的同板改版原生波形均待取得。[公开原件](https://github.com/Masafuro/ADX/tree/2b6394b986f940a7857bba2931b3c30043e8d736/hardware/SANDBOX/SPECIAL/VERSO-2) · [1.3.2 验收计划](../../docs/PLAN_v1.3.2.md)

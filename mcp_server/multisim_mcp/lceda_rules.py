@@ -104,32 +104,25 @@ def erc_findings(entry, *, source="native-rules.json", root="/erc/violations", p
     return result
 
 
-def drc_findings(entry):
+def drc_findings(entry, *, source="native-rules.json", root="/drc/result/violations"):
+    from .lceda_drc import DETAILED, finding
+
     if entry is None:
         return None
     if entry.get("error", {}).get("code") == "INCOMPLETE_RESULT":
         return None
     report = entry["result"]
-    if report["state"] in ("checking", "notChecked", "incomplete") or report["failedItems"]:
+    if not isinstance(report, dict) or type(report.get("failedItems")) is not int or report["failedItems"] < 0:
+        raise ValueError("Invalid native PCB report or failedItems count")
+    if report.get("state") in ("checking", "notChecked", "incomplete") or report["failedItems"]:
         return None
-    items = report["violations"]
-    if (report["state"] not in ("passed", "failed") or not isinstance(items, list)
+    items = report.get("violations")
+    if (report.get("state") not in ("passed", "failed") or not isinstance(items, list)
+            or type(report.get("totalCount")) is not int
             or report["totalCount"] != len(items) or (report["state"] == "passed") != (not items)):
         raise ValueError("Inconsistent native PCB report")
-    rows = []
-    for i, item in enumerate(items):
-        loc = {"file": "native-rules.json", "pointer": f"/drc/result/violations/{i}",
-               "document": entry["document"], "position_mil": item["position"], "layer_ids": item["layerIds"],
-               "native_id": item.get("globalIndex"), "description": item.get("explanation")}
-        ids = [text(item["obj1"], "PCB object")]
-        if item.get("obj2"):
-            ids.append(text(item["obj2"], "PCB object"))
-        rule = text(item.get("errorType"), "DRC type")
-        if item.get("ruleName"):
-            rule += "/" + text(item["ruleName"], "DRC rule")
-        rows.append({"section": "pcb", "rule": rule,
-                     "severity": "error", "objects": sorted(ids), "location": loc})
-    return rows
+    return [finding(item, interface=DETAILED, source=source, pointer=f"{root}/{i}", document=entry["document"])
+            for i, item in enumerate(items)]
 
 
 def normalize(raw, board_path, pcb_id=None):
