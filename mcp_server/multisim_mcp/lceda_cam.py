@@ -224,6 +224,7 @@ def register_pads(model, rows, shift, flashes, plated):
     pads = {}
     flash_error = 0.0
     seen = set()
+    unassigned = []
     for key, locations in model["pads"].items():
         ref, pin = key
         net = model["pins"][key]
@@ -240,10 +241,13 @@ def register_pads(model, rows, shift, flashes, plated):
                 raise EvidenceGap("probe_identity", f"Conflicting flying-probe records for {ref}.{pin}")
             matched.add(loc)
             seen.add((key, loc))
-            if not name or (net and name != net and (name in native_names or not re.fullmatch(r"NET_\d+", name))):
+            if net and (not name or (name != net and (name in native_names or not re.fullmatch(r"NET_\d+", name)))):
                 issues[net].append(f"{ref}.{pin}: missing or conflicting manufacturing net name")
             if not net:
-                issues[net].append(f"{ref}.{pin}: native net name absent for this physical terminal")
+                unassigned.append({"ref": ref, "pin": pin, "xy_mm": point, "probe_name": name,
+                                   "status": "unassessed", "reason": "Native pad has no assigned net"})
+                if name in native_names:
+                    issues[name].append(f"{ref}.{pin}: native net absent for a labelled manufacturing pad")
             if name:
                 aliases[name].add(net)
                 reverse[net].add(name)
@@ -280,6 +284,7 @@ def register_pads(model, rows, shift, flashes, plated):
         issues,
         {
             "unique_registered_pads": len(seen),
+            "unassigned_native_terminals": unassigned,
             "max_probe_to_flash_mm": flash_error,
             "net_aliases": {k: next(iter(v)) for k, v in aliases.items() if None not in v and len(v) == 1},
         },
@@ -388,6 +393,7 @@ def analyse_cam(archive, scratch, model, rails):
     measured = [r for r in rails if not issues.get(r["net"])]
     # Unregistered labels cannot identify the far side of a suspected short. All copper remains in the graph.
     pads = {key: contacts for key, contacts in pads.items() if not issues.get(model["pins"][key[1:3]])}
+    unknown_names = {key[0] for key in pads if not model["pins"][key[1:3]]}
     voids = sh.union_all(holes[True] + holes[False])
     findings, _ = analyse_state(images, pads, holes[True], voids, material, measured, None)
     residual = {}
@@ -428,6 +434,9 @@ def analyse_cam(archive, scratch, model, rails):
                     allowed.update(br["nets"])
         surviving = set(residual.get(net, f)["other_nets"])
         observed = set(f["other_nets"])
+        f["unidentified_contacts"] = sorted(observed & unknown_names)
+        surviving -= unknown_names
+        observed -= unknown_names
         f["declared_bridge_contacts"] = sorted((observed & allowed) - surviving)
         f["unexpected_contacts"] = sorted((observed - allowed) | surviving)
         f["isolation"] = (
@@ -435,7 +444,7 @@ def analyse_cam(archive, scratch, model, rails):
             if f["unexpected_contacts"]
             else (
                 "unassessed"
-                if any(issues.values())
+                if any(issues.values()) or f["unidentified_contacts"]
                 else "declared_bridges_only" if observed else "isolated_from_other_labelled_nets"
             )
         )
