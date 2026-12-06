@@ -3255,6 +3255,7 @@ def generate_functional_board(
 def compare_board_revisions(
     baseline: str, candidate: str, output_dir: str, contract: dict[str, Any] | None = None,
     engine_version: str | None = None, review: dict[str, Any] | None = None,
+    baseline_project_root: str | None = None, candidate_project_root: str | None = None,
 ) -> dict[str, Any]:
     """Diff board BOM values, footprints and named pad connections against optional expectations.
 
@@ -3270,11 +3271,15 @@ def compare_board_revisions(
     Use scope="drc" with lceda-pro-drc-source-v1 manifests for located PCB reports, including non-connection
     checks. Full board review accepts lceda_waveforms with per-export solver, version, stimulus, load, probe
     and units on an identical time or frequency grid.
+    For KiCad shared sheets or libraries above the PCB directory, supply each revision's project root.
+    Read summary.unassessed for outstanding checks and summary.schematic_pcb_parity for located differences.
+    has_changes describes only the PCB BOM and numbered pad nets.
     Write reports to a new directory.
     """
     from .board_revisions import compare_boards
 
-    return compare_boards(baseline, candidate, output_dir, contract, engine_version, review=review)
+    return compare_boards(baseline, candidate, output_dir, contract, engine_version, review=review,
+                          baseline_project_root=baseline_project_root, candidate_project_root=candidate_project_root)
 
 
 @mcp.tool(com_serialized=False)

@@ -204,7 +204,13 @@ def load_board(path, stage, required_version=None, *, portable=False, lceda_pcb=
         raise ValueError("This reader requires KiCad 10. Use an IPC-2581 export from your own PCB editor for portable review.")
     if ext != ".kicad_pcb" and ext not in IMPORTS:
         raise ValueError("Expected an EasyEDA Pro V3 .epro/.epro2, .kicad_pcb, .PcbDoc, PADS ASCII .asc, EasyEDA Standard PCB .json, EAGLE XML .brd or IPC-2581 .xml")
-    cli, version = resolve_kicad_cli(required_version, required_major=10 if ext in IMPORTS else None)
+    try:
+        cli, version = resolve_kicad_cli(required_version, required_major=10 if ext in IMPORTS else None)
+    except FileNotFoundError as exc:
+        if ext != ".kicad_pcb":
+            raise
+        return kicad_board(path), {**source, "format": "KiCad", "reader": "kicad-file",
+                                   "native_unavailable_reason": str(exc)}
     env = kicad_environment(stage, version)
     warnings = []
     if ext in IMPORTS:
@@ -285,13 +291,44 @@ def board_delta(before, after):
     return {"added": added, "removed": removed, "component_changes": changes, "pin_changes": pins}
 
 
-def compare_boards(baseline, candidate, output_dir, contract=None, engine_version=None, *, review=None):
+def revision_summary(result, parity):
+    review = result.get("review", {})
+    native_checks = {kind: review.get(kind, {}).get("status") == "compared" for kind in ("erc", "drc", "simulation")}
+    native_checks.update(schematic_components=parity["schematic_status"] == "compared",
+                         schematic_pcb_parity=parity["status"] == "compared")
+    assessed = {"pcb_bom": not any(result["missing_bom_values"].values()), "numbered_pad_nets": True, **native_checks}
+    unassessed = [name for name, checked in assessed.items() if not checked]
+    unassessed.extend(("copper_routing_geometry", "board_outline_and_holes", "silkscreen", "functional_behavior"))
+    observed = result["has_changes"] or review.get("changed_domains") or any(
+        review.get(kind, {}).get("resolved") for kind in ("erc", "drc"))
+    reasons = {side: source["reason"] for side, source in review.get("evidence", {}).items() if "reason" in source}
+    for side in ("baseline", "candidate"):
+        if "native_unavailable_reason" in result[side]:
+            reasons.setdefault(side, result[side]["native_unavailable_reason"])
+    return {"mode": "review" if any(native_checks.values()) else "file_only",
+            "outcome": "changes_detected" if observed else "incomplete",
+            "has_changes_scope": ["pcb_bom", "numbered_pad_nets"],
+            "pcb_file_bytes_differ": result["baseline"]["sha256"] != result["candidate"]["sha256"],
+            "checked": [name for name, checked in assessed.items() if checked], "unassessed": unassessed,
+            "fallback_reasons": reasons, "schematic_pcb_parity": parity}
+
+
+def compare_boards(baseline, candidate, output_dir, contract=None, engine_version=None, *, review=None,
+                   baseline_project_root=None, candidate_project_root=None):
     from .platform_profiles import selected_platform
 
     platform = selected_platform()
     native_rules = isinstance(review, dict) and review.get("rules") == "kicad"
     if native_rules and platform not in (None, "kicad"):
         raise ValueError("Use rule evidence from the selected platform or run the KiCad connection.")
+    project_roots = (baseline_project_root, candidate_project_root)
+    for file, root in zip((baseline, candidate), project_roots):
+        if root is not None:
+            from .revision_rules import project_directory
+
+            if Path(file).suffix.lower() != ".kicad_pcb" or not isinstance(review, dict) or not review.get("rules"):
+                raise ValueError("A project root applies to a KiCad PCB and its native rule review")
+            project_directory(Path(file).resolve(strict=True), root)
     portable = platform not in (None, "kicad") or (review is not None and not native_rules)
     dest = Path(output_dir).resolve()
     if dest.exists():
@@ -321,16 +358,21 @@ def compare_boards(baseline, candidate, output_dir, contract=None, engine_versio
                   "contract_passed": all(c["pass"] for c in checks) if checks else None,
                   "missing_bom_values": {label: sorted(r for r,v in b.components.items() if v["value"] is None)
                                          for label,b in (("baseline", before), ("candidate", after))}}
+        parity = {"status": "not_run", "missing": ["baseline", "candidate"], "schematic_status": "not_run"}
         if review is not None:
             from .revision_review import review_checks
 
             checks = review_checks(review, (baseline, candidate), (before, after), stage, engine_version,
-                                   (left["sha256"], right["sha256"]))
+                                   (left["sha256"], right["sha256"]), project_roots)
+            parity = checks.pop("schematic_pcb_parity")
             changes = {"bom": bool(delta["added"] or delta["removed"] or delta["component_changes"]),
                        "pins": bool(delta["pin_changes"])}
             for kind in ("erc", "drc"):
                 changes[kind] = bool(checks[kind].get("added"))
             changes["simulation"] = checks["simulation"].get("changed")
+            if parity["status"] == "compared":
+                changes["schematic_components"] = bool(parity["schematic_changes"])
+                changes["schematic_pcb_parity"] = bool(parity["added"] or parity["resolved"])
             missing = [k for k in ("erc", "drc", "simulation") if checks[k]["status"] != "compared"]
             if any(result["missing_bom_values"].values()):
                 missing.append("bom")
@@ -340,6 +382,7 @@ def compare_boards(baseline, candidate, output_dir, contract=None, engine_versio
             checks["outcome"] = ("incomplete" if missing else
                                  "changes_detected" if checks["changed_domains"] else "no_changes_detected")
             result["review"] = checks
+        result["summary"] = revision_summary(result, parity)
         save_json(stage/"revision.json", result)
         stage.rename(dest)
     return result

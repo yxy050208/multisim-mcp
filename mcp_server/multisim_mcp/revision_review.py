@@ -31,24 +31,35 @@ def text(obj, key):
     return value
 
 
-def verify_project_inputs(record, filename):
+def verify_project_inputs(record, filename, project_root=None):
     if "inputs_sha256" not in record:
+        if "board_input" in record:
+            raise ValueError("Expected the board and its project input digests")
         return
     hashes = record["inputs_sha256"]
     if not isinstance(hashes, dict) or not hashes:
         raise ValueError("Expected a nonempty project input digest map")
-    root = Path(filename).resolve().parent
+    pcb = Path(filename).resolve()
+    root = pcb.parent
+    if "board_input" in record:
+        from .revision_rules import project_directory
+
+        root = project_directory(pcb, project_root)
+        board_input = pcb.relative_to(root).as_posix()
+        if record["board_input"] != board_input or hashes.get(board_input) != record["board_sha256"]:
+            raise ValueError("Project input path or digest differs from the rule evidence. Supply the matching project root.")
     for name, expected in hashes.items():
         path = (root/name).resolve()
-        if not path.is_relative_to(root) or not path.is_file() or digest(path) != expected:
+        if (Path(name).anchor or ".." in Path(name).parts or not path.is_relative_to(root)
+                or not path.is_file() or digest(path) != expected):
             raise ValueError(f"Project input differs from the rule evidence: {name}")
 
 
-def evidence(spec, side, filename, output, version, board_hash, sessions=None, pcb_id=None):
+def evidence(spec, side, filename, output, version, board_hash, sessions=None, pcb_id=None, project_root=None):
     if spec == "kicad":
         from .revision_rules import native_evidence
 
-        record = native_evidence(filename, output, version)
+        record = native_evidence(filename, output, version, project_root)
         save_json(output/"evidence.json", record)
     elif spec == "lceda-pro":
         from .lceda_rules import archive_contents, capture, normalize
@@ -100,11 +111,29 @@ def evidence(spec, side, filename, output, version, board_hash, sessions=None, p
         raise ValueError("Supply an eda-review-evidence-v1 record")
     if record.get("board_sha256") != board_hash or digest(Path(filename)) != board_hash:
         raise ValueError(f"{side} evidence belongs to another board revision")
-    verify_project_inputs(record, filename)
+    verify_project_inputs(record, filename, project_root)
     for key in ("engine", "version", "scope"):
         text(record, key)
     if version and record["version"] != version:
         raise ValueError(f"{side} evidence version differs from the requested version")
+    if isinstance(spec, dict) and record["engine"] == "KiCad" and "reports_sha256" in record:
+        from .revision_rules import findings
+
+        hashes = record["reports_sha256"]
+        for kind, name in (("erc", "erc.json"), ("drc", "drc.json"), ("netlist", "netlist.xml")):
+            source = evidence_path.parent/name
+            # Older manifests could travel alone. Recover located parity when their original DRC is available.
+            if "netlist" not in hashes and (kind != "drc" or kind not in hashes or not source.is_file()):
+                continue
+            archived = output/name
+            shutil.copyfile(source, archived)
+            if digest(archived) != hashes.get(kind):
+                raise ValueError(f"{side} KiCad {kind} report digest differs")
+            if kind in ("erc", "drc"):
+                raw = json.loads(archived.read_bytes())
+                if (raw.get("kicad_version") != record["version"] or set(raw.get("included_severities", [])) != {"error", "warning"}
+                        or findings(raw, kind) != record.get(kind)):
+                    raise ValueError(f"{side} KiCad {kind} report differs from the normalized evidence")
     if isinstance(spec, dict) and "simulation_source" in record:
         source = record["simulation_source"]
         if not isinstance(source, dict):
@@ -207,7 +236,7 @@ def metric_change(records, tolerances):
             "metrics": output, "missing": missing, "changed": None if missing else any(m["changed"] for m in output.values())}
 
 
-def review_checks(spec, files, boards, stage, version, board_hashes):
+def review_checks(spec, files, boards, stage, version, board_hashes, project_roots=(None, None)):
     if not isinstance(spec, dict) or set(spec)-{"rules","dc_fixture","dc_engine","metric_tolerances","lceda_waveforms","sessions","lceda_pcb"}:
         raise ValueError("Review supports rules and either dc_fixture or metric_tolerances")
     if "sessions" in spec and spec.get("rules") != "lceda-pro":
@@ -222,17 +251,24 @@ def review_checks(spec, files, boards, stage, version, board_hashes):
     records = [{}, {}]
     result = {"evidence": {}}
     if rules is not None:
+        from .revision_rules import NativeRulesUnavailable
+
         if rules == "lceda-pro":
             from .lceda_board import is_v3_project
             from .platform_profiles import selected_platform
             if selected_platform() not in (None, "lceda-pro") or not all(is_v3_project(f) for f in files):
                 raise ValueError("Use LCEDA Pro with two EasyEDA Pro V3 projects")
         for i, (side, file) in enumerate(zip(SIDES, files)):
-            records[i] = evidence(rules, side, file, stage/side, version, board_hashes[i], spec.get("sessions"), spec.get("lceda_pcb"))
+            try:
+                records[i] = evidence(rules, side, file, stage/side, version, board_hashes[i],
+                                      spec.get("sessions"), spec.get("lceda_pcb"), project_roots[i])
+            except NativeRulesUnavailable as exc:
+                result["evidence"][side] = {"origin": "unavailable", "reason": str(exc)}
+                continue
             result["evidence"][side] = {key: records[i][key] for key in ("engine","version","scope","board_sha256")}
             result["evidence"][side].update(file=f"{side}/evidence.json", sha256=digest(stage/side/"evidence.json"),
                                             origin="native_run" if isinstance(rules, str) else "supplied")
-        if any(records[0][k] != records[1][k] for k in ("engine","version","scope")):
+        if all(records) and any(records[0][k] != records[1][k] for k in ("engine","version","scope")):
             raise ValueError("Both rule reports must use the same engine, version and scope")
         from .lceda_erc import same_scope
         if any("binding" in rec and "source_schema" in rec for rec in records):
@@ -241,6 +277,9 @@ def review_checks(spec, files, boards, stage, version, board_hashes):
             same_scope(*records)
     for name in ("erc", "drc"):
         result[name] = rule_change(*records, name)
+    from .revision_parity import compare_schematic_pcb
+
+    result["schematic_pcb_parity"] = compare_schematic_pcb(stage, records, boards)
     if "dc_fixture" in spec:
         fixture = spec["dc_fixture"]
         models = {}

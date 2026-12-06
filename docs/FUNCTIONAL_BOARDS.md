@@ -55,3 +55,17 @@ multisim-mcp board compare baseline.PcbDoc revised.kicad_pcb --output eco-review
 ```
 
 按实际工程的网络名填写契约，可用 JSON `null` 表示焊盘存在且无连接。`contract_passed` 为 `null` 表示未指定判据。命令退出码 0 表示完成且给定判据通过，1 表示无可行板或候选板违反契约，2 表示输入、工具或执行错误。输出目录须为新路径，失败的生成不会交付半成品。[已实测的输入与边界](EDA_COMPATIBILITY.md#pcb-revision-inputs)
+
+### 使用 KiCad 工程复核共享子图和板图一致性
+
+将 `{"rules":"kicad"}` 保存为 `rules.json`。对于分别解压在 `before`、`after` 下的两版工程，可运行以下命令。
+
+```sh
+multisim-mcp board compare before/boards/io/io.kicad_pcb after/boards/io/io.kicad_pcb --baseline-project-root before --candidate-project-root after --review rules.json --output eco-review --json
+```
+
+MCP 工具 `compare_board_revisions` 接受对应的 `baseline_project_root` 和 `candidate_project_root`。省略时使用各版最近的 Git 工作树根目录，没有 Git 元数据时使用 PCB 所在目录。工程根目录须包含该版 PCB、共享子图和工程自带的库。`${KIPRJMOD}` 按 KiCad 的工程文件目录展开。归档证据记录相对根目录的路径与 SHA-256，重放时提供同一目录结构。
+
+`revision.json` 的 `summary.schematic_pcb_parity` 直接列出原理图网表变化，以及原生 DRC 报出的新增、已解决和持续存在的板图不一致。每条记录带位号、可用的原理图数值和图页、PCB 封装及原生 JSON 位置。KiCad 提供对象位置时，同时保存坐标和单位。
+
+`has_changes` 仅覆盖 PCB 的 BOM 字段与带编号焊盘的网络。`summary.pcb_file_bytes_differ` 单独说明输入文件的字节是否不同。使用 `summary.checked` 和 `summary.unassessed` 确认已查和待查范围。仅有 PCB 文件、缺少共享子图或缺少指定版本 KiCad 时，仍可取得文件差异。请求的规则复核缺证据时退出码为 1，原因在 `summary.fallback_reasons`。单独执行文件比较沿用原有退出码。整板铜线几何、轮廓与孔位、丝印和实物功能均有独立的待查项。

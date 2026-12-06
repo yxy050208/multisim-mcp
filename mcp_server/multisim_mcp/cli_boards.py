@@ -37,6 +37,9 @@ def register_parser(subparsers):
     compare.add_argument("--output", required=True)
     compare.add_argument("--contract", type=Path, help="JSON file with components and/or pins to assert")
     compare.add_argument("--review", type=Path, help="review JSON for rules and simulation, or scope=erc/drc for native reports")
+    for side in ("baseline", "candidate"):
+        compare.add_argument(f"--{side}-project-root", type=Path,
+                             help=f"root containing the {side} KiCad PCB, shared sheets and local libraries")
     compare.add_argument("--fail-on-change", action="store_true", help="exit 1 for detected changes in the review")
     bench = commands.add_parser("bench", help="import same-frame AD7866 captures and compare with a simulated board")
     bench.add_argument("manifest", type=Path, help="capture manifest JSON")
@@ -174,7 +177,8 @@ def run(args, json_output):
                 review = load_review(args.review)
             if args.fail_on_change and review is None:
                 raise ValueError("--fail-on-change requires --review")
-            report = compare_boards(args.baseline, args.candidate, args.output, contract, args.engine_version, review=review)
+            report = compare_boards(args.baseline, args.candidate, args.output, contract, args.engine_version, review=review,
+                                    baseline_project_root=args.baseline_project_root, candidate_project_root=args.candidate_project_root)
             if report.get("scope") in ("erc", "drc"):
                 passed = True
                 kind = report["scope"]
@@ -187,6 +191,20 @@ def run(args, json_output):
                     *(len(report["delta"][key]) for key in ("component_changes", "added", "removed", "pin_changes"))))
                 if report["checks"]:
                     summary += f", contract: {'passed' if passed else 'failed'}"
+                scope = report["summary"]
+                if scope["mode"] == "file_only":
+                    summary += "\nFile comparison covers PCB BOM fields and numbered pad nets."
+                summary += "\nUnchecked: " + ", ".join(scope["unassessed"])
+                for side, reason in scope["fallback_reasons"].items():
+                    summary += f"\n{side}: {reason}"
+                parity = scope["schematic_pcb_parity"]
+                if parity["status"] == "compared":
+                    summary += (f"\nSchematic/PCB parity: {len(parity['added'])} added, "
+                                f"{len(parity['resolved'])} resolved, {len(parity['retained'])} retained.")
+                    for state in ("added", "resolved"):
+                        for row in parity[state]:
+                            refs = ", ".join(c["ref"] for c in row["components"])
+                            summary += f"\n  {state} {refs} {row['rule']}: {row['description']} ({row['source']})"
             if review is not None:
                 checks = report["review"]
                 summary += f"\nReview {checks['outcome']}. Changed domains: {', '.join(checks['changed_domains']) or 'none'}"
