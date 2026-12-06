@@ -56,12 +56,26 @@ def copper_stack(pcb):
     return [{"id": i, "layer": n, "native_type": layers[i]["layerType"], "z_index": physical[i]} for i, n in zip(ids, names)]
 
 
+def cutout_drill(fill):
+    """The editor exports circular multilayer cutouts up to 6.5 mm to the NPTH file."""
+    if fill.get("layerId") != 12:
+        return None
+    path = fill.get("path")
+    if (fill.get("fillStyle") == "SOLID" and not fill.get("netName") and isinstance(path, list)
+            and len(path) == 1 and isinstance(path[0], list) and len(path[0]) == 4 and path[0][0] == "CIRCLE"):
+        _, x, y, radius = path[0]
+        diameter = 2 * number(radius) * MIL
+        if 0 < diameter <= 6.5:
+            return number(x), number(y), diameter
+    raise EvidenceGap("cutout_geometry", "Unqualified multilayer cutout shape or size requires board-profile registration")
+
+
 def project_geometry(path, pcb_id):
     with ZipFile(path) as zip_file:
         header = json.loads(zip_file.read("project2.json"))
     if header.get("editorVersion") != VERSION:
         raise EvidenceGap("editor_version", f"Project metadata must identify EasyEDA Pro {VERSION}")
-    docs = project_documents(path, pcb_record_types=RECORDS)
+    docs = project_documents(path, pcb_record_types=RECORDS, footprint_record_types={"FILL"})
     context = {}
     board = board_from_documents(docs, pcb_id=pcb_id, diagnostics=context)
     pcb_id = context["pcb_document"]
@@ -118,6 +132,9 @@ def project_geometry(path, pcb_id):
                     free_pads[str(obj["num"])].append((obj, ident))
                 else:
                     named_standalone.add(obj["netName"])
+        elif kind == "FILL" and obj.get("layerId") == 12:
+            x, y, diameter = cutout_drill(obj)
+            holes[False].append((*mm(x, y), diameter))
         elif kind == "FILL" and obj.get("isBridgingCopper") is True:
             bridges.append(
                 {
@@ -139,6 +156,10 @@ def project_geometry(path, pcb_id):
             if obj.get("pinSwap"):
                 raise EvidenceGap("pin_swap", f"{ref} has an instance pin swap")
             for (ptype, _), pad in footprint.items():
+                if ptype == "FILL" and pad.get("layerId") == 12:
+                    x, y, diameter = cutout_drill(pad)
+                    holes[False].append((*placement(obj, x, y), diameter))
+                    continue
                 if ptype == "VIA":
                     raise EvidenceGap(
                         "footprint_via", f"Embedded footprint via at {ref} needs independent registration"

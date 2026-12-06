@@ -10,6 +10,14 @@ from multisim_mcp.lceda_fabrication_project import EvidenceGap, copper_stack
 
 
 class CopperStackTest(unittest.TestCase):
+    def test_circular_cutout_is_a_nonplated_drill_only_within_export_limit(self):
+        from multisim_mcp.lceda_fabrication_project import MIL, cutout_drill
+        cut = {"layerId": 12, "fillStyle": "SOLID", "path": [["CIRCLE", 12, -3, 11.811]]}
+        self.assertEqual(cutout_drill(cut), (12, -3, 23.622 * MIL))
+        self.assertIsNone(cutout_drill({**cut, "layerId": 1}))
+        with self.assertRaises(EvidenceGap):
+            cutout_drill({**cut, "path": [["CIRCLE", 12, -3, 4/MIL]]})
+
     def test_match_declared_and_physical_stack_in_order(self):
         pcb = {}
         for level, (layer, kind) in enumerate(((1, "TOP"), (15, "SIGNAL"), (16, "PLANE"), (2, "BOTTOM"))):
