@@ -237,7 +237,7 @@ def metric_change(records, tolerances):
 
 
 def review_checks(spec, files, boards, stage, version, board_hashes, project_roots=(None, None)):
-    if not isinstance(spec, dict) or set(spec)-{"rules","dc_fixture","dc_engine","metric_tolerances","lceda_waveforms","sessions","lceda_pcb"}:
+    if not isinstance(spec, dict) or set(spec)-{"rules","dc_fixture","dc_engine","metric_tolerances","lceda_waveforms","sessions","lceda_pcb","cut_fixture","geometry"}:
         raise ValueError("Review supports rules and either dc_fixture or metric_tolerances")
     if "sessions" in spec and spec.get("rules") != "lceda-pro":
         raise ValueError("Editor sessions apply only to LCEDA Pro live capture")
@@ -250,6 +250,10 @@ def review_checks(spec, files, boards, stage, version, board_hashes, project_roo
     rules = spec.get("rules")
     records = [{}, {}]
     result = {"evidence": {}}
+    if "cut_fixture" in spec:
+        from .revision_cut import compare_cut
+
+        result["cut_continuity"] = compare_cut(spec["cut_fixture"], files, boards, stage, version, board_hashes)
     if rules is not None:
         from .revision_rules import NativeRulesUnavailable
 
@@ -277,6 +281,13 @@ def review_checks(spec, files, boards, stage, version, board_hashes, project_roo
             same_scope(*records)
     for name in ("erc", "drc"):
         result[name] = rule_change(*records, name)
+    geometry = spec.get("geometry", rules == "kicad" and all(records))
+    if not isinstance(geometry, bool):
+        raise ValueError("geometry must be a boolean")
+    if geometry:
+        from .revision_geometry import compare_layout
+
+        result["layout_geometry"] = compare_layout(files, stage, board_hashes)
     from .revision_parity import compare_schematic_pcb
 
     result["schematic_pcb_parity"] = compare_schematic_pcb(stage, records, boards)

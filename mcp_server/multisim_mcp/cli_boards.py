@@ -36,7 +36,7 @@ def register_parser(subparsers):
     compare.add_argument("candidate")
     compare.add_argument("--output", required=True)
     compare.add_argument("--contract", type=Path, help="JSON file with components and/or pins to assert")
-    compare.add_argument("--review", type=Path, help="review JSON for rules and simulation, or scope=erc/drc for native reports")
+    compare.add_argument("--review", type=Path, help="review JSON for rules, layout, cut continuity or simulation, or scope=erc/drc for native reports")
     for side in ("baseline", "candidate"):
         compare.add_argument(f"--{side}-project-root", type=Path,
                              help=f"root containing the {side} KiCad PCB, shared sheets and local libraries")
@@ -207,6 +207,20 @@ def run(args, json_output):
                             summary += f"\n  {state} {refs} {row['rule']}: {row['description']} ({row['source']})"
             if review is not None:
                 checks = report["review"]
+                layout = checks.get("layout_geometry", {})
+                if layout.get("status") == "compared":
+                    summary += "\nLayout (removed/added): " + ", ".join(
+                        f"{k} {v['removed']}/{v['added']}" for k,v in layout["counts"].items()) + f" ({layout['file']})"
+                cut = checks.get("cut_continuity", {})
+                if cut:
+                    if cut.get("reason"):
+                        summary += f"\nCut continuity: {cut['reason']}"
+                    for side, proof in cut["sides"].items():
+                        values = ", ".join(f"{net}={status}" for net, status in proof.get("cut", {}).items())
+                        summary += f"\n{side} cut continuity: {values or proof.get('reason')} ({proof.get('file','no evidence')})"
+                        for net, others in proof.get("cut_shorts", {}).items():
+                            summary += f"\n  {net} contacts {', '.join(others)}"
+                    passed = passed and cut.get("candidate_passed") is True
                 summary += f"\nReview {checks['outcome']}. Changed domains: {', '.join(checks['changed_domains']) or 'none'}"
                 if checks["unassessed_domains"]:
                     summary += ". Missing evidence: " + ", ".join(checks["unassessed_domains"])

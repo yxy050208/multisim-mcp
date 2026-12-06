@@ -296,16 +296,23 @@ def revision_summary(result, parity):
     native_checks = {kind: review.get(kind, {}).get("status") == "compared" for kind in ("erc", "drc", "simulation")}
     native_checks.update(schematic_components=parity["schematic_status"] == "compared",
                          schematic_pcb_parity=parity["status"] == "compared")
+    if "cut_continuity" in review:
+        native_checks["cut_continuity"] = review["cut_continuity"]["status"] == "compared"
     assessed = {"pcb_bom": not any(result["missing_bom_values"].values()), "numbered_pad_nets": True, **native_checks}
     unassessed = [name for name, checked in assessed.items() if not checked]
-    unassessed.extend(("copper_routing_geometry", "board_outline_and_holes", "silkscreen", "functional_behavior"))
+    if review.get("layout_geometry", {}).get("status") == "compared":
+        assessed.update(routed_segments_arcs_vias=True, board_profile_and_drills=True, silkscreen_objects=True)
+        unassessed.extend(("zone_fill_differences", "rendered_silkscreen"))
+    else:
+        unassessed.extend(("copper_routing_geometry", "board_outline_and_holes", "silkscreen"))
+    unassessed.append("functional_behavior")
     observed = result["has_changes"] or review.get("changed_domains") or any(
         review.get(kind, {}).get("resolved") for kind in ("erc", "drc"))
     reasons = {side: source["reason"] for side, source in review.get("evidence", {}).items() if "reason" in source}
     for side in ("baseline", "candidate"):
         if "native_unavailable_reason" in result[side]:
             reasons.setdefault(side, result[side]["native_unavailable_reason"])
-    return {"mode": "review" if any(native_checks.values()) else "file_only",
+    return {"mode": "review" if any(native_checks.values()) or "routed_segments_arcs_vias" in assessed else "file_only",
             "outcome": "changes_detected" if observed else "incomplete",
             "has_changes_scope": ["pcb_bom", "numbered_pad_nets"],
             "pcb_file_bytes_differ": result["baseline"]["sha256"] != result["candidate"]["sha256"],
@@ -374,6 +381,14 @@ def compare_boards(baseline, candidate, output_dir, contract=None, engine_versio
                 changes["schematic_components"] = bool(parity["schematic_changes"])
                 changes["schematic_pcb_parity"] = bool(parity["added"] or parity["resolved"])
             missing = [k for k in ("erc", "drc", "simulation") if checks[k]["status"] != "compared"]
+            if "layout_geometry" in checks:
+                changes["layout_geometry"] = checks["layout_geometry"].get("changed")
+                if checks["layout_geometry"]["status"] != "compared":
+                    missing.append("layout_geometry")
+            if "cut_continuity" in checks:
+                changes["cut_continuity"] = checks["cut_continuity"].get("changed")
+                if checks["cut_continuity"]["status"] != "compared":
+                    missing.append("cut_continuity")
             if any(result["missing_bom_values"].values()):
                 missing.append("bom")
             checks["changed_domains"] = [k for k, changed in changes.items() if changed]

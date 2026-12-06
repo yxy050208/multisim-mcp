@@ -3274,6 +3274,8 @@ def compare_board_revisions(
     For KiCad shared sheets or libraries above the PCB directory, supply each revision's project root.
     Read summary.unassessed for outstanding checks and summary.schematic_pcb_parity for located differences.
     has_changes describes only the PCB BOM and numbered pad nets.
+    review.geometry compares KiCad routing, holes and silkscreen objects. An optional cut_fixture
+    checks two-layer fabrication copper between documented breakaway slots and records paths to physical pads.
     Write reports to a new directory.
     """
     from .board_revisions import compare_boards

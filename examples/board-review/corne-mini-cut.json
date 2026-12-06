@@ -1,0 +1,22 @@
+{
+  "rules": "kicad",
+  "geometry": true,
+  "cut_fixture": {
+    "retain_x_mm": [-119.0625, 119.0625],
+    "slot_width_mm": 0.8,
+    "rails": [
+      {"net":"GND","source":["U2","1"]},
+      {"net":"+5V","source":["U2","3"]},
+      {"net":"+3V3","source":["U2","2"]},
+      {"net":"+1V1","source":["U1","45"]},
+      {"net":"VBUS","source":["J1","A4"]},
+      {"net":"Net-(D1-K)","source":["D1","1"]},
+      {"net":"GNDR","source":["rU2","1"]},
+      {"net":"+5VR","source":["rU2","3"]},
+      {"net":"+3V3R","source":["rU2","2"]},
+      {"net":"+1V1R","source":["rU1","45"]},
+      {"net":"VBUSR","source":["rJ1","A4"]},
+      {"net":"Net-(rD1-K)","source":["rD1","1"]}
+    ]
+  }
+}

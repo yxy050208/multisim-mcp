@@ -68,4 +68,19 @@ MCP 工具 `compare_board_revisions` 接受对应的 `baseline_project_root` 和
 
 `revision.json` 的 `summary.schematic_pcb_parity` 直接列出原理图网表变化，以及原生 DRC 报出的新增、已解决和持续存在的板图不一致。每条记录带位号、可用的原理图数值和图页、PCB 封装及原生 JSON 位置。KiCad 提供对象位置时，同时保存坐标和单位。
 
-`has_changes` 仅覆盖 PCB 的 BOM 字段与带编号焊盘的网络。`summary.pcb_file_bytes_differ` 单独说明输入文件的字节是否不同。使用 `summary.checked` 和 `summary.unassessed` 确认已查和待查范围。仅有 PCB 文件、缺少共享子图或缺少指定版本 KiCad 时，仍可取得文件差异。请求的规则复核缺证据时退出码为 1，原因在 `summary.fallback_reasons`。单独执行文件比较沿用原有退出码。整板铜线几何、轮廓与孔位、丝印和实物功能均有独立的待查项。
+`has_changes` 仅覆盖 PCB 的 BOM 字段与带编号焊盘的网络。`summary.pcb_file_bytes_differ` 单独说明输入文件的字节是否不同。使用 `summary.checked` 和 `summary.unassessed` 确认已查和待查范围。仅有 PCB 文件、缺少共享子图或缺少指定版本 KiCad 时，仍可取得文件差异。请求的规则复核缺证据时退出码为 1，原因在 `summary.fallback_reasons`。单独执行文件比较沿用原有退出码。
+
+### 复核走线、孔位、丝印和裁切后的供电
+
+两侧 KiCad 原生规则证据齐全时，比较会附上 `layout-delta.json`。只有 PCB 源文件时可显式请求 `{"geometry":true}`。记录包含走线段、圆弧与过孔、板框图元、通孔与非金属化孔，以及正反面丝印对象的增删、数量、层和位置。坐标采用 KiCad 板坐标，Y 轴向下。孔位同时保存封装局部坐标与焊盘板上坐标，有偏移的钻孔另列偏移。封装图元保留局部位置和封装放置变换。最终丝印印刷效果和整板填铜差异仍需单独的制造输出。
+
+Corne Mini 示例使用保留区间、实际槽宽和每条供电或回流网的源端焊盘。可在运行 MCP 的 64 位 Python 环境从仓库根目录安装计算几何依赖，再执行下列命令。只需已选的 KiCad 版本。[完整裁切配置](../examples/board-review/corne-mini-cut.json)
+
+```sh
+python -m pip install "./mcp_server[pcb-geometry]"
+multisim-mcp board compare before/pcbs/corne-cherry/hotswap/corne-cherry.kicad_pcb after/pcbs/corne-cherry/hotswap/corne-cherry.kicad_pcb --baseline-project-root before --candidate-project-root after --review examples/board-review/corne-mini-cut.json --engine-version 10.0.8 --output mini-review --json
+```
+
+MCP 工具 `compare_board_revisions` 接受相同的 `review` 对象。当前裁切模型适用于双层板、两条沿 Y 方向的直裁线，以及可在板框中查证的成对槽壁。上下铜层须有 X2 焊盘与网络标注，金属化孔、非金属化孔须各有钻孔文件。裁切线穿过受测焊盘或金属化孔、槽壁无法核对、坐标原点不一致等情形，报告会列出无法判定的原因。
+
+各版 `cut-artwork/continuity.json` 列出裁切前后每个保留焊盘的可达性、异网接触、导电区域和跨层镀孔。沿 `path` 的顺序查找 `islands.geojson` 里的同名铜区；`through_hole_mm` 表示进入下一铜区的位置，`cut_contacts` 标出铜箔经过裁切面的区间。这两份制造图形文件使用 Gerber 坐标，单位毫米、Y 轴向上，须先配准生产文件的辅助原点。该计算复核铜箔电气拓扑。实际接触电阻、载流能力和按键功能需要相应模型或台架测量。

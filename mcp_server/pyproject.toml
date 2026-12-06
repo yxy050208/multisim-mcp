@@ -33,6 +33,9 @@ dependencies = [
     "typing-extensions>=4.13",
 ]
 
+[project.optional-dependencies]
+pcb-geometry = ["gerbonara>=1.6,<2", "shapely>=2.1,<3"]
+
 [project.urls]
 Homepage = "https://github.com/yxy050208/multisim-mcp"
 Repository = "https://github.com/yxy050208/multisim-mcp"
