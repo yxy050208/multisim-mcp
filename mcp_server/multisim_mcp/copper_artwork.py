@@ -177,7 +177,7 @@ def contacts(tree, shapes, conductor):
     )
 
 
-def analyse_state(images, pads, plated, voids, material, rails, cuts):
+def analyse_state(images, pads, plated, voids, material, rails, cuts, *, witness_layers=()):
     kept = (
         material.intersection(box(cuts[0], material.bounds[1] - 1, cuts[1], material.bounds[3] + 1))
         if cuts
@@ -277,6 +277,16 @@ def analyse_state(images, pads, plated, voids, material, rails, cuts):
                             }
                         )
         shorts = sorted(set().union(*(net_names[n] for n in relevant)) - {net})
+        plane_nodes = []
+        for side, i in sorted(n for n in paths if n[0] in witness_layers):
+            barrels = defaultdict(set)
+            for (other_side, _), xy in links[side, i]:
+                if other_side != side:
+                    barrels[tuple(xy)].add(other_side)
+            plane_nodes.append({
+                "island": label((side, i)), "area_mm2": islands[side][i].area,
+                "barrels": [{"xy_mm": list(xy), "contact_layers": sorted(sides)} for xy, sides in sorted(barrels.items())],
+            })
         results.append(
             {
                 "net": net,
@@ -288,6 +298,7 @@ def analyse_state(images, pads, plated, voids, material, rails, cuts):
                 "connected_pads": joined,
                 "disconnected_pads": disjoint,
                 "cut_contacts": boundary,
+                **({"source_reachable_inner_islands": plane_nodes} if witness_layers else {}),
             }
         )
     return results, features

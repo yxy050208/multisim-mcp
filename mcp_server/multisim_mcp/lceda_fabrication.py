@@ -1,4 +1,4 @@
-"""Single-platform review of a native LCEDA project and its as-manufactured two-layer artwork."""
+"""Single-platform review of a native LCEDA project and its two- or four-layer fabrication artwork."""
 
 import json
 from pathlib import Path
@@ -130,6 +130,7 @@ def review_fabrication(project, artwork, rails, output_dir, *, drc=None, pcb_id=
             )
             issues.append(issue)
             copper = {
+                **({"copper_stack": model["stack"]} if model else {}),
                 "rails": [
                     {**r, "status": "unassessed", "isolation": "unassessed", "reasons": [issue["reason"]]}
                     for r in rails

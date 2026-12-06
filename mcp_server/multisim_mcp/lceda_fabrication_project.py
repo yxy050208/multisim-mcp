@@ -38,6 +38,24 @@ def placement(part, x, y):
     )
 
 
+def copper_stack(pcb):
+    layers = {v["layerId"]: v for (k, _), v in pcb.items() if k == "LAYER"}
+    physical = {json.loads(i)[1]: v.get("zIndex") for (k, i), v in pcb.items() if k == "LAYER_PHYS"}
+    copper_ids = {1, 2, *range(15, 47)}
+    active = {i for i in copper_ids if layers.get(i, {}).get("use") is True}
+    if active != copper_ids.intersection(physical) or active not in ({1, 2}, {1, 15, 16, 2}):
+        raise EvidenceGap("source_stack", "Need matching enabled and physical copper records for two or four layers",
+                          enabled=sorted(active), physical=sorted(copper_ids.intersection(physical)))
+    ids = [1, 15, 16, 2] if 15 in active else [1, 2]
+    zs = [number(physical[i]) for i in ids]
+    kinds = [layers[i]["layerType"] for i in ids]
+    if (zs != sorted(set(zs)) or kinds[0] != "TOP" or kinds[-1] != "BOTTOM"
+            or any(k not in ("SIGNAL", "PLANE") for k in kinds[1:-1])):
+        raise EvidenceGap("source_stack", "Cannot bind native copper stack order and types to manufacturing layer numbers")
+    names = ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"] if len(ids) == 4 else ["F.Cu", "B.Cu"]
+    return [{"id": i, "layer": n, "native_type": layers[i]["layerType"], "z_index": physical[i]} for i, n in zip(ids, names)]
+
+
 def project_geometry(path, pcb_id):
     with ZipFile(path) as zip_file:
         header = json.loads(zip_file.read("project2.json"))
@@ -48,19 +66,7 @@ def project_geometry(path, pcb_id):
     board = board_from_documents(docs, pcb_id=pcb_id, diagnostics=context)
     pcb_id = context["pcb_document"]
     pcb = docs["PCB", pcb_id]
-    layers = {v["layerId"]: v for (k, _), v in pcb.items() if k == "LAYER"}
-    physical = {json.loads(i)[1] for k, i in pcb if k == "LAYER_PHYS"}
-    if not {1, 2} <= physical or any(
-        layers.get(i, {}).get("layerType") != kind or layers[i].get("use") is not True
-        for i, kind in ((1, "TOP"), (2, "BOTTOM"))
-    ):
-        raise EvidenceGap(
-            "source_stack", "Board must identify both outer copper layers in its physical stack"
-        )
-    if any(15 <= i <= 46 and (v.get("use") or i in physical) for i, v in layers.items()) or any(
-        15 <= i <= 46 for i in physical
-    ):
-        raise EvidenceGap("source_stack", "Inner copper layers require a multilayer connectivity model")
+    stack = copper_stack(pcb)
     canvas = pcb.get(("CANVAS", "CANVAS"), {})
     origin = mm(canvas.get("originX"), canvas.get("originY"))
     attrs = defaultdict(dict)
@@ -71,23 +77,30 @@ def project_geometry(path, pcb_id):
     holes = {True: [], False: []}
     standalone = Counter()
     named_standalone = set()
+    free_pads = defaultdict(list)
     vias = []
+    via_names = []
     bridges = []
     outline = []
 
-    def hole(pad, center):
+    def hole(pad, center, instance_angle=0):
         drill = pad.get("hole")
         if not drill:
             return
-        if (
-            drill.get("holeType") != "ROUND"
-            or drill.get("width") != drill.get("height")
-            or type(pad.get("plated")) is not bool
-        ):
-            raise EvidenceGap(
-                "unsupported_drill", "Source drill plating or round-hole geometry is unresolved"
-            )
-        holes[pad["plated"]].append((*center, number(drill["width"]) * MIL))
+        width, height = mm(drill["width"], drill["height"])
+        if width == height == 0 and pad.get("layerId") in (1, 2):
+            return
+        if min(width, height) <= 0 or type(pad.get("plated")) is not bool:
+            raise EvidenceGap("unsupported_drill", "Invalid source drilling dimensions or plating")
+        if math.hypot(*mm(pad.get("padOffsetX", 0), pad.get("padOffsetY", 0))) > TOL_MM:
+            raise EvidenceGap("pad_offset", "Independent pad and offset drill centres require registration")
+        if drill.get("holeType") == "ROUND" and width == height:
+            holes[pad["plated"]].append((*center, width))
+        elif drill.get("holeType") == "SLOT" and width != height:
+            angle = instance_angle + number(pad.get("padAngle", 0)) + number(pad.get("relativeAngle", 0))
+            holes[pad["plated"]].append((*center, width, height, angle))
+        else:
+            raise EvidenceGap("unsupported_drill", "Only round through holes and straight slots are qualified")
 
     for (kind, ident), obj in pcb.items():
         if kind == "VIA":
@@ -96,11 +109,15 @@ def project_geometry(path, pcb_id):
             drill = (*mm(obj["centerX"], obj["centerY"]), number(obj["holeDiameter"]) * MIL)
             holes[True].append(drill)
             vias.append(drill)
+            via_names.append({"id": ident, "net": obj.get("netName")})
         elif kind == "PAD":
             hole(obj, mm(obj["centerX"], obj["centerY"]))
             standalone["named" if obj.get("netName") else "unassigned"] += 1
             if obj.get("netName"):
-                named_standalone.add(obj["netName"])
+                if obj.get("num") and obj["layerId"] in (1, 2):
+                    free_pads[str(obj["num"])].append((obj, ident))
+                else:
+                    named_standalone.add(obj["netName"])
         elif kind == "FILL" and obj.get("isBridgingCopper") is True:
             bridges.append(
                 {
@@ -130,7 +147,7 @@ def project_geometry(path, pcb_id):
                     continue
                 x, y = number(pad["centerX"]), number(pad["centerY"])
                 point = placement(obj, x, y)
-                hole(pad, point)
+                hole(pad, point, number(obj["angle"]))
                 if not pad.get("num"):
                     continue
                 if math.hypot(*mm(pad.get("padOffsetX", 0), pad.get("padOffsetY", 0))) > TOL_MM:
@@ -143,14 +160,23 @@ def project_geometry(path, pcb_id):
                 pads[ref, str(pad["num"])].append((point, side))
     if set(pads) != set(board.pins):
         raise EvidenceGap("pad_identity", "The placement and logical terminal inventories differ")
+    pins = dict(board.pins)
+    for pin, items in free_pads.items():
+        if len(items) != 1 or ("@board", pin) in pins:
+            raise EvidenceGap("pad_identity", f"Ambiguous standalone test pad {pin}")
+        obj, _ = items[0]
+        pads["@board", pin].append((mm(obj["centerX"], obj["centerY"]), obj["layerId"]))
+        pins["@board", pin] = obj["netName"]
     return {
         "pcb": pcb_id,
         "name": header.get("title"),
         "origin_mm": origin,
-        "pins": board.pins,
+        "pins": pins,
+        "stack": stack,
         "pads": pads,
         "holes": holes,
         "vias": vias,
+        "via_names": via_names,
         "bridges": bridges,
         "outline": outline,
         "standalone": dict(standalone),

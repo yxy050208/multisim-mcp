@@ -12,7 +12,8 @@ class LcedaReviewBackend:
             platforms=("windows", "linux", "macos"), requires_local_runtime=False, supports_editable_schematic=False,
             supports_vendor_models=False, supports_batch=True, engine_versions=(VERSION,),
             features=("board-revision-comparison", "native-rule-report-locations", "dc-fixture", "waveform-csv",
-                      "native-erc-import", "native-drc-import", "two-layer-fabrication-continuity"),
+                      "native-erc-import", "native-drc-import", "two-layer-fabrication-continuity",
+                      "four-layer-fabrication-continuity"),
             metadata={"project_format": ".epro2", "project_extensions": [".epro", ".epro2"],
                       "native_capture_requires": "open registered desktop editor session"},
         )
