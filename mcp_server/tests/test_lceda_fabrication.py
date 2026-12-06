@@ -107,6 +107,21 @@ class ManufacturingRegistrationTest(unittest.TestCase):
             with self.assertRaisesRegex(EvidenceGap, "disagree"):
                 read(fields)
 
+    def test_unassigned_native_terminal_has_no_invented_rail(self):
+        from shapely.geometry import Point
+        from multisim_mcp.lceda_cam import register_pads
+
+        key = ("U1", "4")
+        model = {"pads": {key: [((1, 2), 1)]}, "pins": {key: None}, "free_nets": set()}
+        flashes = {"F.Cu": {(1, 2): Point(1, 2).buffer(0.2)}, "B.Cu": {}}
+        for name in ("", "NET_8"):
+            rows = {key: {((1, 2), name, "T", "SMD", 0, 0)}}
+            pads, issues, stats = register_pads(model, rows, (0, 0), flashes, [])
+            self.assertFalse(issues)
+            self.assertEqual(stats["unassigned_native_terminals"][0]["status"], "unassessed")
+            self.assertEqual(stats["unassigned_native_terminals"][0]["probe_name"], name)
+            self.assertTrue(next(iter(pads))[0].startswith("<NC "))
+
     def test_missing_and_ambiguous_net_names_are_reported_per_net(self):
         from shapely.geometry import Point
         from multisim_mcp.lceda_cam import register_pads
