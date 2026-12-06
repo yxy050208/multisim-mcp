@@ -242,8 +242,8 @@ def register_pads(model, rows, shift, flashes, plated):
             seen.add((key, loc))
             if not name or (net and name != net and (name in native_names or not re.fullmatch(r"NET_\d+", name))):
                 issues[net].append(f"{ref}.{pin}: missing or conflicting manufacturing net name")
-            if not net and name and not re.fullmatch(r"NET_\d+", name):
-                issues[name].append(f"{ref}.{pin}: native net name absent for labelled manufacturing pad")
+            if not net:
+                issues[net].append(f"{ref}.{pin}: native net name absent for this physical terminal")
             if name:
                 aliases[name].add(net)
                 reverse[net].add(name)
@@ -386,6 +386,8 @@ def analyse_cam(archive, scratch, model, rails):
         if model["pins"].get(source) != net or sum(p[0] == net for p in pads) < 2:
             issues[net].append("Missing source or fewer than two registered terminals on requested rail")
     measured = [r for r in rails if not issues.get(r["net"])]
+    # Unregistered labels cannot identify the far side of a suspected short. All copper remains in the graph.
+    pads = {key: contacts for key, contacts in pads.items() if not issues.get(model["pins"][key[1:3]])}
     voids = sh.union_all(holes[True] + holes[False])
     findings, _ = analyse_state(images, pads, holes[True], voids, material, measured, None)
     residual = {}
@@ -464,6 +466,11 @@ def analyse_cam(archive, scratch, model, rails):
         },
         "drills": counts,
         "standalone_pads": model["standalone"],
+        "standalone_net_assignment": {
+            "status": "unassessed" if model["standalone"].get("unassigned") else "no_unassigned_pads",
+            "unassigned_count": model["standalone"].get("unassigned", 0),
+            "scope": "Network membership of standalone pads without a native net. Their copper and holes remain in the graph.",
+        },
         "bridges": bridges,
         "members": members,
         "rails": findings,
