@@ -51,6 +51,11 @@ def board_profile(path, cuts, slot_width):
     profile = GerberFile.open(path)
     if profile.file_attrs.get(".FileFunction", ())[:1] != ("Profile",):
         raise ValueError("Expected a Gerber board profile")
+    return routed_profile(profile, cuts, slot_width)
+
+
+def routed_profile(profile, cuts=(), slot_width=0):
+    """Reconstruct board material from a validated profile layer in its plotted coordinates."""
     edges, walls = [], defaultdict(dict)
     for obj in profile.objects:
         if not isinstance(obj, (go.Line, go.Arc)) or not obj.polarity_dark:
@@ -108,10 +113,17 @@ def copper_layer(path, side, pads):
         "Top" if side == "F.Cu" else "Bot",
     ) or layer.file_attrs.get(".FilePolarity", ("Positive",)) != ("Positive",):
         raise ValueError(f"Expected positive two-layer {side} Gerber artwork")
+    return render_copper(layer, side, pads)
+
+
+def render_copper(layer, side, pads=None, *, flashes=None, omit_regions=()):
+    """Render polarities in plot order, retaining physical flashes for qualified pad registration."""
     image = GeometryCollection()
     batch = []
     polarity = True
-    for obj in layer.objects:
+    for index, obj in enumerate(layer.objects):
+        if index in omit_regions and isinstance(obj, go.Region):
+            continue
         shape = GeometryCollection()
         for prim in obj.to_primitives(MM):
             part = artwork_shape(prim)
@@ -122,7 +134,11 @@ def copper_layer(path, side, pads):
             polarity, batch = obj.polarity_dark, []
         batch.append(shape)
         attrs = obj.attrs if isinstance(obj.attrs, dict) else {}
-        if isinstance(obj, go.Flash) and obj.polarity_dark and attrs.get(".P") and attrs.get(".N"):
+        if flashes is not None and isinstance(obj, go.Flash) and obj.polarity_dark:
+            flash = obj.converted(MM)
+            xy = (flash.x, flash.y)
+            flashes[xy] = flashes[xy].union(shape) if xy in flashes else shape
+        if pads is not None and isinstance(obj, go.Flash) and obj.polarity_dark and attrs.get(".P") and attrs.get(".N"):
             ref, pin = attrs[".P"][:2]
             net = attrs[".N"][0]
             if net and pin:
@@ -134,11 +150,15 @@ def copper_layer(path, side, pads):
 
 
 def read_drills(path, plated):
-    drills = []
     file = ExcellonFile.open(path)
     function = "TF.FileFunction," + ("Plated,1,2,PTH" if plated else "NonPlated,1,2,NPTH")
     if not any(comment.removeprefix("#@!").strip() == function for comment in file.comments):
         raise ValueError("Expected separate through-plated and non-plated L1-L2 drill files")
+    return drill_shapes(file, plated)
+
+
+def drill_shapes(file, plated):
+    drills = []
     for obj in file.objects:
         if obj.tool.plated is not None and obj.tool.plated != plated:
             raise ValueError("Drill plating does not match its supplied layer")

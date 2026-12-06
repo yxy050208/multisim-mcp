@@ -24,6 +24,13 @@ def register_parser(subparsers):
     capture.add_argument("--pcb", help="native PCB document UUID for a multi-layout project")
     capture.add_argument("--output", required=True, type=Path)
     capture.add_argument("--json", dest="json_command", action="store_true")
+    fabrication = commands.add_parser("review-fabrication", help="review a single LCEDA Pro board's manufactured copper and native DRC")
+    fabrication.add_argument("project", type=Path)
+    fabrication.add_argument("artwork", type=Path, help="original one-click Gerber ZIP with flying-probe data")
+    fabrication.add_argument("--contract", required=True, type=Path, help="JSON with rails and physical source pins")
+    fabrication.add_argument("--drc", type=Path, help="original native DRC capture or hash-bound release readback")
+    fabrication.add_argument("--pcb", help="PCB document UUID for multi-layout designs")
+    fabrication.add_argument("--output", required=True, type=Path)
     erc = commands.add_parser("import-lceda-erc", help="locate an original LCEDA Pro strict schematic report")
     drc = commands.add_parser("import-lceda-drc", help="locate an original LCEDA Pro PCB report")
     for parser, kind in ((erc, "erc"), (drc, "drc")):
@@ -60,7 +67,7 @@ def register_parser(subparsers):
     importer.add_argument("directory", type=Path)
     for command in (kit, importer):
         command.add_argument("--json", dest="json_command", action="store_true", help="emit structured JSON")
-    for command in (design, compare, erc, drc):
+    for command in (design, compare, erc, drc, fabrication):
         command.add_argument("--engine-version", help="exact EDA engine version for this operation")
         command.add_argument("--json", dest="json_command", action="store_true", help="emit structured JSON")
 
@@ -130,6 +137,19 @@ def run(args, json_output):
             report = import_report(args.project, args.manifest, args.output, args.pcb, args.engine_version)
             passed = True
             summary = f"Imported {len(report['erc'])} native ERC findings (strict pass: {report['strict_pass']})"
+        elif args.board_action == "review-fabrication":
+            from .lceda_fabrication import review_fabrication
+
+            contract = json.loads(args.contract.read_text(encoding="utf-8-sig"))
+            if not isinstance(contract, dict) or set(contract) != {"rails"}:
+                raise ValueError("The fabrication contract must contain rails")
+            report = review_fabrication(args.project, args.artwork, contract["rails"], args.output,
+                                        drc=args.drc, pcb_id=args.pcb, engine_version=args.engine_version)
+            passed = report["status"] == "pass"
+            summary = "\n".join([f"Fabrication review {report['status']} ({report['comparison']})",
+                                 *(f"{r['net']}: {r['status']}, {r['isolation']}" for r in report["rails"]),
+                                 *(i["reason"] + (" " + ", ".join(i["missing"]) if i.get("missing") else "")
+                                   for i in report["issues"])])
         elif args.board_action == "import-lceda-drc":
             from .lceda_drc import import_drc
             from .lceda_erc import import_report

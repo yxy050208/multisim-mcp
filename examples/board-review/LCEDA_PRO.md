@@ -13,6 +13,22 @@ MCP 连接名为 `eda-lceda-pro`，包含 `runtime_status` 与 `compare_board_re
 
 ## 原生电气与布线检查
 
+### 从工程复核制板铜层
+
+在 64 位 Python 中运行 `python install.py lceda-pro`，安装器会一并安装 Gerber、钻孔和几何解析库。使用嘉立创专业版 4.1.105 的原始 V3 工程和同次一键导出的制板 ZIP，保留顶层、底层、板框、金属化孔、非金属化孔和带网名的 `FlyingProbeTesting.json`。已保存的文件可离线复算。[厂商制板文件说明](https://prodocs.lceda.cn/cn/pcb/export-pcb-fabrication-file-gerber/)
+
+每条待测网络指定一个实际起点。例如将 `{"rails":[{"net":"GND","source":["CN0101","1"]},{"net":"3V3","source":["R0301","2"]}]}` 保存为 `rails.json`。网名、位号和焊盘号应来自自己的工程。
+
+```sh
+multisim-mcp board review-fabrication board.epro manufacturing.zip --contract rails.json --drc native-drc.json --engine-version 4.1.105 --output copper-review --json
+```
+
+从 `eda-lceda-pro` 连接调用 `compare_board_revisions` 也能执行同一检查。令 `baseline` 为工程、`candidate` 为制板 ZIP，在 `review` 中传入 `scope="fabrication"`、`rails` 和可选的 `drc` 与 `pcb_id`。两种入口均写出 `fabrication.json`。其中每个焊盘带有毫米坐标、可达铜岛和经过的金属化孔。原生 DRC 可以是绑定工程的 `native-rules.json`，也可以是同时记录工程和制板包 SHA-256、PCB 标识及错误分类计数的发布者读回。
+
+目前已验证双面板、顶面安装的器件、直线闭合板框和圆形通孔。算法先校验坐标方向、单位、原点偏移、板框、孔径与镀层，再从指定焊盘追踪实际铜层。工程声明且在 Gerber 中逐一匹配的铜桥会另做逐桥复算。缺层、缺网名、孔位冲突、超出已验范围的叠层及几何都会在报告中列出；受影响的结论标为 `unassessed`。DRC 独立报告来源与判定。CLI 成功为 0，发现问题或有未判定项为 1，参数或文件错误为 2。
+
+### 从编辑器采集原生检查
+
 先在专业版打开要检查的修订，执行 `lceda-pro session list` 获取编辑器会话。下面两条采集命令分别从对应会话导出原始工程、原理图严格检查和 PCB 详细 DRC。每次采集前后核对导出内容。多布局工程请为两次采集加上相应的 `--pcb UUID`。自定义安装路径可用 `MULTISIM_MCP_LCEDA_CLI` 指向厂商原始可执行文件。[原理图检查接口](https://prodocs.easyeda.com/en/api/reference/pro-api.sch_drc.check.html) · [PCB 详细检查接口](https://prodocs.lceda.cn/cn/api/reference/pro-api.pcb_drc.checkdetailed.html)
 
 ```sh

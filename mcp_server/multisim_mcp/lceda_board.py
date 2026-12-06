@@ -41,7 +41,7 @@ def is_v3_project(path):
     return False
 
 
-def project_documents(path):
+def project_documents(path, *, pcb_record_types=()):
     """Replay the supported native log records, including tombstones and ticket ordering."""
     documents = {}
     kinds = {"PCB", "FOOTPRINT", "DEVICE", "SCH_PAGE", "SCH", "BOARD"}
@@ -66,7 +66,7 @@ def project_documents(path):
                         client = str(info.get("client", ""))
                     elif kind == "DELETE_DOC":
                         raise ValueError("Project contains a deleted document; export a compacted revision")
-                    elif current is not None and kind in keep:
+                    elif current is not None and (kind in keep or (key[0] == "PCB" and kind in pcb_record_types)):
                         item = (kind, header.get("id", kind))
                         ticket = header["ticket"]
                         prev = current.get(item)
@@ -109,7 +109,10 @@ def component_value(attrs, device):
 
 
 def read_board(path, *, pcb_id=None, diagnostics=None):
-    docs = project_documents(path)
+    return board_from_documents(project_documents(path), pcb_id=pcb_id, diagnostics=diagnostics)
+
+
+def board_from_documents(docs, *, pcb_id=None, diagnostics=None):
     pcbs = {uid: data for (kind, uid), data in docs.items() if kind == "PCB"}
     if pcb_id is None and len(pcbs) == 1:
         pcb_id = next(iter(pcbs))

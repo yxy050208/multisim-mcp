@@ -100,7 +100,7 @@ def _lceda_runtime() -> dict[str, Any]:
 
 PLATFORM_PROFILES = {
     "lceda-pro": PlatformProfile(
-        "Review EasyEDA Pro project revisions, compare physical pins and DC fixtures, and locate native ERC/DRC findings.",
+        "Review EasyEDA Pro project revisions, compare physical pins, trace manufacturing copper, and locate native ERC/DRC findings.",
         frozenset({"runtime_status", "compare_board_revisions"}), _lceda_runtime, ("MULTISIM_MCP_LCEDA_CLI",),
     ),
     "multisim": PlatformProfile(

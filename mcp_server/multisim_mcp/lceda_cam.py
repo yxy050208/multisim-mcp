@@ -1,0 +1,471 @@
+"""Register one-click LCEDA Pro CAM exports to native pads and holes before measuring copper."""
+
+from collections import defaultdict
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+from statistics import median
+from zipfile import ZipFile
+
+from gerbonara import ExcellonFile, GerberFile, graphic_objects as go
+from gerbonara.utils import MM
+import shapely as sh
+from shapely.geometry import MultiPoint, Point, Polygon
+
+from .copper_artwork import analyse_state, artwork_shape, drill_shapes, render_copper, routed_profile
+from .lceda_board import VERSION
+from .lceda_fabrication_project import EvidenceGap, MIL, TOL_MM, mm, number
+
+MEMBERS = {
+    "F.Cu": "Gerber_TopLayer.GTL",
+    "B.Cu": "Gerber_BottomLayer.GBL",
+    "profile": "Gerber_BoardOutlineLayer.GKO",
+    "pth": "Drill_PTH_Through.DRL",
+    "npth": "Drill_NPTH_Through.DRL",
+    "probe": "FlyingProbeTesting.json",
+}
+VIA_FILE = "Drill_PTH_Through_Via.DRL"
+
+
+def read_members(archive, scratch):
+    files, hashes, missing = {}, {}, []
+    with ZipFile(archive) as z:
+        names = defaultdict(list)
+        for info in z.infolist():
+            if not info.is_dir():
+                names[Path(info.filename).name.casefold()].append(info)
+        if any(re.search(r"inner.*\.(?:g\d+|gp\d+|gbr)$", n) for n in names):
+            raise EvidenceGap("unsupported_stack", "Manufacturing archive contains an inner copper layer")
+        for role, name in {**MEMBERS, "via_subset": VIA_FILE}.items():
+            found = names[name.casefold()]
+            if not found and role == "via_subset":
+                continue
+            if not found:
+                missing.append(f"{role} ({name})")
+                continue
+            if len(found) != 1:
+                raise EvidenceGap("ambiguous_member", f"Multiple manufacturing files match {name}")
+            body = z.read(found[0])
+            files[role] = scratch / name
+            files[role].write_bytes(body)
+            hashes[role] = {"member": found[0].filename, "sha256": hashlib.sha256(body).hexdigest()}
+    if missing:
+        raise EvidenceGap(
+            "missing_manufacturing_files", "Required manufacturing evidence is absent", missing=missing
+        )
+    return files, hashes
+
+
+def gerber(path, layer):
+    head = path.read_bytes()[:2500].decode("ascii", errors="replace")
+    if (
+        not re.search(r"^G04 EasyEDA Pro v" + re.escape(VERSION) + r",", head, re.M)
+        or not re.search(r"^G04 Layer: " + layer + r"\*\r?$", head, re.M)
+        or "Scale: 100 percent, Rotated: No, Reflected: No*" not in head
+        or not re.search(r"%MO(?:MM|IN)\*%", head)
+        or not re.search(r"%FSLA[X]\d\dY\d\d\*%", head)
+    ):
+        raise EvidenceGap(
+            "gerber_header",
+            f"Unverified layer, 4.1.105 version, units, absolute format or transform: {path.name}",
+        )
+    parsed = GerberFile.open(path)
+    if "IPNEG" in head or parsed.file_attrs.get(".FilePolarity", ("Positive",)) != ("Positive",):
+        raise EvidenceGap("gerber_polarity", f"Negative film is unsupported: {path.name}")
+    return parsed, "mm" if "%MOMM*%" in head else "inch"
+
+
+def drill_file(path, plated, name):
+    head = path.read_bytes()[:2100].decode("ascii", errors="replace").splitlines()
+    typ = "PLATED" if plated else "NON_PLATED"
+    unit = next((s.split(",")[0] for s in head if re.fullmatch(r"(?:METRIC|INCH),(?:LZ|TZ),0+\.0+", s)), None)
+    if (
+        (";TYPE=" + typ) not in head
+        or (";Layer: " + name) not in head
+        or unit is None
+        or not any(s.startswith(";EasyEDA Pro Client v" + VERSION + ",") for s in head)
+    ):
+        raise EvidenceGap(
+            "drill_header", f"Unverified plating, drill role, units or editor version: {path.name}"
+        )
+    file = ExcellonFile.open(path)
+    if any(not isinstance(obj, go.Flash) for obj in file.objects):
+        raise EvidenceGap("unsupported_drill", "Slotted or routed drills require separate qualification")
+    return drill_shapes(file, plated), "mm" if unit == "METRIC" else "inch"
+
+
+class PositionIndex:
+    def __init__(self, points):
+        self.points = list(points)
+        self.tree = sh.STRtree([Point(p) for p in self.points])
+
+    def match(self, point):
+        found = self.tree.query(Point(point), predicate="dwithin", distance=TOL_MM)
+        if len(found) != 1:
+            raise EvidenceGap(
+                "coordinate_registration",
+                "No unique physical object at the expected location",
+                xy_mm=point,
+                matches=len(found),
+            )
+        index = int(found[0])
+        return index, math.dist(point, self.points[index])
+
+
+def probe_rows(path, model):
+    doc = json.loads(path.read_bytes())
+    units = {"mil": MIL, "mm": 1.0, "inch": 25.4}
+    unit = doc.get("lengthUnit")
+    if unit not in units:
+        raise EvidenceGap("probe_units", "Missing or unsupported flying-probe coordinate unit")
+    table = doc.get("pins", {})
+    fields = table.get("fields", [])
+    required = {"PIN_NAME", "PIN_X", "PIN_Y", "NET_NAME", "PIN_TYPE", "LAYER", "HOLE_SIZE", "HOLE_LEN"}
+    if not required <= set(fields) or len(set(fields)) != len(fields):
+        raise EvidenceGap(
+            "probe_fields", "Missing or ambiguous flying-probe fields", missing=sorted(required - set(fields))
+        )
+    names = {ref + "_" + pin: (ref, pin) for ref, pin in model["pads"]}
+    if len(names) != len(model["pads"]):
+        raise EvidenceGap("ambiguous_pin", "Flying-probe terminal names collide in this project")
+    rows = defaultdict(set)
+    count = 0
+    for raw in table.get("rows", []):
+        if not isinstance(raw, list) or len(raw) != len(fields):
+            raise EvidenceGap("probe_fields", "Malformed flying-probe row")
+        row = dict(zip(fields, raw))
+        terminal = names.get(row["PIN_NAME"])
+        if terminal is None:
+            raise EvidenceGap("probe_identity", f"Unknown flying-probe terminal {row['PIN_NAME']!r}")
+        factor = units[unit]
+        point = (number(row["PIN_X"]) * factor, number(row["PIN_Y"]) * factor)
+        if row["LAYER"] not in ("T", "B") or row["PIN_TYPE"] not in ("DIP", "SMD"):
+            raise EvidenceGap("probe_layer", "Unqualified probe terminal type or side")
+        net = row["NET_NAME"]
+        if net is not None and not isinstance(net, str):
+            raise EvidenceGap("probe_fields", "Invalid flying-probe net label")
+        rows[terminal].add(
+            (
+                point,
+                (net or "").strip(),
+                row["LAYER"],
+                row["PIN_TYPE"],
+                number(row["HOLE_SIZE"]) * factor,
+                number(row["HOLE_LEN"]) * factor,
+            )
+        )
+        count += 1
+    # Determine just a translation. Independent pad/flash and drill tests must uphold it.
+    pairs = [
+        (positions[0][0], next(iter(rows[key]))[0])
+        for key, positions in model["pads"].items()
+        if len(positions) == 1 and len(rows[key]) == 1
+    ]
+    if len(pairs) < 3 or MultiPoint([s for s, _ in pairs]).convex_hull.area <= TOL_MM**2:
+        raise EvidenceGap("coordinate_registration", "Need at least three non-collinear common pad centres")
+    shift = tuple(median(b[i] - a[i] for a, b in pairs) for i in (0, 1))
+    maxres = max(math.dist((a[0] + shift[0], a[1] + shift[1]), b) for a, b in pairs)
+    if maxres > TOL_MM:
+        raise EvidenceGap(
+            "coordinate_registration", "Native and flying-probe XY disagree", max_residual_mm=maxres
+        )
+    return (
+        rows,
+        shift,
+        {
+            "probe_unit": unit,
+            "source_unit": "mil",
+            "native_canvas_origin_mm": model["origin_mm"],
+            "source_to_probe_translation_mm": shift,
+            "axes": "X right, Y up",
+            "named_registration_pads": len(pairs),
+            "native_to_probe_max_mm": maxres,
+            "probe_rows": count,
+            "tolerance_mm": TOL_MM,
+        },
+    )
+
+
+def match_drills(expected, shapes, shift, label):
+    if len(expected) != len(shapes):
+        raise EvidenceGap(
+            "drill_inventory",
+            f"{label} hole count differs from project",
+            source=len(expected),
+            manufacture=len(shapes),
+        )
+    index = PositionIndex([(s.centroid.x, s.centroid.y) for s in shapes])
+    seen = set()
+    xy_max = dia_max = 0.0
+    for x, y, d in expected:
+        i, res = index.match((x + shift[0], y + shift[1]))
+        bounds = shapes[i].bounds
+        err = max(abs(bounds[2] - bounds[0] - d), abs(bounds[3] - bounds[1] - d))
+        if i in seen or err > TOL_MM:
+            raise EvidenceGap(
+                "drill_inventory",
+                f"Repeated or wrong-size {label} drill",
+                xy_mm=(x + shift[0], y + shift[1]),
+                diameter_residual_mm=err,
+            )
+        seen.add(i)
+        xy_max = max(xy_max, res)
+        dia_max = max(dia_max, err)
+    return {"count": len(seen), "max_xy_residual_mm": xy_max, "max_diameter_residual_mm": dia_max}
+
+
+def register_pads(model, rows, shift, flashes, plated):
+    issues, aliases, reverse = defaultdict(list), defaultdict(set), defaultdict(set)
+    native_names = set(model["pins"].values())
+    indexes = {s: PositionIndex(f) for s, f in flashes.items()}
+    hole_index = PositionIndex([(s.centroid.x, s.centroid.y) for s in plated])
+    pads = {}
+    flash_error = 0.0
+    seen = set()
+    for key, locations in model["pads"].items():
+        ref, pin = key
+        net = model["pins"][key]
+        expected = {(round(x + shift[0], 8), round(y + shift[1], 8), side) for (x, y), side in locations}
+        matched = set()
+        for point, name, face, kind, hole_d, hole_l in rows[key]:
+            choices = [p for p in expected if math.dist(p[:2], point) <= TOL_MM]
+            if len(choices) != 1:
+                raise EvidenceGap(
+                    "coordinate_registration", f"No unique native pad for {ref}.{pin}", xy_mm=point
+                )
+            loc = choices[0]
+            if loc in matched:
+                raise EvidenceGap("probe_identity", f"Conflicting flying-probe records for {ref}.{pin}")
+            matched.add(loc)
+            seen.add((key, loc))
+            if not name or (net and name != net and (name in native_names or not re.fullmatch(r"NET_\d+", name))):
+                issues[net].append(f"{ref}.{pin}: missing or conflicting manufacturing net name")
+            if not net and name and not re.fullmatch(r"NET_\d+", name):
+                issues[name].append(f"{ref}.{pin}: native net name absent for labelled manufacturing pad")
+            if name:
+                aliases[name].add(net)
+                reverse[net].add(name)
+            sides = ("F.Cu", "B.Cu") if kind == "DIP" else (("F.Cu",) if face == "T" else ("B.Cu",))
+            if loc[2] != (12 if kind == "DIP" else (1 if face == "T" else 2)):
+                raise EvidenceGap("probe_layer", f"Project and probe pad layers differ for {ref}.{pin}")
+            if kind == "DIP":
+                hi, _ = hole_index.match(point)
+                bb = plated[hi].bounds
+                if max(abs(bb[2] - bb[0] - hole_d), abs(bb[3] - bb[1] - hole_l)) > TOL_MM:
+                    raise EvidenceGap(
+                        "probe_drill", f"Flying-probe and plated drill sizes differ at {ref}.{pin}"
+                    )
+            identity = (net or f"<NC {ref}.{pin}>", ref, pin, round(point[0], 6), round(point[1], 6))
+            patches = {}
+            for side in sides:
+                i, error = indexes[side].match(point)
+                flash_error = max(error, flash_error)
+                patches[side] = flashes[side][indexes[side].points[i]]
+            pads[identity] = patches
+        if matched != expected:
+            issues[net].append(f"{ref}.{pin}: physical terminal absent from flying-probe table")
+    for alias, nets in aliases.items():
+        if len(nets) > 1:
+            for net in nets:
+                issues[net].append(f"Ambiguous manufacturing alias {alias}")
+    for net, names in reverse.items():
+        if net and len(names) > 1:
+            issues[net].append("Multiple manufacturing names for one project net")
+    for net in model["free_nets"]:
+        issues[net].append("Named standalone pad lacks a component/pin flying-probe registration")
+    return (
+        pads,
+        issues,
+        {
+            "unique_registered_pads": len(seen),
+            "max_probe_to_flash_mm": flash_error,
+            "net_aliases": {k: next(iter(v)) for k, v in aliases.items() if None not in v and len(v) == 1},
+        },
+    )
+
+
+def straight_polygon(path, shift):
+    if not isinstance(path, list) or len(path) < 9 or path[2] != "L":
+        return None
+    seq = path[:2] + path[3:]
+    if (
+        len(seq) % 2
+        or not all(type(v) in (int, float) and math.isfinite(v) for v in seq)
+        or seq[:2] != seq[-2:]
+    ):
+        return None
+    poly = Polygon([(x * MIL + shift[0], y * MIL + shift[1]) for x, y in zip(seq[::2], seq[1::2])])
+    return poly if poly.is_valid and poly.area > 0 else None
+
+
+def plotted_bridges(model, gerbers, shift):
+    bridges = []
+    omitted = defaultdict(set)
+    for fill in model["bridges"]:
+        nets = fill["nets"]
+        path = fill["path"]
+        if (
+            fill["layer"] not in (1, 2)
+            or not isinstance(nets, list)
+            or len(set(nets)) < 2
+            or not isinstance(path, list)
+            or len(path) != 1
+            or not isinstance(path[0], list)
+            or len(path[0]) < 9
+            or path[0][2] != "L"
+        ):
+            raise EvidenceGap("bridge_geometry", "Unqualified source net-tie shape", native_id=fill["id"])
+        poly = straight_polygon(path[0], shift)
+        if poly is None:
+            raise EvidenceGap(
+                "bridge_geometry",
+                "Net-tie boundary must be a closed straight-sided polygon",
+                native_id=fill["id"],
+            )
+        side = "F.Cu" if fill["layer"] == 1 else "B.Cu"
+        matches = []
+        for i, obj in enumerate(gerbers[side].objects):
+            if isinstance(obj, go.Region) and obj.polarity_dark:
+                region = sh.union_all([artwork_shape(p) for p in obj.to_primitives(MM)])
+                if poly.hausdorff_distance(region) <= TOL_MM:
+                    matches.append(i)
+        if len(matches) != 1 or matches[0] in omitted[side]:
+            raise EvidenceGap(
+                "bridge_geometry", "No unique corresponding Gerber net-tie region", native_id=fill["id"]
+            )
+        omitted[side].add(matches[0])
+        bridges.append(
+            {
+                "native_id": fill["id"],
+                "nets": nets,
+                "layer": side,
+                "gerber_object_index": matches[0],
+                "center_mm": [poly.centroid.x, poly.centroid.y],
+            }
+        )
+    return bridges, omitted
+
+
+def analyse_cam(archive, scratch, model, rails):
+    files, members = read_members(archive, scratch)
+    gerbers = {}
+    units = {}
+    flashes = {"F.Cu": {}, "B.Cu": {}}
+    images = {}
+    for key, layer in (("F.Cu", "TopLayer"), ("B.Cu", "BottomLayer"), ("profile", "BoardOutlineLayer")):
+        gerbers[key], units[key] = gerber(files[key], layer)
+    material, _ = routed_profile(gerbers["profile"])
+    rows, shift, registration = probe_rows(files["probe"], model)
+    outlines = [straight_polygon(p, shift) for p in model["outline"]]
+    if not outlines or any(p is None for p in outlines):
+        raise EvidenceGap("outline_registration", "Need closed straight-sided native contours to verify the routed profile")
+    native_outline = outlines[0]
+    for ring in outlines[1:]:
+        native_outline = native_outline.symmetric_difference(ring)
+    error = native_outline.boundary.hausdorff_distance(material.boundary)
+    if not math.isfinite(error) or error > TOL_MM:
+        raise EvidenceGap("outline_registration", "Native outline and Gerber profile disagree", residual_mm=error)
+    registration["outline_boundary_error_mm"] = error
+    holes = {}
+    counts = {}
+    for plated, role, name in ((True, "pth", "PTH_Through"), (False, "npth", "NPTH_Through")):
+        holes[plated], units[role] = drill_file(files[role], plated, name)
+        counts[role] = match_drills(model["holes"][plated], holes[plated], shift, role)
+    if "via_subset" in files:
+        via, units["via_subset"] = drill_file(files["via_subset"], True, "PTH_Through_Via")
+        counts["via_subset"] = match_drills(model["vias"], via, shift, "via subset")
+    for side in flashes:
+        images[side] = render_copper(gerbers[side], side, flashes=flashes[side])
+    pads, issues, pad_stats = register_pads(model, rows, shift, flashes, holes[True])
+    bridges, omitted = plotted_bridges(model, gerbers, shift)
+    for rail in rails:
+        net = rail["net"]
+        source = tuple(rail["source"])
+        if model["pins"].get(source) != net or sum(p[0] == net for p in pads) < 2:
+            issues[net].append("Missing source or fewer than two registered terminals on requested rail")
+    measured = [r for r in rails if not issues.get(r["net"])]
+    voids = sh.union_all(holes[True] + holes[False])
+    findings, _ = analyse_state(images, pads, holes[True], voids, material, measured, None)
+    residual = {}
+    if omitted:
+        isolated = dict(images)
+        for side, indices in omitted.items():
+            isolated[side] = render_copper(gerbers[side], side, omit_regions=indices)
+        control, _ = analyse_state(isolated, pads, holes[True], voids, material, measured, None)
+        residual = {r["net"]: r for r in control}
+        for bridge in bridges:
+            affected = [r for r in measured if r["net"] in bridge["nets"]]
+            if not affected:
+                continue
+            side = bridge["layer"]
+            without_others = {
+                **isolated,
+                side: render_copper(
+                    gerbers[side], side, omit_regions=omitted[side] - {bridge["gerber_object_index"]}
+                ),
+            }
+            control, _ = analyse_state(without_others, pads, holes[True], voids, material, affected, None)
+            bridge["single_bridge_contacts"] = {r["net"]: r["other_nets"] for r in control}
+            for row in control:
+                net = row["net"]
+                old = set(residual[net]["other_nets"])
+                if set(row["other_nets"]) - old != set(bridge["nets"]) - {net} - old:
+                    issues[net].append(
+                        "Replaying this bridge alone does not confirm its declared nets: "
+                        + bridge["native_id"]
+                    )
+    for f in findings:
+        net = f["net"]
+        allowed = {net}
+        # A chain of physically registered net ties can join more than two logical nets.
+        for _ in bridges:
+            for br in bridges:
+                if allowed.intersection(br["nets"]):
+                    allowed.update(br["nets"])
+        surviving = set(residual.get(net, f)["other_nets"])
+        observed = set(f["other_nets"])
+        f["declared_bridge_contacts"] = sorted((observed & allowed) - surviving)
+        f["unexpected_contacts"] = sorted((observed - allowed) | surviving)
+        f["isolation"] = (
+            "unexpected_contact"
+            if f["unexpected_contacts"]
+            else (
+                "unassessed"
+                if any(issues.values())
+                else "declared_bridges_only" if observed else "isolated_from_other_labelled_nets"
+            )
+        )
+        f["continuity_without_bridges"] = residual.get(net, f)["status"]
+    issues_out = [
+        {"code": "net_labels", "net": net, "reason": "; ".join(sorted(set(msg)))}
+        for net, msg in issues.items()
+        if msg
+    ]
+    measured_names = {r["net"] for r in measured}
+    findings.extend(
+        {
+            "net": r["net"],
+            "source": r["source"],
+            "status": "unassessed",
+            "isolation": "unassessed",
+            "reasons": issues[r["net"]],
+        }
+        for r in rails
+        if r["net"] not in measured_names
+    )
+    return {
+        "registration": {
+            **registration,
+            **pad_stats,
+            "file_units": units,
+            "board_bounds_mm": list(material.bounds),
+        },
+        "drills": counts,
+        "standalone_pads": model["standalone"],
+        "bridges": bridges,
+        "members": members,
+        "rails": findings,
+        "issues": issues_out,
+    }
