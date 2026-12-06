@@ -3275,7 +3275,7 @@ def compare_board_revisions(
     Read summary.unassessed for outstanding checks and summary.schematic_pcb_parity for located differences.
     For a single LCEDA board and its manufacturing ZIP, pass the project as baseline, the ZIP as candidate,
     and review={"scope":"fabrication","rails":[{"net":"GND","source":["J1","1"]}],"drc":REPORT}.
-    The DRC path and pcb_id are optional. This mode writes fabrication.json with per-source connectivity.
+    The DRC path, drc_release index and pcb_id are optional. This mode writes fabrication.json with per-source connectivity.
     has_changes describes only the PCB BOM and numbered pad nets.
     review.geometry compares KiCad routing, holes and silkscreen objects. An optional cut_fixture
     checks two-layer fabrication copper between documented breakaway slots and records paths to physical pads.
@@ -3284,11 +3284,12 @@ def compare_board_revisions(
     if review and review.get("scope") == "fabrication":
         from .lceda_fabrication import review_fabrication
 
-        if (set(review) - {"scope", "rails", "drc", "pcb_id"} or contract is not None
+        if (set(review) - {"scope", "rails", "drc", "drc_release", "pcb_id"} or contract is not None
                 or baseline_project_root is not None or candidate_project_root is not None):
-            raise ValueError("Fabrication scope accepts rails, drc and pcb_id for one project and its manufacturing ZIP")
+            raise ValueError("Fabrication scope accepts rails, drc, drc_release and pcb_id for one project and its manufacturing ZIP")
         return review_fabrication(baseline, candidate, review.get("rails"), output_dir,
-                                  drc=review.get("drc"), pcb_id=review.get("pcb_id"), engine_version=engine_version)
+                                  drc=review.get("drc"), drc_release=review.get("drc_release"),
+                                  pcb_id=review.get("pcb_id"), engine_version=engine_version)
     from .board_revisions import compare_boards
 
     return compare_boards(baseline, candidate, output_dir, contract, engine_version, review=review,

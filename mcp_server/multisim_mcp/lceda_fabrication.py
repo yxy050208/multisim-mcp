@@ -31,10 +31,42 @@ def validate_rails(rails):
         names.add(net)
 
 
-def compare_drc(record, project, model, hashes):
+def indexed_native_drc(record, release, model, hashes):
+    """Bind an author's saved editor response to all three originals in its release index."""
+    deliverables = release["current_deliverables"]
+    origin, check = release["native_origin"], release["checks"]["pcb_complete_drc"]
+    if (deliverables["native_project"]["sha256"] != hashes["project"] or deliverables["gerber"]["sha256"] != hashes["artwork"]
+            or record.get("nativeSaved") is not True or origin.get("saved") is not True
+            or origin["pcb_uuid"] != model["pcb"] or record["pcbUuid"] != model["pcb"]
+            or record["projectUuid"] != origin["project_uuid"]
+            or not any(item.get("sha256") == hashes["drc"] for item in check["reports"])):
+        raise EvidenceGap("drc_revision", "Release index does not bind this saved PCB, source, artwork and DRC")
+    result, lines = record["result"], record["ratlines"]
+    rows, total = result["violations"], result["totalCount"]
+    if (type(total) is not int or total < 0 or not isinstance(rows, list) or len(rows) != total
+            or type(result["failedItems"]) is not int or result["failedItems"] != 0
+            or result["state"] != ("failed" if total else "passed")
+            or check["raw_native_state"] != result["state"] or check["raw_total_items"] != total
+            or lines["hasMore"] is not False or type(lines["total"]) is not int
+            or not isinstance(lines["items"], list) or lines["total"] != len(lines["items"])):
+        raise EvidenceGap("drc_incomplete", "Incomplete or contradictory native DRC and ratline readback")
+    groups = [g["count"] for g in result["groups"] if g["name"] == "Connection Error"]
+    connection = sum(row["errorType"] == "Connection Error" for row in rows)
+    if len(groups) != 1 or type(groups[0]) is not int or groups[0] < 0 or bool(groups[0]) != bool(connection):
+        raise EvidenceGap("drc_incomplete", "Connection rule coverage is absent or inconsistent with the native findings")
+    return {"status": "assessed", "method": "publisher_indexed_native_drc",
+            "binding": "release index SHA-256 for project, artwork and raw DRC plus saved PCB UUID",
+            "state": result["state"], "total": total, "connection": connection, "other": total-connection,
+            "ratlines": lines["total"], "findings": rows, "generated_at": record.get("checkedAt"),
+            "counts_only": False}
+
+
+def compare_drc(record, project, model, hashes, release=None):
     """Keep a hash-bound publisher readback distinct from a locally captured editor response."""
     from .lceda_rules import RAW_SCHEMA, normalize
 
+    if release is not None:
+        return indexed_native_drc(record, release, model, hashes)
     if record.get("schema") == RAW_SCHEMA:
         if record.get("board_sha256") != hashes["project"]:
             raise EvidenceGap("drc_revision", "Native capture was made from another project")
@@ -87,7 +119,7 @@ def compare_drc(record, project, model, hashes):
     }
 
 
-def review_fabrication(project, artwork, rails, output_dir, *, drc=None, pcb_id=None, engine_version=None):
+def review_fabrication(project, artwork, rails, output_dir, *, drc=None, drc_release=None, pcb_id=None, engine_version=None):
     if selected_platform() not in (None, "lceda-pro") or engine_version not in (None, VERSION):
         raise ValueError(f"Use the LCEDA Pro {VERSION} profile for this operation")
     validate_rails(rails)
@@ -95,6 +127,10 @@ def review_fabrication(project, artwork, rails, output_dir, *, drc=None, pcb_id=
     paths = {"project": project, "artwork": artwork}
     if drc is not None:
         paths["drc"] = Path(drc).resolve(strict=True)
+    if drc_release is not None:
+        if drc is None:
+            raise ValueError("A DRC release index requires the original native DRC")
+        paths["drc_release"] = Path(drc_release).resolve(strict=True)
     hashes = {k: digest(v) for k, v in paths.items()}
     dest = Path(output_dir).resolve()
     if dest.exists():
@@ -144,8 +180,11 @@ def review_fabrication(project, artwork, rails, output_dir, *, drc=None, pcb_id=
             record = json.loads(paths["drc"].read_bytes())
             if not isinstance(record, dict):
                 raise EvidenceGap("drc_format", "Expected a native DRC JSON object")
-            native = compare_drc(record, project, model, hashes)
-        except (EvidenceGap, ValueError, KeyError, TypeError) as exc:
+            release = json.loads(paths["drc_release"].read_bytes()) if "drc_release" in paths else None
+            if "drc_release" in paths and not isinstance(release, dict):
+                raise EvidenceGap("drc_format", "Expected an original release index JSON object")
+            native = compare_drc(record, project, model, hashes, release)
+        except (EvidenceGap, ValueError, KeyError, TypeError, AttributeError) as exc:
             issue = exc.issue if isinstance(exc, EvidenceGap) else {"code": "drc_format", "reason": str(exc)}
             issues.append(issue)
             native = {"status": "unassessed", **issue}
@@ -155,15 +194,18 @@ def review_fabrication(project, artwork, rails, output_dir, *, drc=None, pcb_id=
         copper_status = "fail" if copper_fault else "unassessed" if incomplete else "pass"
         status = (
             "fail"
-            if copper_fault or (native["status"] == "assessed" and native["total"] > 0)
+            if copper_fault or (native["status"] == "assessed" and (native["total"] > 0 or native.get("ratlines", 0) > 0))
             else "unassessed" if incomplete or native["status"] != "assessed" else "pass"
         )
         agreement = "unassessed"
         if copper_status != "unassessed" and native["status"] == "assessed":
-            if not native["total"]:
+            if not native["total"] and not native.get("ratlines"):
                 agreement = "discrepancy_with_clean_drc" if copper_fault else "consistent_with_clean_drc"
             else:
                 agreement = "native_findings_require_localization"
+        connection_comparison = "unassessed"
+        if native.get("connection") == 0 and native.get("ratlines") == 0 and copper_status != "unassessed":
+            connection_comparison = "consistent_with_zero_connection_errors_and_ratlines" if not copper_fault else "discrepancy_with_native_connectivity"
         result = {
             "schema": "lceda-fabrication-review-v1",
             "engine": "lceda-pro",
@@ -175,6 +217,7 @@ def review_fabrication(project, artwork, rails, output_dir, *, drc=None, pcb_id=
             "continuity_review": copper_status,
             "native_drc": native,
             "comparison": agreement,
+            "connection_comparison": connection_comparison,
             "issues": issues,
             **{k: v for k, v in copper.items() if k != "issues"},
         }

@@ -36,7 +36,7 @@ DeepSeek Harness 插件市场继续使用 `multisim-mcp-dsh-plugin` 和仓库的
 
 ## 单平台改版复核
 
-嘉立创专业版用户可用 64 位 Python 运行 `python install.py lceda-pro`，取得该平台连接和制板文件解析库。对于 4.1.105 的双层板，`multisim-mcp board review-fabrication` 可直接把同版原生工程、制板 ZIP 和 DRC 报告关联到实际电源及地焊盘。[制板连通性命令与输入范围](../examples/board-review/LCEDA_PRO.md#从工程复核制板铜层)
+嘉立创专业版用户可用 64 位 Python 运行 `python install.py lceda-pro`，取得该平台连接和制板文件解析库。对于 4.1.105 的双层及四层通孔板，`multisim-mcp board review-fabrication` 可关联同版原生工程、制板 ZIP 和 DRC 报告，追踪电源和地的跨层路径。[制板连通性命令与输入范围](../examples/board-review/LCEDA_PRO.md#从工程复核制板铜层)
 
 五种连接都提供 `compare_board_revisions`。只装 KiCad 9 或 10 中的一个版本即可完成低压板的 BOM、引脚、ERC、DRC 和指定工况 DC 改版复核。已有 Multisim、ngspice、LTspice 或 GNUCAP 的用户可在该连接中使用自己的求解器、导入板级规则报告或运行内置线性计算。报告注明每项证据来自本次原生运行、导入文件或内置计算。[单平台改版复核及支持范围](../examples/board-review/README.md)
 

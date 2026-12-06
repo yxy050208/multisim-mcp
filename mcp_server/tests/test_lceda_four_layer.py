@@ -10,6 +10,25 @@ from multisim_mcp.lceda_fabrication_project import EvidenceGap, copper_stack
 
 
 class CopperStackTest(unittest.TestCase):
+    def test_release_index_keeps_other_drc_errors_distinct_and_rejects_wrong_revision(self):
+        from multisim_mcp.lceda_fabrication import compare_drc
+        source = {"nativeSaved": True, "pcbUuid": "pcb", "projectUuid": "project",
+                  "result": {"state": "failed", "failedItems": 0, "totalCount": 1,
+                             "violations": [{"errorType": "Netlist Error"}], "groups": [{"name": "Connection Error", "count": 0}]},
+                  "ratlines": {"total": 0, "hasMore": False, "items": []}}
+        release = {"current_deliverables": {"native_project": {"sha256": "a"}, "gerber": {"sha256": "b"}},
+                   "native_origin": {"saved": True, "pcb_uuid": "pcb", "project_uuid": "project"},
+                   "checks": {"pcb_complete_drc": {"reports": [{"sha256": "c"}], "raw_native_state": "failed", "raw_total_items": 1}}}
+        hashes = {"project": "a", "artwork": "b", "drc": "c"}
+        result = compare_drc(source, None, {"pcb": "pcb"}, hashes, release)
+        self.assertEqual((result["total"], result["connection"], result["other"], result["ratlines"]), (1, 0, 1, 0))
+        for key in hashes:
+            with self.subTest(key=key), self.assertRaises(EvidenceGap):
+                compare_drc(source, None, {"pcb": "pcb"}, {**hashes, key: "wrong"}, release)
+        source["ratlines"]["hasMore"] = True
+        with self.assertRaises(EvidenceGap):
+            compare_drc(source, None, {"pcb": "pcb"}, hashes, release)
+
     def test_circular_cutout_is_a_nonplated_drill_only_within_export_limit(self):
         from multisim_mcp.lceda_fabrication_project import MIL, cutout_drill
         cut = {"layerId": 12, "fillStyle": "SOLID", "path": [["CIRCLE", 12, -3, 11.811]]}

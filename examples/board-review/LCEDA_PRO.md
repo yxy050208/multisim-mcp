@@ -25,7 +25,11 @@ multisim-mcp board review-fabrication board.epro manufacturing.zip --contract ra
 
 从 `eda-lceda-pro` 连接调用 `compare_board_revisions` 也能执行同一检查。令 `baseline` 为工程、`candidate` 为制板 ZIP，在 `review` 中传入 `scope="fabrication"`、`rails` 和可选的 `drc` 与 `pcb_id`。两种入口均写出 `fabrication.json`。其中每个焊盘带有毫米坐标、可达铜岛和经过的金属化孔。原生 DRC 可以是绑定工程的 `native-rules.json`，也可以是同时记录工程和制板包 SHA-256、PCB 标识及错误分类计数的发布者读回。
 
-目前已验证双面板、顶面安装的器件、直线闭合板框和圆形通孔。算法先校验坐标方向、单位、原点偏移、板框、孔径与镀层，再从指定焊盘追踪实际铜层。工程声明且在 Gerber 中逐一匹配的铜桥会另做逐桥复算。缺层、缺网名、孔位冲突、超出已验范围的叠层及几何都会在报告中列出；受影响的结论标为 `unassessed`。DRC 独立报告来源与判定。CLI 成功为 0，发现问题或有未判定项为 1，参数或文件错误为 2。
+四层通孔板需同时提供两张内层铜片 `Gerber_InnerLayer1.G1` 和 `Gerber_InnerLayer2.G2`。检查器交叉核验工程中的物理叠层顺序、Gerber 的图层声明、飞针网名、原点及钻孔尺寸。它按实际孔壁与铜的接触建立连接，并在忽略内层铜的副本上再次求解。`inner_required_pads` 列出只有借助内层才能从起点到达的焊盘，`source_reachable_inner_islands` 给出可达内层铜区面积和相接的孔。单个过孔的内层焊环只能证明在该孔有铜接触。[厂商图层及正片导出说明](https://prodocs.lceda.cn/cn/pcb/tools-layer-manager/)
+
+支持顶面安装器件、具名独立测试焊盘、直线闭合或轴对齐圆角矩形板框、圆形通孔、直槽孔和小圆形非金属化挖槽。工程声明的铜桥须与 Gerber 中的铜区逐一匹配。缺层、缺网名、孔位冲突及未经验证的钻孔跨度会给出具体原因，受影响的结论为 `unassessed`。CLI 通过为 0，发现问题或有未判定项为 1，参数或文件错误为 2。
+
+如果发布者将原生 DRC 与绑定摘要分开保存，同时传入 `--drc 原始结果.json --drc-release 发布索引.json`。MCP 的 `review` 可使用同名的 `drc` 和 `drc_release` 字段。支持的索引需列出 `current_deliverables.native_project`、`current_deliverables.gerber`、`native_origin` 及 `checks.pcb_complete_drc.reports`，用于验证三个原件的 SHA-256 和已保存 PCB 的标识。报告分别返回 `continuity_review`、`connection_comparison` 与整板 `status`。Calxus Rev A 有 0 条飞线，原生 DRC 仍有 4 项，故整板返回失败。[作者发布索引](https://github.com/maxmixalex/calxus/blob/e93e49f9e741716717b1ee6f593ff0619137e8f7/validation/release-summary.json)
 
 ### 从编辑器采集原生检查
 

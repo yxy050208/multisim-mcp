@@ -28,6 +28,12 @@ jobs:
           npm pack ./integrations/deepseek-harness --ignore-scripts --json --pack-destination "$RUNNER_TEMP/dist" > "$RUNNER_TEMP/npm-pack.json"
           python tools/check_npm_pack_result.py "$RUNNER_TEMP/npm-pack.json" --expected-version "$version"
           (cd "$RUNNER_TEMP/dist" && sha256sum *.whl *.tar.gz *.tgz > SHA256SUMS.txt && sha256sum --check SHA256SUMS.txt)
+      - name: Test single-platform fabrication geometry against the candidate wheel
+        run: |
+          wheels=("$RUNNER_TEMP"/dist/*.whl)
+          python -m pip install "${wheels[0]}[pcb-geometry]"
+          python -c 'import gerbonara, shapely'
+          python -m unittest discover -s mcp_server/tests -p 'test_lceda_f*.py' -v
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: candidate-packages

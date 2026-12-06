@@ -29,6 +29,7 @@ def register_parser(subparsers):
     fabrication.add_argument("artwork", type=Path, help="original one-click Gerber ZIP with flying-probe data")
     fabrication.add_argument("--contract", required=True, type=Path, help="JSON with rails and physical source pins")
     fabrication.add_argument("--drc", type=Path, help="original native DRC capture or hash-bound release readback")
+    fabrication.add_argument("--drc-release", type=Path, help="publisher release index binding the raw native DRC, project and Gerber")
     fabrication.add_argument("--pcb", help="PCB document UUID for multi-layout designs")
     fabrication.add_argument("--output", required=True, type=Path)
     erc = commands.add_parser("import-lceda-erc", help="locate an original LCEDA Pro strict schematic report")
@@ -144,7 +145,7 @@ def run(args, json_output):
             if not isinstance(contract, dict) or set(contract) != {"rails"}:
                 raise ValueError("The fabrication contract must contain rails")
             report = review_fabrication(args.project, args.artwork, contract["rails"], args.output,
-                                        drc=args.drc, pcb_id=args.pcb, engine_version=args.engine_version)
+                                        drc=args.drc, drc_release=args.drc_release, pcb_id=args.pcb, engine_version=args.engine_version)
             passed = report["status"] == "pass"
             summary = "\n".join([f"Fabrication review {report['status']} ({report['comparison']})",
                                  *(f"{r['net']}: {r['status']}, {r['isolation']}" for r in report["rails"]),

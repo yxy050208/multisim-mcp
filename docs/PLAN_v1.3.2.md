@@ -29,6 +29,20 @@ Luna 两版的 CC1 夹具用 ngspice 47 各生成 101 个瞬态点和 41 个频�
 - **分发**。核对 `mcp_server/pyproject.toml`、`multisim_mcp.__version__`、`server.json` 的两个版本字段、`integrations/deepseek-harness/package.json` 和 `compatibility/deepseek-harness.json`。CI 里的已发布升级起点继续指向 1.3.1。检查公开包内容、许可证、发布审计和下载哈希。DSH 用既有包名、客户端注册名及启动参数做真实安装。安装回归、错误通过规则检查或哈希冲突均阻断上线。某个渠道延迟时，在发布说明单独记录各渠道的实际状态。[发布说明](PUBLISHING.md) · [DSH 发布流程](DEEPSEEK_HARNESS_NPM_RELEASE.md)
 - **恢复路径**。保留 1.3.1 的安装说明、包版本、配置和哈希，发布前在隔离环境验证显式安装旧版并恢复原有连接。已发布的版本如需修正，按发布渠道的版本规则另发修正版。
 
+## 全渠道发布时间表
+
+2026 年 12 月 6 日核对时，GitHub、PyPI、MCP Registry 和 DSH 的 npm 安装入口均指向 1.3.1。本地候选已加入四层板检查，早期候选包的散列不能用于本轮发布。目标为 **12 月 11 日星期五 18:00（北京时间）** 完成全渠道发布验收，以下时刻均为北京时间。
+
+| 截止 | 交付与判定 |
+| --- | --- |
+| 12 月 7 日 18:00 | 冻结 1.3.2 范围、四层板证据和中英文说明。在一个带独立电源内层的留出工程上补原生复验，记录所需跨层路径及不可判定对象。 |
+| 12 月 8 日 18:00 | 收敛本地领先 main 的提交，锁定发布提交，从该提交重建 wheel、sdist、npm 包及 SHA-256。核对版本、原安装名、公共包内容及 DSH 兼容契约。 |
+| 12 月 9 日 18:00 | 在同一提交完成远端 Windows、Linux、macOS 真实 1.3.1 升级与回退、两代 MCP 握手、32 位 worker、KiCad 9/10 Linux 和嘉立创单平台安装。 |
+| 12 月 10 日 18:00 | 在独立环境安装锁定包，核验 DSH 宿主、三份包摘要、Registry 元数据和两份发布说明。修复涉及代码或包的阻断项后重新构建和跑检查。 |
+| 12 月 11 日 10:00 / 18:00 | 10:00 复核放行。获得发布授权后按既有流程上线，在 18:00 前核对 PyPI 下载散列、GitHub 附件、Registry 可发现性、DSH 市场实际安装与调用。 |
+
+任何阻断检查失败、候选字节不一致或安装渠道尚未验证时，保留候选状态。备用放行窗口为 **12 月 14 日 18:00**，在缺项关闭并重新校验后启用。外部市场审核取决于实际处理进度。
+
 ## 项目名称
 
 1.3.2 采用展示名 **EDA-mcp**，英文说明为 “Multi-platform circuit design, simulation and board revision review”。中英文 README、Python 包和市场元数据使用这个名称。安装命令继续用 `multisim-mcp`，Python 模块沿用 `multisim_mcp`。仓库地址、`io.github.yxy050208/multisim-mcp`、`multisim-mcp-dsh-plugin`、DSH 客户端注册名和原有环境变量继续承接现有用户升级。
