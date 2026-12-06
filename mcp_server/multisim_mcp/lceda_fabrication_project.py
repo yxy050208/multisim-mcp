@@ -9,7 +9,7 @@ from .lceda_board import VERSION, board_from_documents, project_documents
 
 MIL = 0.0254
 TOL_MM = 0.002
-RECORDS = {"CANVAS", "LAYER", "LAYER_PHYS", "FILL", "POLY"}
+RECORDS = {"CANVAS", "LAYER", "LAYER_PHYS", "FILL", "POLY", "HOLE", "DRILL"}
 
 
 class EvidenceGap(ValueError):
@@ -29,8 +29,10 @@ def mm(x, y):
 
 
 def placement(part, x, y):
-    if part["layerId"] != 1:
-        raise EvidenceGap("placement_side", "Bottom-side footprint transforms have not been qualified")
+    if part["layerId"] not in (1, 2):
+        raise EvidenceGap("placement_side", "Expected a top- or bottom-mounted footprint")
+    if part["layerId"] == 2:
+        y = -y  # LCEDA reflects the footprint's local Y before applying its board rotation.
     angle = math.radians(number(part["angle"]))
     return mm(
         part["x"] + x * math.cos(angle) - y * math.sin(angle),
@@ -39,7 +41,22 @@ def placement(part, x, y):
 
 
 def copper_stack(pcb):
-    layers = {v["layerId"]: v for (k, _), v in pcb.items() if k == "LAYER"}
+    layers = {}
+    for (kind, key), value in pcb.items():
+        if kind != "LAYER":
+            continue
+        layer_id = value.get("layerId")
+        if "layerId" in value and type(layer_id) is not int:
+            raise EvidenceGap("source_stack", "Invalid native layer identity")
+        if isinstance(key, str) and key.startswith("["):
+            identity = json.loads(key)
+            if (not isinstance(identity, list) or len(identity) != 2 or identity[0] != kind
+                    or type(identity[1]) is not int or (layer_id is not None and layer_id != identity[1])):
+                raise EvidenceGap("source_stack", "Conflicting or malformed native layer identity")
+            layer_id = identity[1]
+        if type(layer_id) is not int or layer_id in layers:
+            raise EvidenceGap("source_stack", "Missing or duplicate native layer identity")
+        layers[layer_id] = value
     physical = {json.loads(i)[1]: v.get("zIndex") for (k, i), v in pcb.items() if k == "LAYER_PHYS"}
     copper_ids = {1, 2, *range(15, 47)}
     active = {i for i in copper_ids if layers.get(i, {}).get("use") is True}
@@ -75,7 +92,7 @@ def project_geometry(path, pcb_id):
         header = json.loads(zip_file.read("project2.json"))
     if header.get("editorVersion") != VERSION:
         raise EvidenceGap("editor_version", f"Project metadata must identify EasyEDA Pro {VERSION}")
-    docs = project_documents(path, pcb_record_types=RECORDS, footprint_record_types={"FILL"})
+    docs = project_documents(path, pcb_record_types=RECORDS, footprint_record_types={"FILL", "HOLE", "DRILL"})
     context = {}
     board = board_from_documents(docs, pcb_id=pcb_id, diagnostics=context)
     pcb_id = context["pcb_document"]
@@ -97,7 +114,7 @@ def project_geometry(path, pcb_id):
     bridges = []
     outline = []
 
-    def hole(pad, center, instance_angle=0):
+    def hole(pad, center, instance_angle=0, *, flipped=False):
         drill = pad.get("hole")
         if not drill:
             return
@@ -111,12 +128,15 @@ def project_geometry(path, pcb_id):
         if drill.get("holeType") == "ROUND" and width == height:
             holes[pad["plated"]].append((*center, width))
         elif drill.get("holeType") == "SLOT" and width != height:
-            angle = instance_angle + number(pad.get("padAngle", 0)) + number(pad.get("relativeAngle", 0))
+            local_angle = number(pad.get("padAngle", 0)) + number(pad.get("relativeAngle", 0))
+            angle = instance_angle - local_angle if flipped else instance_angle + local_angle
             holes[pad["plated"]].append((*center, width, height, angle))
         else:
             raise EvidenceGap("unsupported_drill", "Only round through holes and straight slots are qualified")
 
     for (kind, ident), obj in pcb.items():
+        if kind in ("HOLE", "DRILL"):
+            raise EvidenceGap("unsupported_drill", f"Unregistered drilling primitive {ident} on the PCB")
         if kind == "VIA":
             if obj.get("viaType") != "NORMAL":
                 raise EvidenceGap("unsupported_drill", "A non-through via requires layer-pair evidence")
@@ -155,7 +175,10 @@ def project_geometry(path, pcb_id):
             ]
             if obj.get("pinSwap"):
                 raise EvidenceGap("pin_swap", f"{ref} has an instance pin swap")
+            flipped = obj["layerId"] == 2
             for (ptype, _), pad in footprint.items():
+                if ptype in ("HOLE", "DRILL"):
+                    raise EvidenceGap("unsupported_drill", f"Unregistered drilling primitive in {ref}")
                 if ptype == "FILL" and pad.get("layerId") == 12:
                     x, y, diameter = cutout_drill(pad)
                     holes[False].append((*placement(obj, x, y), diameter))
@@ -168,7 +191,7 @@ def project_geometry(path, pcb_id):
                     continue
                 x, y = number(pad["centerX"]), number(pad["centerY"])
                 point = placement(obj, x, y)
-                hole(pad, point, number(obj["angle"]))
+                hole(pad, point, number(obj["angle"]), flipped=flipped)
                 if not pad.get("num"):
                     continue
                 if math.hypot(*mm(pad.get("padOffsetX", 0), pad.get("padOffsetY", 0))) > TOL_MM:
@@ -178,6 +201,8 @@ def project_geometry(path, pcb_id):
                 side = pad.get("layerId")
                 if side not in (1, 2, 12):
                     raise EvidenceGap("pad_layer", f"Unsupported layer {side} for {ref}.{pad['num']}")
+                if flipped and side != 12:
+                    side = 3 - side
                 pads[ref, str(pad["num"])].append((point, side))
     if set(pads) != set(board.pins):
         raise EvidenceGap("pad_identity", "The placement and logical terminal inventories differ")

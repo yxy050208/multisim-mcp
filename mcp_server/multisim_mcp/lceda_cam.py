@@ -30,7 +30,7 @@ VIA_FILE = "Drill_PTH_Through_Via.DRL"
 INNER_MEMBERS = {"In1.Cu": "Gerber_InnerLayer1.G1", "In2.Cu": "Gerber_InnerLayer2.G2"}
 
 
-def read_members(archive, scratch, inner_members=None):
+def read_members(archive, scratch, inner_members=None, *, require_npth=True):
     files, hashes, missing = {}, {}, []
     expected = {**MEMBERS, **(inner_members or {})}
     with ZipFile(archive) as z:
@@ -48,7 +48,7 @@ def read_members(archive, scratch, inner_members=None):
                               extra=unknown_drills)
         for role, name in {**expected, "via_subset": VIA_FILE}.items():
             found = names[name.casefold()]
-            if not found and role == "via_subset":
+            if not found and (role == "via_subset" or (role == "npth" and not require_npth)):
                 continue
             if not found:
                 missing.append(f"{role} ({name})")
@@ -100,7 +100,7 @@ def drill_file(path, plated, name):
         (";TYPE=" + typ) not in head
         or (";Layer: " + name) not in head
         or unit is None
-        or not any(s.startswith(";EasyEDA Pro Client v" + VERSION + ",") for s in head)
+        or not any(s.startswith((f";EasyEDA Pro v{VERSION},", f";EasyEDA Pro Client v{VERSION},")) for s in head)
     ):
         raise EvidenceGap(
             "drill_header", f"Unverified plating, drill role, units or editor version: {path.name}"
@@ -248,9 +248,25 @@ def match_drills(expected, shapes, shift, label):
             "max_slot_boundary_residual_mm": slot_max, "max_diameter_residual_mm": dia_max}
 
 
+def probe_slash_aliases(pins, rows):
+    """Accept a slash spelling only with a unique native source and two labelled physical terminals."""
+    candidates, witnesses = defaultdict(set), defaultdict(set)
+    for key, net in pins.items():
+        if not net or "/" not in net:
+            continue
+        alias = re.sub(r"_*/+", "_", net)
+        candidates[alias].add(net)
+        if any(row[1] == alias for row in rows.get(key, ())):
+            witnesses[alias].add(key)
+    native_names = set(pins.values())
+    return {alias: next(iter(nets)) for alias, nets in candidates.items()
+            if len(nets) == 1 and alias not in native_names and len(witnesses[alias]) >= 2}
+
+
 def register_pads(model, rows, shift, flashes, plated):
     issues, aliases, reverse = defaultdict(list), defaultdict(set), defaultdict(set)
     native_names = set(model["pins"].values())
+    slash_aliases = probe_slash_aliases(model["pins"], rows)
     indexes = {s: PositionIndex(f) for s, f in flashes.items()}
     hole_index = PositionIndex([(s.centroid.x, s.centroid.y) for s in plated])
     pads = {}
@@ -273,7 +289,8 @@ def register_pads(model, rows, shift, flashes, plated):
                 raise EvidenceGap("probe_identity", f"Conflicting flying-probe records for {ref}.{pin}")
             matched.add(loc)
             seen.add((key, loc))
-            if net and (not name or (name != net and (name in native_names or not re.fullmatch(r"NET_\d+", name)))):
+            generated_alias = name not in native_names and re.fullmatch(r"NET_\d+", name)
+            if net and name != net and not generated_alias and slash_aliases.get(name) != net:
                 issues[net].append(f"{ref}.{pin}: missing or conflicting manufacturing net name")
             if not net:
                 unassigned.append({"ref": ref, "pin": pin, "xy_mm": point, "probe_name": name,
@@ -403,10 +420,27 @@ def plotted_bridges(model, gerbers, shift):
     return bridges, omitted
 
 
+def inner_transits(path, inner_layers):
+    """Pair the incoming and outgoing barrels along the same inner copper island."""
+    transits = []
+    for before, middle, after in zip(path, path[1:], path[2:]):
+        if middle["island"].split("/", 1)[0] not in inner_layers:
+            continue
+        entry, exit_xy = before["through_hole_mm"], middle["through_hole_mm"]
+        if entry == exit_xy:
+            continue
+        transits.append({
+            "island": middle["island"],
+            "entry": {"from_island": before["island"], "xy_mm": entry, **before["barrel"]},
+            "exit": {"to_island": after["island"], "xy_mm": exit_xy, **middle["barrel"]},
+        })
+    return transits
+
+
 def analyse_cam(archive, scratch, model, rails):
     stack = model["stack"]
     inner = {s["layer"]: INNER_MEMBERS[s["layer"]] for s in stack if s["layer"] in INNER_MEMBERS}
-    files, members = read_members(archive, scratch, inner)
+    files, members = read_members(archive, scratch, inner, require_npth=bool(model["holes"][False]))
     gerbers = {}
     units = {}
     flashes = {"F.Cu": {}, "B.Cu": {}}
@@ -431,6 +465,10 @@ def analyse_cam(archive, scratch, model, rails):
     holes = {}
     counts = {}
     for plated, role, name in ((True, "pth", "PTH_Through"), (False, "npth", "NPTH_Through")):
+        if role == "npth" and role not in files:
+            holes[False] = []
+            counts[role] = {"count": 0, "straight_slots": 0, "evidence": "Native NPTH inventory empty; file absent"}
+            continue
         holes[plated], units[role] = drill_file(files[role], plated, name)
         counts[role] = match_drills(model["holes"][plated], holes[plated], shift, role)
     if "via_subset" in files:
@@ -464,12 +502,14 @@ def analyse_cam(archive, scratch, model, rails):
             unconnected = {(p["ref"], p["pin"], *p["xy_mm"]) for p in o["disconnected_pads"]}
             required = []
             for t in f["connected_pads"]:
-                if (t["ref"], t["pin"], *t["xy_mm"]) in unconnected:
+                t["requires_inner_copper"] = (t["ref"], t["pin"], *t["xy_mm"]) in unconnected
+                if t["requires_inner_copper"]:
                     required.append({"ref": t["ref"], "pin": t["pin"], "xy_mm": t["xy_mm"]})
                 for step in t["path"]:
                     if "through_hole_mm" in step:
                         via = vias.get(tuple(step["through_hole_mm"]))
                         step["barrel"] = {"kind": "via", **via} if via else {"kind": "plated_through_hole"}
+                t["inner_transits"] = inner_transits(t["path"], inner)
             for node in f["source_reachable_inner_islands"]:
                 for entry in node["barrels"]:
                     via = vias.get(tuple(entry["xy_mm"]))
