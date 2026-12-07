@@ -76,6 +76,28 @@ class PlaneProjectTest(unittest.TestCase):
 
 @unittest.skipUnless(find_spec("gerbonara") and find_spec("shapely"), "pcb-geometry frontend extra")
 class PlaneManufacturingTest(unittest.TestCase):
+    def test_removing_one_plane_keeps_the_alternate_and_excludes_preexisting_opens(self):
+        import shapely as sh
+        from shapely.geometry import Point, box
+        from multisim_mcp.copper_artwork import analyse_state
+
+        centres = (2, 6, 10, 14)
+        patches = [box(x - 0.7, 1.3, x + 0.7, 2.7) for x in centres]
+        holes = [Point(x, 2).buffer(0.22) for x in centres]
+        pads = {("5V", "J1", str(i), x, 2): {"F.Cu": patch}
+                for i, (x, patch) in enumerate(zip(centres, patches), 1)}
+        # The L3 route goes around pad 2 and independently supplies pad 3.
+        alternate = sh.union_all([box(1.5, 1.5, 2.5, 4), box(9.5, 1.5, 10.5, 4), box(2, 3.5, 10, 4)])
+        layers = {"F.Cu": sh.union_all(patches), "In1.Cu": box(1.5, 1.5, 10.5, 2.5), "In2.Cu": alternate}
+        rows, _ = analyse_state(layers, pads, holes, sh.union_all(holes), box(0, 0, 16, 5),
+                                [{"net": "5V", "source": ["J1", "1"]}], None,
+                                witness_layers=("In1.Cu", "In2.Cu"))
+        rail = rows[0]
+        self.assertEqual([p["pin"] for p in rail["disconnected_pads"]], ["4"])
+        removed = rail["inner_layer_removals"]
+        self.assertEqual(removed["In1.Cu"], {"connected_pads": 2, "lost_pads": [{"ref": "J1", "pin": "2", "xy_mm": [6, 2]}]})
+        self.assertEqual(removed["In2.Cu"], {"connected_pads": 3, "lost_pads": []})
+
     def test_empty_native_npth_can_omit_file_and_cannot_omit_copper(self):
         from multisim_mcp.lceda_cam import INNER_MEMBERS, MEMBERS, read_members
 

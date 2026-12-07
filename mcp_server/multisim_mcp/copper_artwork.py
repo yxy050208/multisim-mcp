@@ -177,6 +177,20 @@ def contacts(tree, shapes, conductor):
     )
 
 
+def island_paths(start, links, *, omit_layer=None):
+    if start[0] == omit_layer:
+        return {}
+    paths = {start: None}
+    todo = deque([start])
+    while todo:
+        node = todo.popleft()
+        for other, xy in links[node]:
+            if other[0] != omit_layer and other not in paths:
+                paths[other] = (node, xy)
+                todo.append(other)
+    return paths
+
+
 def analyse_state(images, pads, plated, voids, material, rails, cuts, *, witness_layers=()):
     kept = (
         material.intersection(box(cuts[0], material.bounds[1] - 1, cuts[1], material.bounds[3] + 1))
@@ -233,14 +247,7 @@ def analyse_state(images, pads, plated, voids, material, rails, cuts, *, witness
             raise ValueError(f"Missing physical pad or copper contact on {net} at {source}")
         # Use one physical source contact. Duplicate logical pads also have to prove their own connection.
         start = roots[0][1][0]
-        paths = {start: None}
-        todo = deque([start])
-        while todo:
-            node = todo.popleft()
-            for other, xy in links[node]:
-                if other not in paths:
-                    paths[other] = (node, xy)
-                    todo.append(other)
+        paths = island_paths(start, links)
         disjoint, joined = [], []
         for t, nodes in terms:
             end = next((n for n in nodes if n in paths), None)
@@ -287,6 +294,16 @@ def analyse_state(images, pads, plated, voids, material, rails, cuts, *, witness
                 "island": label((side, i)), "area_mm2": islands[side][i].area,
                 "barrels": [{"xy_mm": list(xy), "contact_layers": sorted(sides)} for xy, sides in sorted(barrels.items())],
             })
+        layer_evidence = {}
+        if witness_layers:
+            # Remove one film at a time. Direct links between surviving layers of a plated barrel remain.
+            removals = {}
+            for layer in witness_layers:
+                reachable = island_paths(start, links, omit_layer=layer)
+                lost = [t for t, nodes in terms if any(n in paths for n in nodes)
+                        and not any(n in reachable for n in nodes)]
+                removals[layer] = {"connected_pads": len(joined) - len(lost), "lost_pads": lost}
+            layer_evidence = {"source_reachable_inner_islands": plane_nodes, "inner_layer_removals": removals}
         results.append(
             {
                 "net": net,
@@ -298,7 +315,7 @@ def analyse_state(images, pads, plated, voids, material, rails, cuts, *, witness
                 "connected_pads": joined,
                 "disconnected_pads": disjoint,
                 "cut_contacts": boundary,
-                **({"source_reachable_inner_islands": plane_nodes} if witness_layers else {}),
+                **layer_evidence,
             }
         )
     return results, features
