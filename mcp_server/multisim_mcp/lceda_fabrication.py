@@ -1,6 +1,8 @@
 """Single-platform review of a native LCEDA project and its two- or four-layer fabrication artwork."""
 
 import json
+import re
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile
@@ -119,6 +121,24 @@ def compare_drc(record, project, model, hashes, release=None):
     }
 
 
+def read_drc_report(path):
+    raw = path.read_bytes()
+    if not raw.startswith((b"DRC Check Complete", b"\xef\xbb\xbfDRC Check Complete")):
+        return json.loads(raw)
+    lines = raw.decode("utf-8-sig").splitlines()
+    if (len(lines) != 7 or lines[0] != "DRC Check Complete - No issues found"
+            or lines[1::2] != ["Check Item", "Duration", "Time"]
+            or not re.fullmatch(r"[1-9]\d*item\(s\)", lines[2])
+            or not re.fullmatch(r"\d{2,}:[0-5]\d", lines[4])):
+        raise EvidenceGap("drc_format", "Unrecognized or incomplete native DRC text summary")
+    checked_at = datetime.strptime(lines[6], "%Y-%m-%d %H:%M:%S")
+    # The editor's printed summary gives no PCB ID, hashes, per-rule counts or ratline tree.
+    raise EvidenceGap("drc_unbound_summary", "Printed results require separate revision evidence",
+                      method="native_text_summary", reported_state="no_issues_found", reported_findings=0,
+                      checked_items=int(lines[2].split("item")[0]), duration=lines[4],
+                      reported_at_local=checked_at.isoformat(), counts_only=True)
+
+
 def review_fabrication(project, artwork, rails, output_dir, *, drc=None, drc_release=None, pcb_id=None, engine_version=None):
     if selected_platform() not in (None, "lceda-pro") or engine_version not in (None, VERSION):
         raise ValueError(f"Use the LCEDA Pro {VERSION} profile for this operation")
@@ -177,7 +197,7 @@ def review_fabrication(project, artwork, rails, output_dir, *, drc=None, drc_rel
                 raise EvidenceGap("missing_drc", "No native DRC report supplied")
             if model is None:
                 raise EvidenceGap("drc_board", "Cannot identify the native project and PCB")
-            record = json.loads(paths["drc"].read_bytes())
+            record = read_drc_report(paths["drc"])
             if not isinstance(record, dict):
                 raise EvidenceGap("drc_format", "Expected a native DRC JSON object")
             release = json.loads(paths["drc_release"].read_bytes()) if "drc_release" in paths else None

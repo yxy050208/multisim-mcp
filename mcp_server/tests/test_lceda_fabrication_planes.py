@@ -10,6 +10,26 @@ from multisim_mcp.lceda_fabrication_project import EvidenceGap, MIL, project_geo
 
 
 class PlaneProjectTest(unittest.TestCase):
+    def test_native_text_exposes_board_summary_without_claiming_a_bound_clean_drc(self):
+        from multisim_mcp.lceda_fabrication import read_drc_report
+
+        report = "DRC Check Complete - No issues found\r\nCheck Item\r\n141item(s)\r\nDuration\r\n00:01\r\nTime\r\n2026-11-23 13:37:11"
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "DRC_unit.txt"
+            path.write_bytes(report.encode("utf-8-sig"))
+            with self.assertRaises(EvidenceGap) as found:
+                read_drc_report(path)
+            summary = found.exception.issue
+            self.assertEqual((summary["code"], summary["checked_items"], summary["reported_findings"]),
+                             ("drc_unbound_summary", 141, 0))
+            self.assertNotIn("ratlines", summary)
+            self.assertNotIn("connection", summary)
+            for invalid in (report.replace("141item", "0item"), report.replace("00:01", "00:99"),
+                            report + "\r\nAdditional findings"):
+                path.write_text(invalid, encoding="utf8")
+                with self.assertRaisesRegex(EvidenceGap, "incomplete"):
+                    read_drc_report(path)
+
     def test_bottom_footprint_reflects_local_y_then_rotates_pads_and_slot(self):
         rows = []
 
