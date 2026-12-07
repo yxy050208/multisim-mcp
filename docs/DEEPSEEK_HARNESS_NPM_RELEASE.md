@@ -34,7 +34,7 @@ npm pack .\integrations\deepseek-harness --dry-run --json --ignore-scripts
 ## 后续发布 1.3.2
 
 包名已经发布过 `1.3.1`，因此 `1.3.2` 可以使用工作流的 staged publishing。
-先在工作流中选择 `version=1.3.2`、`operation=stage-existing`，并填写精确确认文本：
+在主分支工作流中选择 `version=1.3.2`、`operation=stage-existing` 和 `dist_tag=latest`。填写标签源码对应的成功 push CI 运行号（`ci_run`）和锁定的校验清单摘要（`manifest_sha256`）。确认文本为
 `stage multisim-mcp-dsh-plugin@1.3.2`。工作流通过 `npm` Environment 审批后，
 再由维护者在 npm Staged Packages 页面复核并用 2FA 发布。
 

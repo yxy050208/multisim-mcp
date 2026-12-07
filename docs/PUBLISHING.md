@@ -164,3 +164,9 @@ publishing，必须由维护者本地登录并通过 2FA 发布。包存在后�
 
 English: the first npm publication is interactive with 2FA. Later releases use
 stage-only OIDC and require a separate maintainer review and 2FA approval.
+
+## 1.3.2 及后续稳定版 / Stable releases from 1.3.2
+
+为已通过 push CI 的源码创建版本标签。在包含发布工作流的主分支运行 Python 发布和 DSH 暂存工作流，两者使用同一个 `ci_run` 和 `manifest_sha256`。运行号对应标签指向的提交，摘要是独立复核的 `SHA256SUMS.txt` 的 SHA-256。稳定版 npm 选择 `latest`。PyPI 上传后再从标签运行 MCP Registry 发布。
+
+Tag the source that passed push CI. Dispatch the Python and DSH workflows from the release tooling on main with the same push run ID and independently verified manifest digest. Both workflows promote the tested archives. For a stable npm release select `latest` and complete the maintainer approval. Dispatch the Registry workflow at the tag after PyPI serves the release.

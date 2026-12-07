@@ -16,6 +16,22 @@ on:
         options:
           - verify
           - stage-existing
+      ci_run:
+        description: Successful push CI run for the tagged source (staging only)
+        required: false
+        type: string
+      manifest_sha256:
+        description: Locked SHA-256 of SHA256SUMS.txt (staging only)
+        required: false
+        type: string
+      dist_tag:
+        description: npm distribution tag to apply after maintainer approval
+        required: true
+        type: choice
+        default: next
+        options:
+          - next
+          - latest
       confirmation:
         description: For staging, enter stage multisim-mcp-dsh-plugin@VERSION
         required: false
@@ -84,9 +100,11 @@ jobs:
       url: https://www.npmjs.com/package/multisim-mcp-dsh-plugin
     permissions:
       contents: read
+      actions: read
       id-token: write
     env:
       RELEASE_VERSION: ${{ inputs.version }}
+      DIST_TAG: ${{ inputs.dist_tag }}
     steps:
       - name: Checkout source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -111,17 +129,21 @@ jobs:
           --check-registry
           --require-existing-package
           --json
-      - name: Pack the exact staged artifact
-        id: pack
+      - uses: ./.github/actions/download-release-candidate
+        with:
+          ci-run: ${{ inputs.ci_run }}
+          manifest-sha256: ${{ inputs.manifest_sha256 }}
+      - name: Stage the verified tarball with npm Trusted Publishing
         shell: bash
         run: |
-          npm pack ./integrations/deepseek-harness \
-            --json --ignore-scripts > npm-pack.json
-          python tools/check_npm_pack_result.py npm-pack.json \
-            --expected-version "$RELEASE_VERSION"
-          tarball=$(python tools/check_npm_pack_result.py npm-pack.json \
-            --expected-version "$RELEASE_VERSION" --filename-only)
-          echo "tarball=$tarball" >> "$GITHUB_OUTPUT"
-          sha256sum "$tarball"
-      - name: Stage package with npm Trusted Publishing
-        run: npm stage publish "${{ steps.pack.outputs.tarball }}" --access public --tag next
+          set -euo pipefail
+          [[ "$RELEASE_VERSION" == "$(jq -er '.version' server.json)" ]]
+          if [[ "$DIST_TAG" == latest ]]; then
+            [[ "$RELEASE_VERSION" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          else
+            [[ "$DIST_TAG" == next ]]
+          fi
+          tarball="./locked/multisim-mcp-dsh-plugin-$RELEASE_VERSION.tgz"
+          npm pack "$tarball" --dry-run --json --ignore-scripts > npm-pack.json
+          python tools/check_npm_pack_result.py npm-pack.json --expected-version "$RELEASE_VERSION"
+          npm stage publish "$tarball" --access public --tag "$DIST_TAG"

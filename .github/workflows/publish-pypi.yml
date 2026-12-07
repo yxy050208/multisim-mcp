@@ -2,6 +2,15 @@ name: Publish Python package
 
 on:
   workflow_dispatch:
+    inputs:
+      ci_run:
+        description: Successful push CI run for the tagged source
+        required: true
+        type: string
+      manifest_sha256:
+        description: Locked SHA-256 of SHA256SUMS.txt
+        required: true
+        type: string
 
 concurrency:
   group: publish-pypi
@@ -15,6 +24,7 @@ jobs:
       url: https://pypi.org/p/multisim-mcp
     permissions:
       contents: read
+      actions: read
       id-token: write
     steps:
       - name: Checkout source
@@ -27,10 +37,15 @@ jobs:
         run: python tools/release_audit.py --json
       - name: Validate pinned DeepSeek Harness contract
         run: python tools/check_deepseek_harness_compat.py --json
-      - name: Build distributions
+      - uses: ./.github/actions/download-release-candidate
+        with:
+          ci-run: ${{ inputs.ci_run }}
+          manifest-sha256: ${{ inputs.manifest_sha256 }}
+      - name: Select the verified Python distributions
         run: |
-          python -m pip install --upgrade pip build
-          python -m build mcp_server --outdir dist
+          version=$(jq -er '.version' server.json)
+          mkdir dist
+          cp "locked/multisim_mcp-$version-py3-none-any.whl" "locked/multisim_mcp-$version.tar.gz" dist/
       - name: Verify public package boundary
         run: |
           python - <<'PY'
