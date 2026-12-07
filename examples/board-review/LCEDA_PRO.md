@@ -27,7 +27,11 @@ multisim-mcp board review-fabrication board.epro manufacturing.zip --contract ra
 
 四层通孔板需同时提供两张内层铜片 `Gerber_InnerLayer1.G1` 和 `Gerber_InnerLayer2.G2`。检查器交叉核验工程中的物理叠层顺序、Gerber 的图层声明、飞针网名、原点及钻孔尺寸。它按实际孔壁与铜的接触建立连接，并在忽略内层铜的副本上再次求解。`inner_required_pads` 列出只有借助内层才能从起点到达的焊盘，`source_reachable_inner_islands` 给出可达内层铜区面积和相接的孔。单个过孔的内层焊环只能证明在该孔有铜接触。[厂商图层及正片导出说明](https://prodocs.lceda.cn/cn/pcb/tools-layer-manager/)
 
-支持顶面安装器件、具名独立测试焊盘、直线闭合或轴对齐圆角矩形板框、圆形通孔、直槽孔和小圆形非金属化挖槽。工程声明的铜桥须与 Gerber 中的铜区逐一匹配。缺层、缺网名、孔位冲突及未经验证的钻孔跨度会给出具体原因，受影响的结论为 `unassessed`。CLI 通过为 0，发现问题或有未判定项为 1，参数或文件错误为 2。
+支持顶面和底面安装器件、具名独立测试焊盘、直线闭合或轴对齐圆角矩形板框、圆形通孔、直槽孔和小圆形非金属化挖槽。工程声明的铜桥须与 Gerber 中的铜区逐一匹配。缺层、缺网名、孔位冲突及未经验证的钻孔跨度会给出具体原因，受影响的结论为 `unassessed`。CLI 通过为 0，发现问题或有未判定项为 1，参数或文件错误为 2。
+
+每个已连通焊盘的 `inner_transits` 给出选定路径所走内铜区、不同的进出孔、CAM 毫米坐标以及可对应的原生过孔 ID。元件金属化通孔也可以成为入口或出口。按网络查看 `inner_layer_removals` 可见分别移除 L2、L3 后的可达数和新失联焊盘。`requires_inner_copper` 为真表示仅保留两张外铜及贯通孔时，该焊盘从起点不可达。该计算从已核验的完整制板包出发。实际输入缺少内铜层时，检查器返回未判定。原生非金属化孔清单为空时，允许厂商省略空钻孔文件。
+
+KC-01-2702 的工程包含多个 PCB，CLI 使用 `--pcb 25ac2f3da5654666adaf31aa4baa6bb0`，MCP 在 `review.pcb_id` 传入同一值。以 `U2.9` 和 `U2.14` 为 5V、GND 起点。可将厂商导出的英文无问题文本传给 `--drc`。此种原生文本只给出整板检查项数、发现数和时间。工具保留这些字段，返回 `native_drc.code=drc_unbound_summary`。独立复核应固定同时提交工程、制板包和报告的公开修订，保存三个原件的摘要。[KC-01-2702 原件](https://github.com/bigJRo/KerbalControllerMk1/tree/ba15996def03956150d97fc6fb275d4f5beb7b4c/Documents/Drawings/source/KC-01-2700)
 
 如果发布者将原生 DRC 与绑定摘要分开保存，同时传入 `--drc 原始结果.json --drc-release 发布索引.json`。MCP 的 `review` 可使用同名的 `drc` 和 `drc_release` 字段。支持的索引需列出 `current_deliverables.native_project`、`current_deliverables.gerber`、`native_origin` 及 `checks.pcb_complete_drc.reports`，用于验证三个原件的 SHA-256 和已保存 PCB 的标识。报告分别返回 `continuity_review`、`connection_comparison` 与整板 `status`。Calxus Rev A 有 0 条飞线，原生 DRC 仍有 4 项，故整板返回失败。[作者发布索引](https://github.com/maxmixalex/calxus/blob/e93e49f9e741716717b1ee6f593ff0619137e8f7/validation/release-summary.json)
 
