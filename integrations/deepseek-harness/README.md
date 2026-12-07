@@ -1,36 +1,27 @@
-# 1.3.2 npm bundle / 1.3.2 core compatibility
-
-This candidate pairs `multisim-mcp-dsh-plugin@1.3.2` with `multisim-mcp==1.3.2`. Install the wheel and tarball from the same candidate directory using the commands below. The bundle connects Harness to the configured Python server over stdio.
-
 # EDA-mcp 的 DeepSeek Harness 插件
 
-这是一个可独立安装的 Harness bundle。它把 EDA-mcp 注册为
-`mcp__multisim__*` 工具，并默认使用 `experiment` Tool Profile。
+DSH 通过 stdio 调用 Python 核心，默认以 `experiment` 配置注册 `mcp__multisim__*` 工具。
 
-## 安装 1.3.2 候选包
+## 从 PyPI 和 npm 安装 1.3.2
 
-从同一候选目录取 wheel 和 npm tarball，校验 SHA-256 后安装。
+在已装 Multisim 的 Windows 主机上，下例使用已准备好的 32 位 Python 环境。把解释器路径替换为本机路径，在同一个 PowerShell 窗口启动或重启 web profile。
+
+```powershell
+$env:MULTISIM_MCP_PYTHON = "C:\path\to\python32\python.exe"
+& $env:MULTISIM_MCP_PYTHON -m pip install "multisim-mcp==1.3.2"
+dsh plugin --profile web add "multisim-mcp-dsh-plugin@1.3.2"
+dsh web --dump-config
+dsh web
+```
+
+在该 profile 中调用 `mcp__multisim__runtime_status`，核对 `api_contract.server_version` 与 `multisim_mcp` 均为 `1.3.2`，并确认 `worker_version_check.status` 为 `match`。使用 64 位前端时，另以 `MULTISIM_MCP_WORKER_PYTHON` 指定安装同版核心的 32 位解释器。
+
+也可从同一 [GitHub Release](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.2) 下载 wheel、插件归档与 SHA-256 清单，在本地校验后从文件安装。
 
 ```powershell
 & $env:MULTISIM_MCP_PYTHON -m pip install .\multisim_mcp-1.3.2-py3-none-any.whl
 dsh plugin --profile web add (Resolve-Path .\multisim-mcp-dsh-plugin-1.3.2.tgz).Path
 ```
-
-## 安装已发布的 1.3.1
-
-先在 32 位 Python 中安装与 bundle 同版本的 `multisim-mcp`，设置该解释器路径，
-再把固定版本的 bundle 加入 Harness profile：
-
-```powershell
-$env:MULTISIM_MCP_PYTHON = "C:\path\to\python32\python.exe"
-& $env:MULTISIM_MCP_PYTHON -m pip install "multisim-mcp==1.3.1"
-dsh plugin --profile web add "multisim-mcp-dsh-plugin@1.3.1"
-dsh web --dump-config
-```
-
-安装或升级 bundle 后应重新启动该 profile。发布前验证当前源码时，应先用
-`npm pack .\integrations\deepseek-harness --ignore-scripts` 生成 `.tgz`，再把该
-tarball 的绝对路径交给 `dsh plugin ... add`，以验证与最终发布相同的包边界。
 
 ### 安装陷阱（实测记录，务必逐条核对）
 
@@ -118,7 +109,7 @@ MCP 服务器命令在 agent 沙箱之外执行，应当只安装可信发布物
 ## English summary
 
 This package is an installable DeepSeek Harness bundle for Multisim MCP. Install
-it with `dsh plugin --profile web add multisim-mcp-dsh-plugin@1.3.1`, set
+it with `dsh plugin --profile web add multisim-mcp-dsh-plugin@1.3.2`, set
 `MULTISIM_MCP_PYTHON` to the 32-bit Python interpreter containing the compatible
 `multisim-mcp` release, and restart the profile. Model credentials remain in
 Harness and are never forwarded to the MCP child process. Maintainer release

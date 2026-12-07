@@ -9,7 +9,7 @@ Multi-platform circuit design, simulation and board revision review. Generate ed
 
 ## Install for your EDA platform
 
-From a source checkout, run `python install.py` for the universal connection. Use `python install.py lceda-pro` for EasyEDA Pro, or select `kicad`, `multisim`, `ngspice`, `gnucap` or `ltspice`. To set up two connections, run `python install.py kicad ngspice --client codex` and add the printed snippets to your MCP client. Each connection uses your existing EDA installation. [Platform setup](docs/EDA_INSTALL.md)
+From a source checkout, run `python install.py` for the universal connection. Use `python install.py lceda-pro` for EasyEDA Pro, or select `kicad`, `multisim`, `ngspice`, `gnucap` or `ltspice`. To set up two connections, run `python install.py kicad ngspice --client codex` and add the printed snippets to your MCP client. Each connection uses your existing EDA installation. [Platform setup](docs/EDA_INSTALL.md) · [First run with a 1 kHz Multisim circuit or an EasyEDA Pro board revision](examples/first-use/README.md)
 
 EDA-mcp **1.3.2** adds EasyEDA Pro revision review, four-layer copper-path analysis and Multisim worker version diagnostics. Existing client configurations carry forward. Install the Python core with `python -m pip install --upgrade "multisim-mcp==1.3.2"`. The GitHub release includes the DSH bundle and checksums. [Release](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.2) · [PyPI](https://pypi.org/project/multisim-mcp/1.3.2/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.2) · [Release notes](docs/RELEASE_NOTES_v1.3.2.md#english)
 

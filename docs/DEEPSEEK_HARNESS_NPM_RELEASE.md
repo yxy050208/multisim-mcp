@@ -4,10 +4,7 @@
 包、MCP Registry 和该 bundle 是三个独立发布物；版本当前保持同步，但不能由同一个
 上传步骤隐式联动。
 
-> 发布状态：`multisim-mcp-dsh-plugin@1.1.0` 已于 2026-08-23 使用维护者 2FA
-> 首次公开发布；`1.3.0-rc.4` 仍是 `next` 预发布线。Registry integrity 为
-> `sha512-tdZ2d3tw5lxe7Dg5aCTEZekw8tIb0jqk3d8j8o39BylKrEs+aPOiuXka1mNT4pYVLLdkzAZ6gEiRUHzf0pMEqQ==`。
-> 发布后已从 npm 包名完成隔离安装、Cordis 合成、MCP 启动和 Web HTTP 200 验证。
+> 稳定版 `multisim-mcp-dsh-plugin@1.3.2` 已在 npm 发布。从包名安装并核对版本的方法见[插件使用说明](../integrations/deepseek-harness/README.md)。
 
 ## 安全边界
 
@@ -22,7 +19,7 @@
 
 ```powershell
 python tools/check_dsh_plugin_release.py `
-  --expected-version 1.1.0 `
+  --expected-version 1.3.2 `
   --check-registry `
   --json
 npm pack .\integrations\deepseek-harness --dry-run --json --ignore-scripts
@@ -31,9 +28,9 @@ npm pack .\integrations\deepseek-harness --dry-run --json --ignore-scripts
 发布守卫把 Registry 的 404 解释为“当前未被占用”，但这不是名称保留。首次发布前
 必须重新执行；如果 Registry 已出现同名包且其 repository 不是本项目，守卫会失败。
 
-## 后续发布 1.3.2
+## 已发布的 1.3.2 流程示例
 
-包名已经发布过 `1.3.1`，因此 `1.3.2` 可以使用工作流的 staged publishing。
+1.3.2 采用 npm 暂存、维护者审批和正式发布的流程。以下参数保留作历史复核。后续发布须使用新的目标版本。
 在主分支工作流中选择 `version=1.3.2`、`operation=stage-existing` 和 `dist_tag=latest`。填写标签源码对应的成功 push CI 运行号（`ci_run`）和锁定的校验清单摘要（`manifest_sha256`）。确认文本为
 `stage multisim-mcp-dsh-plugin@1.3.2`。工作流通过 `npm` Environment 审批后，
 再由维护者在 npm Staged Packages 页面复核并用 2FA 发布。

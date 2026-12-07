@@ -9,7 +9,7 @@
 
 ## 按 EDA 平台安装
 
-从仓库根目录运行 `python install.py` 安装通用 MCP 接入。只用一个平台时，可以运行 `python install.py lceda-pro` 接入嘉立创专业版，或选择 `kicad`、`multisim`、`ngspice`、`gnucap`、`ltspice`。用 `python install.py kicad ngspice --client codex` 可以一次生成两条独立连接。安装器复用本机已有的 EDA 软件，并打印客户端配置片段的位置。[安装与首次验证](docs/EDA_INSTALL.md)
+从仓库根目录运行 `python install.py` 安装通用 MCP 接入。只用一个平台时，可以运行 `python install.py lceda-pro` 接入嘉立创专业版，或选择 `kicad`、`multisim`、`ngspice`、`gnucap`、`ltspice`。用 `python install.py kicad ngspice --client codex` 可以一次生成两条独立连接。安装器复用本机已有的 EDA 软件，并打印客户端配置片段的位置。[平台安装](docs/EDA_INSTALL.md) · [首次使用：Multisim 的 1 kHz RC 波形与嘉立创的真实焊盘改版](examples/first-use/README.md)
 
 ## 开源发布状态
 

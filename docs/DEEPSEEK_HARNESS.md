@@ -9,11 +9,7 @@
 
 ## 当前兼容基线
 
-本说明核对日期为 2026-10-19。DeepSeek Harness 官方仓库仍标记为
-Developer Preview，并明确提示可能发生破坏性兼容变更。当前公开的
-`@deepseek-ai/dsh-mcp-client` 已验证版本为 `0.2.1-rc.2`，对应 DSH CLI
-`0.2.1-rc.2`。插件包声明 `engines.dsh: 0.2.1-rc.2`；缺少该声明时，DSH
-会把插件隐藏为不兼容。
+1.3.2 插件对 DSH 和 MCP Client 声明的版本范围为 `>=0.2.1-rc.2 <0.3.0`。仓库持续测试固定基线 `0.2.1-rc.2`，另在 `0.2.2-rc.5` 上从 npm 安装并验证过运行时调用。每次升级宿主后，可按下文复查实际注册结果。[插件清单](../integrations/deepseek-harness/package.json)
 
 已确认的 MCP Client 行为：
 
@@ -221,26 +217,17 @@ Workflow seam 更适合由模型生成编排脚本和子代理的动态任务，
 
 ## 独立 Harness Bundle
 
-仓库同时提供可独立安装的 bundle 源码：
-[`integrations/deepseek-harness`](../integrations/deepseek-harness)。它按照官方
-`dsh.bundle.patch` 约定声明 `cordis.patch.yml`，并把 MCP Client 依赖固定为
-`0.2.1-rc.2`。当前修复包为 `multisim-mcp-dsh-plugin@1.3.1`，并声明
-`engines.dsh: 0.2.1-rc.2`，避免被 DSH 0.2.x 的插件兼容筛选隐藏。
+`multisim-mcp-dsh-plugin@1.3.2` 已在 npm 发布。把解释器路径换成本机已准备好的 32 位 Python 环境，然后在同一窗口运行以下命令。
 
 ```powershell
 $env:MULTISIM_MCP_PYTHON = "C:\path\to\python32\python.exe"
-dsh plugin --profile web add "multisim-mcp-dsh-plugin@1.3.1"
-dsh --profile web --dump-config
+& $env:MULTISIM_MCP_PYTHON -m pip install "multisim-mcp==1.3.2"
+dsh plugin --profile web add "multisim-mcp-dsh-plugin@1.3.2"
+dsh web --dump-config
+dsh web
 ```
 
-`multisim-mcp-dsh-plugin@1.1.0` 曾于 2026-08-23 公开发布到 npm；修复包
-`1.3.1` 需要按发布手册完成独立 npm 发布。发布后应从
-Registry 包名完成全新 profile 安装，验证 Cordis 组合、MCP 子进程启动和 Web
-HTTP 200。npm 发布仍与 Python 包独立；配置只转发 `MULTISIM_MCP_*` 和 Python
-运行选项，不会把
-`DEEPSEEK_API_KEY` 传入 MCP 子进程。
-Registry 归属检查和后续 OIDC 暂存审批流程见
-[`DeepSeek Harness 插件 npm 发布手册`](DEEPSEEK_HARNESS_NPM_RELEASE.md)。
+重启后在 web profile 调用 `mcp__multisim__runtime_status`。核对前端版本、worker 版本及 `worker_version_check`。配置只把项目运行参数传给 MCP 子进程。文件安装及 64 位前端的配置见[插件安装说明](../integrations/deepseek-harness/README.md)。
 
 ## 官方 dsh 端到端烟雾测试
 
