@@ -31,11 +31,11 @@ npm pack .\integrations\deepseek-harness --dry-run --json --ignore-scripts
 发布守卫把 Registry 的 404 解释为“当前未被占用”，但这不是名称保留。首次发布前
 必须重新执行；如果 Registry 已出现同名包且其 repository 不是本项目，守卫会失败。
 
-## 后续发布 1.3.1
+## 后续发布 1.3.2
 
-包名已经存在 `1.1.0`，因此 `1.3.1` 可以使用工作流的 staged publishing。
-先在工作流中选择 `version=1.3.1`、`operation=stage-existing`，并填写精确确认文本：
-`stage multisim-mcp-dsh-plugin@1.3.1`。工作流通过 `npm` Environment 审批后，
+包名已经发布过 `1.3.1`，因此 `1.3.2` 可以使用工作流的 staged publishing。
+先在工作流中选择 `version=1.3.2`、`operation=stage-existing`，并填写精确确认文本：
+`stage multisim-mcp-dsh-plugin@1.3.2`。工作流通过 `npm` Environment 审批后，
 再由维护者在 npm Staged Packages 页面复核并用 2FA 发布。
 
 不要把一次性验证码写入脚本、文档或 shell 历史；让 npm 在交互提示中请求 2FA。
@@ -43,7 +43,7 @@ npm pack .\integrations\deepseek-harness --dry-run --json --ignore-scripts
 立即核对：
 
 ```powershell
-npm view multisim-mcp-dsh-plugin@1.3.1 `
+npm view multisim-mcp-dsh-plugin@1.3.2 `
   name version repository dist.integrity dist.shasum --json
 ```
 

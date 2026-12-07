@@ -1,13 +1,15 @@
 # 按 EDA 平台安装 MCP 接入
 
-从仓库根目录运行下表中的一条命令。使用 Python 3.10 或更高版本的虚拟环境。安装器用当前解释器安装仓库中的 Python 包，为选定的平台生成 stdio 客户端配置。四种接入共用一个 wheel，已有的 EDA 软件继续由用户管理。
+从仓库根目录运行下表中的一条命令。使用 Python 3.10 或更高版本的虚拟环境。安装器用当前解释器安装仓库中的 Python 包，为选定的平台生成 stdio 客户端配置。各平台接入共用一个 wheel，已有的 EDA 软件继续由用户管理。
 
 | 需要的接入 | 仓库内安装命令 | 可以做什么 |
 | --- | --- | --- |
 | 通用 | `python install.py` | 使用完整工具集，按操作选择后端 |
 | Multisim | `python install.py multisim` | 在已授权的 Windows 主机上生成、打开和仿真原理图，读取实验结果 |
 | KiCad | `python install.py kicad` | 生成可编辑原理图，使用本机 KiCad 9/10 检查引脚、运行 ERC、导出 BOM 和 PDF |
+| 嘉立创 EDA 专业版 4.1.105 | `python install.py lceda-pro` | 复核原生工程 BOM、物理引脚和直流夹具，定位原生 ERC/DRC 报告并对比波形。[使用说明](../examples/board-review/LCEDA_PRO.md) |
 | ngspice | `python install.py ngspice` | SPICE 仿真、完整电路实验与波形测量 |
+| LTspice | `python install.py ltspice` | 在 Windows 上对结构化线性电路运行工作点、直流与交流扫描 |
 | GNUCAP | `python install.py gnucap` | 在 Linux 上运行结构化线性电路的直流工作点分析 |
 
 组合安装只运行一次前端 pip 安装。下面的命令为 Codex 生成两条独立的连接。
@@ -23,6 +25,7 @@ python install.py kicad ngspice --client codex
 - **Multisim** 接入使用 Windows 上的 32 位 COM worker。可直接用装有 pywin32 的 32 位 Python 运行安装命令。64 位前端可以用 `python install.py multisim --worker-python "C:\path\to\python32\python.exe"` 同时安装 worker 的 Python 包。配置会记录这个解释器的位置。需要生成原理图时，按原有流程从本机授权安装创建模板包。[Multisim 安装说明](MULTI_CLIENT_INSTALL.md)
 - **KiCad** 接入可在没有 CLI 时生成原理图。原生引脚、ERC、BOM 和 PDF 检查需要本机 `kicad-cli`。安装器识别显式设置的 `MULTISIM_MCP_KICAD_CLI`，服务也支持从 PATH 和常见安装目录查找。[KiCad 导出说明](KICAD_SCHEMATICS.md)
 - **ngspice** 接入使用 PATH 中的 `ngspice` 或 `MULTISIM_MCP_NGSPICE` 指向的可执行文件。该连接中的 `run_spice_netlist` 和 `run_circuit_experiment` 都使用 ngspice。[ngspice 实验说明](OPEN_EDA_BACKENDS.md)
+- **LTspice** 接入使用 Windows 上的 `LTspice.exe`。可通过 `MULTISIM_MCP_LTSPICE` 指定版本。运行 `runtime_status` 会用小型电路探测批处理求解器。[同网表对照](../examples/dual-acquisition/README.md#跨仿真器复算)
 - **GNUCAP** 接入使用 Linux 上带发行版插件的 `gnucap`。自定义安装可以设置 `MULTISIM_MCP_GNUCAP` 和 `GNUCAP_PLUGPATH`。[支持的器件和分析](EDA_COMPATIBILITY.md)
 
 安装前设置的上述后端路径会写入对应的客户端片段，供从桌面启动的客户端使用。在客户端调用 `runtime_status` 可以查看连接选择的平台和 `native_runtime.available`。原生电路验证使用同一份分层电阻链。[各平台的验收命令](EDA_LADDER_CONFORMANCE.md)
@@ -30,6 +33,12 @@ python install.py kicad ngspice --client codex
 已有的 `multisim-mcp` 启动命令和 MCP 注册标识继续可用。仓库源码安装也支持直接启动，例如 `multisim-mcp serve --platform kicad`。高级设计、跨平台比较和完整的实验提示使用通用连接。PyPI 上已发布的 1.3.1 使用其原有安装方式，本文的平台命令随当前源码提供。
 
 DeepSeek Harness 插件市场继续使用 `multisim-mcp-dsh-plugin` 和仓库的 `integrations/deepseek-harness` 目录。固定版本的安装命令是 `dsh plugin --profile web add "multisim-mcp-dsh-plugin@1.3.1"`。原有插件的默认工具配置为 `experiment`。[插件安装说明](../integrations/deepseek-harness/README.md)
+
+## 单平台改版复核
+
+嘉立创专业版用户可用 64 位 Python 运行 `python install.py lceda-pro`，取得该平台连接和制板文件解析库。对于 4.1.105 的双层及四层通孔板，`multisim-mcp board review-fabrication` 可关联同版原生工程、制板 ZIP 和 DRC 报告，追踪电源和地的跨层路径。[制板连通性命令与输入范围](../examples/board-review/LCEDA_PRO.md#从工程复核制板铜层)
+
+五种连接都提供 `compare_board_revisions`。只装 KiCad 9 或 10 中的一个版本即可完成低压板的 BOM、引脚、ERC、DRC 和指定工况 DC 改版复核。已有 Multisim、ngspice、LTspice 或 GNUCAP 的用户可在该连接中使用自己的求解器、导入板级规则报告或运行内置线性计算。报告注明每项证据来自本次原生运行、导入文件或内置计算。[单平台改版复核及支持范围](../examples/board-review/README.md)
 
 ## 接入下一个平台
 

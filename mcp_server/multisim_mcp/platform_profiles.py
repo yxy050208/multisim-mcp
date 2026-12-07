@@ -68,6 +68,12 @@ def _ngspice_runtime() -> dict[str, Any]:
     return probe_ngspice()
 
 
+def _ltspice_runtime() -> dict[str, Any]:
+    from .ltspice_backend import LtspiceBackend
+    version = LtspiceBackend().probe_version()
+    return {"available": version is not None, "version": version}
+
+
 def _gnucap_runtime() -> dict[str, Any]:
     from .gnucap_backend import GnucapBackend
 
@@ -77,8 +83,8 @@ def _gnucap_runtime() -> dict[str, Any]:
     return {"available": version is not None, "version": version}
 
 
-_STATUS = frozenset({"runtime_status"})
-_EXPERIMENTS = _STATUS | {
+_SHARED = frozenset({"runtime_status", "design_bridge_preamplifier", "compare_board_revisions"})
+_EXPERIMENTS = _SHARED | {
     "lookup_component_mapping", "run_spice_netlist", "run_circuit_experiment",
     "run_verified_circuit_experiment", "register_experiment_artifacts",
     "list_experiment_artifacts", "read_experiment_artifact", "export_experiment_artifact",
@@ -87,7 +93,16 @@ _EXPERIMENTS = _STATUS | {
     "export_formal_experiment_report",
 }
 
+def _lceda_runtime() -> dict[str, Any]:
+    from .lceda_rules import probe
+    return probe()
+
+
 PLATFORM_PROFILES = {
+    "lceda-pro": PlatformProfile(
+        "Review EasyEDA Pro project revisions, compare physical pins, trace manufacturing copper, and locate native ERC/DRC findings.",
+        frozenset({"runtime_status", "compare_board_revisions"}), _lceda_runtime, ("MULTISIM_MCP_LCEDA_CLI",),
+    ),
     "multisim": PlatformProfile(
         "Use the local NI Multisim COM worker to create editable schematics, run simulations and read experiment artifacts.",
         _EXPERIMENTS | {
@@ -103,7 +118,8 @@ PLATFORM_PROFILES = {
     ),
     "kicad": PlatformProfile(
         "Export editable KiCad projects and check their physical pins, ERC, BOM and PDF with the local KiCad CLI.",
-        _STATUS | {"export_kicad_schematic", "lookup_component_mapping"},
+        _SHARED | {"export_kicad_schematic", "lookup_component_mapping",
+                   "generate_functional_board"},
         _kicad_runtime,
         ("MULTISIM_MCP_KICAD_CLI",),
     ),
@@ -113,9 +129,13 @@ PLATFORM_PROFILES = {
         _ngspice_runtime,
         ("MULTISIM_MCP_NGSPICE",),
     ),
+    "ltspice": PlatformProfile(
+        "Run structured linear OP, DC and AC analyses with the local Windows LTspice batch solver.",
+        _SHARED | {"run_spice_netlist"}, _ltspice_runtime, ("MULTISIM_MCP_LTSPICE",),
+    ),
     "gnucap": PlatformProfile(
         "Run a structured linear DC operating point with the local Linux GNUCAP executable.",
-        _STATUS | {"run_spice_netlist"},
+        _SHARED | {"run_spice_netlist"},
         _gnucap_runtime,
         ("MULTISIM_MCP_GNUCAP", "GNUCAP_PLUGPATH"),
     ),

@@ -180,6 +180,8 @@ from multisim_mcp.multisim_client import Ms14Codec
 from multisim_mcp.multisim_backend import MultisimBackend
 from multisim_mcp.ngspice_backend import NgspiceBackend, cancellable_process_runner
 from multisim_mcp.gnucap_backend import GnucapBackend
+from multisim_mcp.lceda_backend import LcedaReviewBackend
+from multisim_mcp.ltspice_backend import LtspiceBackend
 from multisim_mcp.kicad_backend import KiCadBackend
 from multisim_mcp.platform_profiles import PLATFORM_PROFILES, connection_name, selected_platform
 from multisim_mcp import component_placement
@@ -334,8 +336,10 @@ class MultisimMCPServer(MCPServer):
 
 mcp = MultisimMCPServer(
     connection_name(_PLATFORM_ID),
+    title="EDA-mcp",
     version=__version__,
     instructions=_PLATFORM.instructions if _PLATFORM else (
+        "Design and review circuits across EDA platforms. Use compare_board_revisions for board, ERC and DRC review. "
         "Generate editable Multisim circuits, run validated experiments, and "
         "read completed experiment artifacts through multisim:// resources. "
         "Use submit_circuit_experiment for resilient long runs and "
@@ -2261,7 +2265,7 @@ def run_spice_netlist(
     backend: str = _DEFAULT_SPICE_BACKEND,
     engine_version: str | None = None,
 ) -> dict:
-    """Simulate SPICE or a CircuitDesign on Multisim/ngspice, or a structured linear design on GNUCAP (op).
+    """Simulate SPICE or a CircuitDesign on Multisim/ngspice, or a structured linear design on GNUCAP (op) or LTspice (op, dc, ac).
 
     The default path rejects scripting, shell escapes, file commands, and
     arbitrary command sourcing. Unrestricted engine commands require both the
@@ -2722,11 +2726,13 @@ def _eda_application_service(*, kicad_version: str | None = None) -> EdaApplicat
         MultisimBackend(_create_schematic_impl, _run_spice_netlist_impl),
         NgspiceBackend(),
         KiCadBackend(kicad_version),
+        LcedaReviewBackend(),
         GnucapBackend(),
+        LtspiceBackend(),
     )
     return EdaApplicationService(
         (adapter for adapter in adapters if not _PLATFORM or adapter.backend_id == _PLATFORM_ID),
-        fallback_backends=("gnucap",),
+        fallback_backends=("gnucap", "ltspice", "lceda-pro"),
     )
 
 
@@ -3174,6 +3180,144 @@ def plan_natural_analog_frontend(text: str) -> dict[str, Any]:
     """Translate a bounded sensor analog-front-end request into a native proposal."""
     from multisim_mcp.natural_analog_frontend import parse_natural_analog_frontend
     return parse_natural_analog_frontend(text)
+
+
+@mcp.tool(com_serialized=False)
+def generate_functional_board(
+    description: str, output_dir: str | None = None, engine_version: str | None = None,
+    opamp_model: str | None = None, digital_timing: bool = False,
+    filter_measurements: dict[str, Any] | None = None,
+    bench_manifest: str | None = None, simulation_dir: str | None = None, bench_report: str | None = None,
+    compare_solvers: bool = False, include_aligned_frames: bool = False, bench_kit: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Plan a bridge, alternating or simultaneous two-channel SAR, or 8/16-bit shift-register board from Chinese or English.
+
+    Supply a new output directory to generate the editable project and run native KiCad
+    ERC and full DRC. For analog waveforms supply the TI OPAx192 model file; for
+    shift-register timing enable digital_timing with Icarus Verilog on PATH. For a measured
+    simultaneous board, supply board_id, resistance_error_pct, capacitance_error_pct,
+    and channels A and B with base_ohm and cap_nf to populate the two trim resistors.
+    Specify an onboard or J4 external reference for the protected design. Set compare_solvers
+    to run common reference load steps, input settling and bidirectional crosstalk in ngspice and LTspice.
+    To retest an existing simultaneous SAR board, supply its description, bench_manifest
+    and simulation_dir. The manifest accepts four-probe AD7866 VCD and digital CSV
+    and can request DC noise, sine SINAD/ENOB and reference traces.
+    Bench schema 2 joins the differential C11 voltage to conversion times for a single source
+    or a same-board onboard/J4 pair. include_aligned_frames returns codes and volts for every frame.
+    Optional bench_report saves the measurement JSON to a new file.
+    For a portable ten-capture station pass bench_kit with action="prepare", directory,
+    onboard_simulation, j4_simulation and optionally board_id, adc_format and evidence_kind.
+    After acquisition, action="import" and directory write the aligned CSVs and comparison.
+    """
+    if bench_kit is not None:
+        from .dual_acquisition import requirements
+        from .sar_bench_kit import create_bench_kit
+        from .sar_bench_station import import_session
+
+        if (any(v is not None for v in (output_dir, engine_version, opamp_model, filter_measurements,
+                                        bench_manifest, simulation_dir, bench_report))
+                or digital_timing or compare_solvers or include_aligned_frames):
+            raise ValueError("Use bench_kit on its own for a field station")
+        spec = requirements(description)
+        if spec["family"] != "simultaneous-sar" or spec.get("reference_source"):
+            raise ValueError("Use a generic dual-channel simultaneous sampling board description for both sources")
+        options = dict(bench_kit)
+        action = options.pop("action", None)
+        directory = options.pop("directory", None)
+        if not directory:
+            raise ValueError("Supply a bench_kit directory")
+        if action == "import" and not options:
+            return import_session(directory)
+        if (action == "prepare" and {"onboard_simulation", "j4_simulation"} <= options.keys()
+                <= {"onboard_simulation", "j4_simulation", "board_id", "adc_format", "evidence_kind"}):
+            return create_bench_kit(directory, **options)
+        raise ValueError("Check the bench_kit action and its parameters")
+    if include_aligned_frames or any(v is not None for v in (bench_manifest, simulation_dir, bench_report)):
+        from .dual_acquisition import requirements
+        from .sar_bench import analyze_sar_bench
+
+        if not bench_manifest or not simulation_dir:
+            raise ValueError("Retesting requires bench_manifest and simulation_dir")
+        if digital_timing or compare_solvers or any(v is not None for v in (output_dir, engine_version, opamp_model, filter_measurements)):
+            raise ValueError("Use an existing simulation directory for a bench retest")
+        spec = requirements(description)
+        if spec["family"] != "simultaneous-sar":
+            raise ValueError("Bench retesting requires the dual-channel simultaneous sampling board")
+        return analyze_sar_bench(bench_manifest, simulation_dir, bench_report, reference_source=spec.get("reference_source"),
+                                 include_aligned_frames=include_aligned_frames)
+
+    from .functional_board import generate_board
+
+    return generate_board(description, output_dir, engine_version, opamp_model, digital_timing, filter_measurements, compare_solvers)
+
+
+@mcp.tool(com_serialized=False)
+def compare_board_revisions(
+    baseline: str, candidate: str, output_dir: str, contract: dict[str, Any] | None = None,
+    engine_version: str | None = None, review: dict[str, Any] | None = None,
+    baseline_project_root: str | None = None, candidate_project_root: str | None = None,
+) -> dict[str, Any]:
+    """Diff board BOM values, footprints and named pad connections against optional expectations.
+
+    Read EasyEDA Pro V3 (.epro or .epro2), KiCad, IPC-2581, EAGLE XML, Altium PcbDoc, PADS ASCII or EasyEDA Standard
+    PCB JSON. The latter three require KiCad 10. Optional review compares ERC/DRC
+    findings and a loaded resistive DC fixture or supplied simulation metrics.
+    Use rules="kicad" for local native rules, or provide revision-bound evidence
+    paths from one installed EDA. LCEDA Pro 4.1.105 accepts its native-rules.json
+    pair, or rules="lceda-pro" plus baseline/candidate session IDs for live capture.
+    For published strictPass/verbose checks, pass review={"scope":"erc","rules":{"baseline":MANIFEST_A,
+    "candidate":MANIFEST_B}}. Both project inputs may be V3 archives or exported project references.
+    Each lceda-pro-erc-source-v1 manifest binds the original report digest to its PCB, schematic and pages.
+    Use scope="drc" with lceda-pro-drc-source-v1 manifests for located PCB reports, including non-connection
+    checks. Full board review accepts lceda_waveforms with per-export solver, version, stimulus, load, probe
+    and units on an identical time or frequency grid.
+    For KiCad shared sheets or libraries above the PCB directory, supply each revision's project root.
+    Read summary.unassessed for outstanding checks and summary.schematic_pcb_parity for located differences.
+    For a single LCEDA board and its manufacturing ZIP, pass the project as baseline, the ZIP as candidate,
+    and review={"scope":"fabrication","rails":[{"net":"GND","source":["J1","1"]}],"drc":REPORT}.
+    The DRC path, drc_release index and pcb_id are optional. This mode writes fabrication.json with per-source connectivity.
+    has_changes describes only the PCB BOM and numbered pad nets.
+    review.geometry compares KiCad routing, holes and silkscreen objects. An optional cut_fixture
+    checks two-layer fabrication copper between documented breakaway slots and records paths to physical pads.
+    Write reports to a new directory.
+    """
+    if review and review.get("scope") == "fabrication":
+        from .lceda_fabrication import review_fabrication
+
+        if (set(review) - {"scope", "rails", "drc", "drc_release", "pcb_id"} or contract is not None
+                or baseline_project_root is not None or candidate_project_root is not None):
+            raise ValueError("Fabrication scope accepts rails, drc, drc_release and pcb_id for one project and its manufacturing ZIP")
+        return review_fabrication(baseline, candidate, review.get("rails"), output_dir,
+                                  drc=review.get("drc"), drc_release=review.get("drc_release"),
+                                  pcb_id=review.get("pcb_id"), engine_version=engine_version)
+    from .board_revisions import compare_boards
+
+    return compare_boards(baseline, candidate, output_dir, contract, engine_version, review=review,
+                          baseline_project_root=baseline_project_root, candidate_project_root=candidate_project_root)
+
+
+@mcp.tool(com_serialized=False)
+def design_bridge_preamplifier(
+    design: dict[str, Any], positive_v: float, negative_v: float,
+    positive_node: str = "adc_p", negative_node: str = "adc_n",
+    gain: float = 101, reference_v: float = 1.65, input_offset_uv: float = 50,
+    gain_resistor_percent: float = 0.1, subtractor_ratio_percent: float = 0.1,
+    reference_mv: float = 2, corner: str = "nominal",
+) -> dict[str, Any]:
+    """Attach a three-op-amp instrumentation amplifier to a structured bridge.
+
+    Supply both input DC voltages for the operating point to analyze. Gain is
+    2–1001 V/V. The four nonnegative tolerances are independent ± bounds.
+    The report covers finite DC gain, input buffer and 3.3 V ADC headroom,
+    and an output error budget. Choose nominal, minimum or maximum to obtain
+    an executable CircuitDesign for that output corner. Use run_spice_netlist
+    for native measurements or export_kicad_schematic for schematic ERC.
+    """
+    from multisim_mcp.bridge_preamplifier import Errors, plan
+
+    return plan(CircuitDesign.from_dict(design), positive_node, negative_node, positive_v,
+                negative_v, gain, reference_v,
+                Errors(input_offset_uv, gain_resistor_percent, subtractor_ratio_percent, reference_mv), corner)
 
 
 @mcp.tool()

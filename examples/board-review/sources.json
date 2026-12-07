@@ -1,0 +1,80 @@
+{
+  "adc16": {
+    "repository": "SolderedElectronics/ADC-16-bit-ADS1115-4-channel-with-PGA-breakout-hardware-design",
+    "commit": "96c4f79f874b829f140202a9d92c7886edbdf8c7",
+    "license": "TAPR-OHL-1.0",
+    "project": "CAD/v1.1.1/ADS1115_ADC",
+    "files": {
+      "LICENSE.md": "ae647e302f1a8023b5f490f42c4d724fafb410bd551e6086c730d8f814f5e0fe",
+      "CAD/v1.1.1/ADS1115_ADC.kicad_sch": "4a8ed62c9bcdc0dff372ae5eb00909591111bd04309bddc6852025ef773de209",
+      "CAD/v1.1.1/ADS1115_ADC.kicad_pcb": "a6a34301ce93954d63cdaa710eb4dd3950e1576e72ddfe2747895fdbc9508a65",
+      "CAD/v1.1.1/ADS1115_ADC.kicad_pro": "c6e77f77abc13703ca14cbdf2cd285afd5123c96aa05171cec88eeb4b20968fd"
+    },
+    "fixture": {
+      "resistors": [
+        "R1"
+      ],
+      "ground": "GND",
+      "rails_v": {
+        "VCC": 3.3
+      },
+      "loads_ohm": {
+        "ALERT{slash}RDY": 10000
+      },
+      "probe_net": "ALERT{slash}RDY",
+      "tolerance_v": 0.01
+    }
+  },
+  "io": {
+    "repository": "SolderedElectronics/IO-expander-MCP23017-breakout-hardware-design",
+    "commit": "1d614e5f49013931a2c1fd8460bf48e1b3790c36",
+    "license": "TAPR-OHL-1.0",
+    "project": "CAD/V1.2.1/GPIO_Expander_MCP23017",
+    "files": {
+      "LICENSE.md": "ae647e302f1a8023b5f490f42c4d724fafb410bd551e6086c730d8f814f5e0fe",
+      "CAD/V1.2.1/GPIO_Expander_MCP23017.kicad_sch": "c1e01beec91a68d6b19c5af17fc546fe5fca654ac1254ded89eeb26d4cbfbed7",
+      "CAD/V1.2.1/GPIO_Expander_MCP23017.kicad_pcb": "312b1c963998349be07898850638c7008e9cab7addd2a18abe0a951c44a7e356",
+      "CAD/V1.2.1/GPIO_Expander_MCP23017.kicad_pro": "93488c6c602c44fb434e34c01fee6d3f61c88ae123e448d8d0d4235f93032ca3"
+    },
+    "fixture": {
+      "resistors": [
+        "R5"
+      ],
+      "ground": "GND",
+      "rails_v": {
+        "3V3": 3.3
+      },
+      "loads_ohm": {
+        "~{RESET}": 10000
+      },
+      "probe_net": "~{RESET}",
+      "tolerance_v": 0.01
+    }
+  },
+  "adc24": {
+    "repository": "sparkfun/SparkFun_Qwiic_ADC_ADS1219",
+    "commit": "de0f42821a29a3d36fa2ad246ed3274344f4e731",
+    "license": "CC-BY-SA-4.0",
+    "project": "Hardware/Qwiic_ADC_ADS1219",
+    "files": {
+      "LICENSE.md": "cc2731bed1b3d28242eaa4bc9992864b28650bdc69fb4c558ce6e0b7bfc74680",
+      "Hardware/Qwiic_ADC_ADS1219.kicad_sch": "c066c21d4413a7a0502cd155f5ac12869205450f9ace25c651bf4cd3669f87a1",
+      "Hardware/Qwiic_ADC_ADS1219.kicad_pcb": "c2ecbd687854b01a8483543bb254dca09d791b127e6815431bbce3a08bf4c0bc",
+      "Hardware/Qwiic_ADC_ADS1219.kicad_pro": "b8a048f079052142d294855a14d94c000ebc099a3271aa023d2ba96e2b2f2feb"
+    },
+    "fixture": {
+      "resistors": [
+        "R5"
+      ],
+      "ground": "GND",
+      "rails_v": {
+        "3.3V": 3.3
+      },
+      "loads_ohm": {
+        "~{RESET}": 10000
+      },
+      "probe_net": "~{RESET}",
+      "tolerance_v": 0.01
+    }
+  }
+}

@@ -35,10 +35,26 @@ Set `engine_version` to an exact installed release to pin execution. The executa
 | --- | --- | --- |
 | `R`, `C`, `L` | First, second | R, C, L with pins 1, 2 |
 | `V`, `I` | Positive, negative | Independent DC source with pins 1, 2 |
+| `E` | Output+, output−, control+, control− | Linear voltage-controlled voltage source with pins 1–4 in SPICE order. KiCad excludes this simulation symbol from the BOM and board. |
 | `D` with `model="1N4001GP"` | Anode, cathode | A is 2 and K is 1 in the project symbol. The band identifies the cathode. [Vishay datasheet](https://www.vishay.com/docs/88504/1n4001gp.pdf) |
 | `QNPN` with `model="2N3904"` | Collector, base, emitter | C is 3, B is 2 and E is 1 for the documented onsemi package. [onsemi datasheet](https://www.onsemi.com/pdf/datasheet/2n3904-d.pdf) |
 
 The analog primitives above use passive pins by default. `lookup_component_mapping` returns ordered pin roles, physical pin numbers and datasheet links for the named parts. The exporter rejects unsupported models and instance parameters before publication.
+
+## Bridge amplifier and SPI ADC
+
+For the physical bridge frontend, use `kind="IC"` with `model="OPA4192ID"` (14 nodes) or `model="MCP3201-CI/SN"` (8 nodes). Supply nodes in ascending package-pin order. The project-local SOIC packages are `MultisimMCP:D0014A` and `MultisimMCP:SOIC8_SN`. The ADC library identifier uses an underscore in place of the slash. Its schematic value and BOM retain the manufacturer's full ordering code. Both packages were checked against the top-view pin tables and native PCB fabrication export on KiCad 9 and 10. [Routed bridge board and acquisition tests](../examples/sensor-bridge/sar-board/README.md)
+
+Additional order codes support native symbol, pin and footprint readback on KiCad 9.0.9 and 10.0.8.
+
+| Order code | Footprint | Verified use |
+| --- | --- | --- |
+| OPA4192IDR, MCP3201-BI/SN | D0014A, SOIC8_SN | The routed bridge can select either order code and rerun the AC and acquisition checks. |
+| OPA2192ID | D0008A | Dual amplifier, eight pins. The exported pad and signal order follow the TI top view. |
+| AD7866BRUZ | RU20 | Dual simultaneous 12-bit SAR. A shared falling CS edge captures VA1 and VB1. Native readback verifies all twenty TSSOP pads. [Routed reference](../examples/simultaneous-acquisition/README.md) |
+| MCP3202-CI/SN, MCP3202-BI/SN | SOIC8_SN | Two selectable analog inputs. Pin 5 is DIN and pin 8 is VDD/VREF. A dual-channel front end requires its own connections, ADC transaction and settling tests. |
+
+The analog simulation uses the shared amplifier-family macromodel and an explicit ADC input network. Grade-specific ADC linearity and production spread require additional evidence. [TI OPAx192 datasheet](https://www.ti.com/lit/ds/symlink/opa2192.pdf) · [Microchip MCP3202 datasheet](https://www.microchip.com/content/dam/mchp/documents/APID/ProductDocuments/DataSheets/21034F.pdf) · [Generate a board](FUNCTIONAL_BOARDS.md)
 
 ## Shift registers, vector buses and PCB footprints
 

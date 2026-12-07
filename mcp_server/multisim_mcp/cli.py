@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any, Sequence
 
-from multisim_mcp import __version__, cli_capabilities, cli_doctor, cli_experiments, cli_projects
+from multisim_mcp import __version__, cli_boards, cli_capabilities, cli_doctor, cli_experiments, cli_projects
 from multisim_mcp.cli_common import SCHEMA_VERSION, _cli_error, _load_module
 # Retain the Python diagnostics interface exposed by earlier CLI versions.
 from multisim_mcp.cli_doctor import (
@@ -1212,6 +1212,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="emit a JSON result envelope",
     )
+    cli_boards.register_parser(subparsers)
     return parser
 
 
@@ -1238,6 +1239,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cli_capabilities.run(args, json_output)
     if args.command == "doctor":
         return cli_doctor.run(args, json_output)
+    if args.command == "board":
+        return cli_boards.run(args, json_output)
     project_command = cli_projects.COMMANDS.get(args.command)
     if project_command is not None:
         return project_command(args, json_output)

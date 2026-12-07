@@ -85,7 +85,10 @@ def main(argv: list[str] | None = None) -> int:
             if not worker.samefile(sys.executable):
                 interpreters.append(worker)
         for python in interpreters:
-            subprocess.run([str(python), "-m", "pip", "install", str(PACKAGE)], check=True)
+            package = str(PACKAGE)
+            if python == interpreters[0] and "lceda-pro" in selected and sys.maxsize > 2**32:
+                package += "[pcb-geometry]"
+            subprocess.run([str(python), "-m", "pip", "install", package], check=True)
         for path, content in snippets.items():
             write_connection(path, content, args.force)
             print(path.resolve())

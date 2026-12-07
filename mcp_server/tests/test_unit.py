@@ -247,6 +247,7 @@ class CodecCommandTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 Ms14Codec._base_cmd("ewd")
 
+    @patch.dict(os.environ, {"MULTISIM_MCP_EWD": ""})
     def test_npm_batch_shim_is_resolved_to_node_script(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

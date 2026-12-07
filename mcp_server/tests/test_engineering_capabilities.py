@@ -26,6 +26,18 @@ from multisim_mcp.tool_profiles import ALL_TOOL_NAMES, tool_profile_status
 
 
 class EngineeringCapabilitiesTest(unittest.TestCase):
+    def test_cli_queries_the_same_part_index_as_mcp(self):
+        for part, backend, target in (("SN74HC595DWR", "kicad", "9.0.9"),
+                                      ("74LS74D", "multisim", "14.3"),
+                                      ("7474N", "ngspice", "47"), ("SN74HC165N", "kicad", "10.0.8")):
+            with self.subTest(part=part), redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(main(["capabilities", "--part-number", part, "--backend", backend,
+                                       "--target-version", target, "--json"]), 0)
+                self.assertEqual(json.loads(output.getvalue()), lookup_component_mapping(part, backend, target))
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(main(["capabilities", "--part-number", "2N3904", "--json"]), 2)
+            self.assertIn("--target-version", output.getvalue())
+
     def test_part_identity_section_pins_and_evidence_follow_the_backend_version(self):
         exact = lookup_component_mapping(" 2n3904 ", "Multisim", "14.3")["mappings"][0]
         self.assertEqual((exact["match_type"], exact["pin_signature"]), ("exact-part", ["C", "B", "E"]))

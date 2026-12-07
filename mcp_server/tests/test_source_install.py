@@ -41,6 +41,15 @@ class SourceInstallTest(unittest.TestCase):
                 self.assertEqual(spec["env"][key], value)
                 self.assertNotIn(other, spec["env"])
 
+    def test_lceda_only_adds_geometry_to_64_bit_frontend(self):
+        for bits, suffix in ((64, "[pcb-geometry]"), (32, "")):
+            with self.subTest(bits=bits), tempfile.TemporaryDirectory() as tmp, patch("subprocess.run") as run:
+                with patch.object(sys, "maxsize", 2 ** (bits - 1) - 1), redirect_stdout(StringIO()):
+                    self.assertEqual(install(["lceda-pro", "--output-dir", tmp]), 0)
+                run.assert_called_once_with([sys.executable, "-m", "pip", "install", str(ROOT / "mcp_server") + suffix],
+                                            check=True)
+                self.assertEqual([p.stem for p in Path(tmp).glob("*.json")], ["eda-lceda-pro"])
+
     def test_universal_is_default_and_existing_client_edits_survive(self):
         with tempfile.TemporaryDirectory() as tmp, patch("subprocess.run") as run:
             args = ["--output-dir", tmp, "--client", "generic"]

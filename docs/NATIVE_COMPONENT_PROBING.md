@@ -3,6 +3,20 @@
 本页记录课程设计从行为级参考走向原生 Multisim 器件时的安全边界。数据库路径只是
 本机 Multisim 14.3 的候选元数据，不包含、也不授权重新发布 NI 或第三方模型。
 
+## 三脚电位器
+
+在已配置好本机 Multisim、解码工具和 Python 的环境中，`tools/bootstrap_local_component_pack.py` 会从 NI 自带的 `Getting Started/Getting Started 1.ms14` 提取 R3 的 POTENTIOMETER 元件、符号和三个端口。已有模板包可增量补齐。在仓库根目录用 PowerShell 运行以下命令。
+
+```powershell
+$env:MULTISIM_MCP_TEMPLATE_DIR = Join-Path $env:LOCALAPPDATA 'multisim-mcp/component-pack-14.3'
+$potSample = Join-Path $env:PUBLIC 'Documents/National Instruments/Circuit Design Suite 14.3/samples/Getting Started/Getting Started 1.ms14'
+py -3.12-32 tools/overlay_local_component_pack.py --pack $env:MULTISIM_MCP_TEMPLATE_DIR --source $potSample --refdes R3 --kind POT --identity-token POTENTIOMETER
+$env:PYTHONPATH = (Resolve-Path mcp_server).Path
+py -3.12-32 -m unittest tests.test_potentiometer.PotBuildTest -v
+```
+
+对 `POT R5 top tap 0 50k 25` 和 75% 变体，Multisim 14.3 重开各自保存的工程后，回导网表的 1、2、3 脚依次连接 top、tap、地。12 V 激励、滑臂对地 10 MΩ 时，25% 和 75% 的滑臂电压分别为 8.991570 V 和 2.997190 V。这里的百分比表示从 1 脚到滑臂所占的电阻比例。模板由用户本机的 NI 安装提供。
+
 ## 当前本机结果
 
 | 课程器件 | Master Database 候选路径 | 本机结果 | 可否形成元件级声明 |

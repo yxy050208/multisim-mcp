@@ -1,21 +1,19 @@
-# Multisim MCP + Skills
+# EDA-mcp
 
 [![Glama MCP server score](https://glama.ai/mcp/servers/yxy050208/multisim-mcp/badges/score.svg)](https://glama.ai/mcp/servers/yxy050208/multisim-mcp)
 [![DeepSeek Harness npm bundle](https://img.shields.io/npm/v/multisim-mcp-dsh-plugin.svg?label=dsh%20plugin)](https://www.npmjs.com/package/multisim-mcp-dsh-plugin)
 
 [中文](README.md) | [English (current)](README.en.md)
 
-An unofficial local MCP server that lets an AI agent generate editable NI
-Multisim circuits from constrained SPICE input, run experiments, export data,
-and create reproducible reports.
+Multi-platform circuit design, simulation and board revision review. Generate editable Multisim circuits, verify KiCad boards or locate ERC findings in original EasyEDA Pro reports. The package and CLI use the established name `multisim-mcp`. [Platform capabilities](docs/EDA_INSTALL.md)
 
 ## Install for your EDA platform
 
-From a source checkout, run `python install.py` for the universal MCP connection. Choose a single platform with `python install.py kicad`, `python install.py multisim`, `python install.py ngspice` or `python install.py gnucap`. For example, `python install.py kicad ngspice --client codex` installs the shared Python server once and writes two independent client entries. Add the printed snippets to your MCP client. Each connection uses your existing EDA installation. [Platform setup](docs/EDA_INSTALL.md)
+From a source checkout, run `python install.py` for the universal connection. Use `python install.py lceda-pro` for EasyEDA Pro, or select `kicad`, `multisim`, `ngspice`, `gnucap` or `ltspice`. To set up two connections, run `python install.py kicad ngspice --client codex` and add the printed snippets to your MCP client. Each connection uses your existing EDA installation. [Platform setup](docs/EDA_INSTALL.md)
 
 MCP Core **1.3.1** is available on GitHub, PyPI and the official MCP Registry. The DeepSeek Harness plugin is distributed separately through npm. [Release](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.1) · [PyPI](https://pypi.org/project/multisim-mcp/1.3.1/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.1) · [npm](https://www.npmjs.com/package/multisim-mcp-dsh-plugin/v/1.3.1) · [1.3.1 release notes](docs/RELEASE_NOTES_v1.3.1.md)
 
-The current source supports native Multisim 14.3 schematic round trips, hierarchical ngspice simulation, and editable schematics in KiCad 9.0.9 and 10.0.8. The SN74HC595/165 example includes a routed board, native DRC and digital timing checks. The full MCP profile exposes 125 tools. [Documentation index](docs/README.md) · [Compatibility by operation](docs/EDA_COMPATIBILITY.md) · [Board and timing example](examples/kicad/shift-register-board/README.md) · [Development roadmap](docs/ROADMAP_TO_2.0.md)
+The current source supports native Multisim 14.3 schematic round trips, hierarchical ngspice simulation, and editable schematics in KiCad 9.0.9 and 10.0.8. The SN74HC595/165 example includes a routed board, native DRC and digital timing checks. The full MCP profile exposes 128 tools. Generate and verify an editable bridge, dual-channel SAR acquisition or shift-register PCB with `multisim-mcp board design`, or review board BOM and pin-net changes across six file formats with `multisim-mcp board compare`. [Board workflows](docs/FUNCTIONAL_BOARDS.md). All five platform connections can add an instrumentation amplifier to a bridge and calculate gain, headroom and the DC error budget. [Amplified bridge](examples/sensor-bridge/README.md#三运放前置放大器) · [Documentation index](docs/README.md) · [Compatibility by operation](docs/EDA_COMPATIBILITY.md) · [Board and timing example](examples/kicad/shift-register-board/README.md) · [Development roadmap](docs/ROADMAP_TO_2.0.md)
 
 Native Multisim operations require a licensed local installation. An isolated 32-bit Python worker owns COM. The MCP frontend can run on 32-bit or 64-bit Python. Generate the local component pack from your own installation before building a Multisim schematic. [Setup and asset policy](#public-release-asset-policy)
 
@@ -121,6 +119,8 @@ See [workspace manifests](docs/WORKSPACE_MANIFESTS.md) for the persistent
 directory schema and integrity contract.
 
 ## Public-release asset policy
+
+The 1.3.2 candidate adds EasyEDA Pro revision review and diagnostics for older Multisim workers. [Candidate installation, verification and release notes](docs/RELEASE_NOTES_v1.3.2.md#english)
 
 Project-owned code is MIT licensed. XML templates derived from locally licensed
 NI samples are not covered by that code license and must not be uploaded without

@@ -1,7 +1,7 @@
 {
   "name": "multisim-mcp-dsh-plugin",
-  "version": "1.3.1",
-  "description": "DeepSeek Harness plugin for NI Multisim circuit generation, simulation, optimization, and lab reports via MCP",
+  "version": "1.3.2",
+  "description": "EDA-mcp adapter for DeepSeek Harness, connecting the local MCP server for circuit design, simulation and board review",
   "license": "MIT",
   "type": "module",
   "publishConfig": {

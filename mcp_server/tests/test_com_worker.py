@@ -7,12 +7,14 @@ import threading
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock, patch
 
 from multisim_mcp.com_worker import _WorkerService
 from multisim_mcp.com_worker_client import (
     MultisimWorkerProcess,
     WorkerMs14Codec,
     WorkerMultisimClient,
+    worker_runtime_diagnostics,
 )
 from multisim_mcp.worker_protocol import PROTOCOL_VERSION
 
@@ -140,6 +142,28 @@ class ProxyTest(unittest.TestCase):
 
 
 class WorkerProcessTest(unittest.TestCase):
+    @patch("multisim_mcp.com_worker_client.__version__", "1.3.2")
+    def test_worker_package_versions_are_advisory_and_use_the_handshake(self) -> None:
+        worker = Mock(spec=MultisimWorkerProcess)
+        for version, status in (("1.1.0", "older"), ("1.3.2rc1", "older"), ("1.3.2.0", "match"),
+                                ("1.10.0", "newer"), ("invalid", "unknown"), (None, "unknown")):
+            with self.subTest(version=version):
+                worker.diagnostics.return_value = {"multisim_mcp": version, "python_executable": "worker32",
+                                                   "runtime_compatible": True}
+                result = worker_runtime_diagnostics(worker)
+                check = result["worker_version_check"]
+                self.assertTrue(result["runtime_compatible"])
+                self.assertEqual((check["worker_version"], check["status"]), (version, status))
+                if status in {"older", "newer"}:
+                    self.assertIn("worker32", check["hint"])
+                    self.assertIn("MULTISIM_MCP_WORKER_PYTHON", check["hint"])
+                else:
+                    self.assertNotIn("hint", check)
+        worker.diagnostics.side_effect = RuntimeError("worker unavailable")
+        result = worker_runtime_diagnostics(worker)
+        self.assertEqual(result["worker_version_check"]["status"], "unknown")
+        self.assertFalse(result["runtime_compatible"])
+
     @staticmethod
     def _worker() -> MultisimWorkerProcess:
         root = Path(__file__).resolve().parents[1]

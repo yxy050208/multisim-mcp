@@ -69,6 +69,9 @@ def probe_solver_version(backend: str) -> str | None:
 
     if backend == "gnucap":
         return GnucapBackend().probe_version()
+    if backend == "ltspice":
+        from ..ltspice_backend import LtspiceBackend
+        return LtspiceBackend().probe_version()
     if backend == "ngspice":
         return parse_solver_version(backend, NgspiceBackend().probe_runtime()["version"])[0]
     if backend == "multisim":
@@ -93,7 +96,7 @@ def run_native(backend: str, design: CircuitDesign, target: Path, required_versi
         version = probe_solver_version(backend)
         if backend == "multisim":
             negative = {"operation": "simulate", "analysis": "op", "required_platform": "linux"}
-        elif backend == "gnucap":
+        elif backend in ("gnucap", "ltspice"):
             negative = {"operation": "simulate", "analysis": "tran"}
         else:
             negative = {"operation": "schematic"}
@@ -105,6 +108,8 @@ def run_native(backend: str, design: CircuitDesign, target: Path, required_versi
             raise ValueError(f"{backend} OP failed: {result.get('error') or result.get('diagnostics')}")
         # Multisim also returns its private working path. Read the published copy.
         artifact = Path(result["native_output"]) if backend == "gnucap" else target / "result.raw"
+        if backend == "ltspice":
+            artifact = Path(result["raw"])
         operation, observed = "op", read_op(artifact, gnucap_version=version if backend == "gnucap" else None)
 
     request = {"backend_id": backend, "engine_version": version, "design_schema_version": design.schema_version,

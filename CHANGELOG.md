@@ -2,6 +2,12 @@
 
 本项目遵循语义化版本的预发布形式。中文为主要说明，英文摘要紧随其后。
 
+## 1.3.2（候选 / Unreleased）
+
+嘉立创专业版改版复核可追溯到原始图页、PCB 坐标和同工况波形。安装检查会提示旧版 Multisim worker。
+
+EasyEDA Pro review links findings to source sheets and board coordinates and checks waveform conditions. Diagnostics identify version skew in the 32-bit Multisim worker. [Release notes / 发布说明](docs/RELEASE_NOTES_v1.3.2.md)
+
 ## [1.3.1] - 2026-11-02
 
 ### 中文

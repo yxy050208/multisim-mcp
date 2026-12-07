@@ -321,6 +321,18 @@ def collect_doctor_report(
             frontend_executable=runtime.get("frontend_python_executable"),
         )
     )
+    versions = runtime.get("worker_version_check", {})
+    if versions.get("status") in {"older", "newer"}:
+        worker_version, frontend = versions["worker_version"], versions["frontend_version"]
+        checks.append(_check(
+            "worker.package_version", "warn",
+            _message(language, f"Multisim worker 版本为 {worker_version}，前端版本为 {frontend}。",
+                     f"Multisim worker version {worker_version} differs from frontend {frontend}."),
+            _message(language,
+                     f"将 {WORKER_PYTHON_ENV} 指向装有 {frontend} 的 32 位 Python，或用当前 worker "
+                     f"解释器（{runtime['python_executable']}）安装同版 wheel。",
+                     versions["hint"]),
+        ))
     pywin32_ok = bool(runtime["pywin32_available"])
     checks.append(
         _check(

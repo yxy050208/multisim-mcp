@@ -327,7 +327,7 @@ class KiCadProject:
                     symbol, value = symbol_value(part)
                     used_symbols[symbol.name] = symbol
                     y = row_y + 4
-                    field_y = y - 6
+                    field_y = y - (8 if symbol.simulation_only else 6)
                     if symbol.package and len(symbol.pins) > 2:
                         pin_extent = max(abs(pin.y) for pin in symbol.pins)
                         y = row_y + pin_extent + 6
@@ -344,7 +344,7 @@ class KiCadProject:
                                  ' (effects (font (size 1.27 1.27)) (hide yes)))') if symbol.package else ""
                     objects.append(
                         f'(symbol (lib_id "{LIBRARY}:{symbol.name}") {_at(x, y)} (unit 1)'
-                        f' (in_bom yes) (on_board yes) (uuid {uid})\n'
+                        f' {symbol.assembly_flags} (uuid {uid})\n'
                         f' (property "Reference" {quote(refs[0].refs[part.refdes])} {_at(x, field_y)} {EFFECTS})\n'
                         f' (property "Value" {quote(value)} {_at(x, field_y + 2)} {EFFECTS})\n'
                         f' {datasheet} {footprint} {pins} (instances (project {quote(self.name)} {paths})))'

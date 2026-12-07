@@ -17,6 +17,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Final
 
+from packaging.version import InvalidVersion, Version
+
+from . import __version__
 from .worker_protocol import PROTOCOL_VERSION
 
 
@@ -449,12 +452,30 @@ class WorkerMs14Codec:
         return result
 
 
+def _worker_version_check(diagnostics: dict[str, Any]) -> dict[str, Any]:
+    installed = diagnostics.get("multisim_mcp")
+    result = {"frontend_version": __version__, "worker_version": installed, "status": "unknown"}
+    if not isinstance(installed, str):
+        return result
+    try:
+        actual, expected = Version(installed), Version(__version__)
+    except InvalidVersion:
+        return result
+    result["status"] = "match" if actual == expected else "older" if actual < expected else "newer"
+    if actual != expected:
+        result["hint"] = (
+            f"Select a 32-bit interpreter with multisim-mcp=={__version__} via {WORKER_PYTHON_ENV}, "
+            f"or install the matching wheel in the reported worker interpreter ({diagnostics['python_executable']})."
+        )
+    return result
+
+
 def worker_runtime_diagnostics(worker: MultisimWorkerProcess) -> dict[str, Any]:
     """Return worker compatibility without activating Multisim itself."""
     try:
-        return worker.diagnostics()
+        result = worker.diagnostics()
     except (OSError, RuntimeError, ValueError) as exc:
-        return {
+        result = {
             "platform": sys.platform,
             "windows": os.name == "nt",
             "python": sys.version.split()[0],
@@ -471,6 +492,8 @@ def worker_runtime_diagnostics(worker: MultisimWorkerProcess) -> dict[str, Any]:
             "worker_error": str(exc),
             "worker_protocol_version": PROTOCOL_VERSION,
         }
+    result["worker_version_check"] = _worker_version_check(result)
+    return result
 
 
 __all__ = [

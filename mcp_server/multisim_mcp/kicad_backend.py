@@ -39,9 +39,11 @@ def _cli_candidates():
     yield Path("/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli")
 
 
-def resolve_kicad_cli(required_version: str | None = None) -> tuple[Path, str]:
+def resolve_kicad_cli(required_version: str | None = None, *, required_major: int | None = None) -> tuple[Path, str]:
     if required_version is not None and not re.fullmatch(r"(?:9|10)\.\d+\.\d+", required_version):
         raise ValueError("Specify an exact KiCad 9 or 10 release such as 9.0.9")
+    if required_version and required_major and int(required_version.split(".")[0]) != required_major:
+        raise ValueError(f"This operation requires KiCad {required_major}; requested {required_version}")
     found = []
     for candidate in dict.fromkeys(_cli_candidates()):
         if not candidate.is_file():
@@ -53,11 +55,12 @@ def resolve_kicad_cli(required_version: str | None = None) -> tuple[Path, str]:
             found.append(str(exc))
             continue
         match = re.fullmatch(r"((?:9|10)\.\d+\.\d+)(?:[+~-][^\s]+)?", result.stdout.strip())
-        if match and (required_version is None or match[1] == required_version):
+        if (match and (required_version is None or match[1] == required_version)
+                and (required_major is None or int(match[1].split(".")[0]) == required_major)):
             return candidate.resolve(), match[1]
         found.append(f"{candidate} reported {result.stdout.strip()!r}")
     detail = ", ".join(found) if found else "no executable found"
-    raise FileNotFoundError(f"KiCad CLI {required_version or '9 or 10'} required ({detail}). "
+    raise FileNotFoundError(f"KiCad CLI {required_version or required_major or '9 or 10'} required ({detail}). "
                             "Set MULTISIM_MCP_KICAD_CLI to its executable or use generation-only mode.")
 
 
@@ -76,7 +79,7 @@ def verify_native_netlist(project: KiCadProject, path: Path) -> dict:
     if refs != Counter(project.components.keys()):
         problems.append("Missing, duplicate or unexpected component references")
     for symbol in project.symbols.values():
-        if symbol.package:
+        if symbol.package or symbol.simulation_only:
             pins = document.findall(f"libparts/libpart[@lib='{LIBRARY}'][@part='{symbol.name}']/pins/pin")
             actual_pins = Counter((pin.get("num"), pin.get("name"), pin.get("type")) for pin in pins)
             if actual_pins != Counter((pin.number, pin.name, pin.electrical) for pin in symbol.pins):
@@ -94,6 +97,10 @@ def verify_native_netlist(project: KiCadProject, path: Path) -> dict:
             problems.append(f"{ref}: symbol, value or sheet path differs from {expected['source']}")
         if component.findtext("footprint", "") != expected.get("footprint", ""):
             problems.append(f"{ref}: footprint assignment differs from {expected['source']}")
+        if project.symbols[expected["symbol"]].simulation_only:
+            properties = {prop.get("name") for prop in component.findall("property")}
+            if not {"exclude_from_bom", "exclude_from_board"} <= properties:
+                problems.append(f"{ref}: simulation source is included in assembly")
     actual = {}
     for net in document.findall("nets/net"):
         name = net.get("name")
@@ -178,9 +185,13 @@ class KiCadBackend:
             supports_editable_schematic=True, supports_vendor_models=False, supports_batch=True,
             engine_versions=RECORDED_VERSIONS, design_schema_versions=(1, 2),
             features=("batch", "editable-schematic", "hierarchical-schematic", "native-netlist-readback",
-                      "vector-bus", "hierarchical-vector-bus", "project-footprints"),
+                      "vector-bus", "hierarchical-vector-bus", "project-footprints",
+                      "functional-board-generation", "board-revision-comparison"),
             metadata={"cli_required_for": ["native verification", "PDF preview"],
-                      "symbol_kinds": sorted((*SYMBOLS, "IC")), "ic_models": sorted(ICS), "native_format": "20231120"},
+                      "symbol_kinds": sorted((*SYMBOLS, "IC")), "ic_models": sorted(ICS), "native_format": "20231120",
+                      "board_families": ["bridge-sar", "shift-register", "dual-sar", "simultaneous-sar"],
+                      "board_revision_inputs": {"direct": ["EAGLE XML", "IPC-2581"], "native": ["KiCad PCB"],
+                                                "kicad_10_import": ["Altium PcbDoc", "EasyEDA Standard PCB", "PADS ASCII"]}},
         )
 
     def validate_design(self, design: CircuitDesign) -> tuple[BackendDiagnostic, ...]:

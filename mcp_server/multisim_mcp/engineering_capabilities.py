@@ -264,9 +264,9 @@ def lookup_component_mapping(part_number: str, backend: str, target_version: str
         if version in KICAD_VERSIONS:
             status = "part-unlisted"
             for symbol in (*KICAD_SYMBOLS.values(), *KICAD_ICS.values()):
-                if symbol.datasheet and part.casefold() == symbol.name.casefold():
+                if symbol.datasheet and part.casefold() == symbol.part_number.casefold():
                     matches.append({
-                        "part_number": symbol.name, "native_name": f"{KICAD_LIBRARY}:{symbol.name}",
+                        "part_number": symbol.part_number, "native_name": f"{KICAD_LIBRARY}:{symbol.name}",
                         "match_type": "exact-part", "status": "recorded-schematic-pins",
                         "pin_signature": [pin.name for pin in symbol.pins],
                         "pin_numbers": [pin.number for pin in symbol.pins],
