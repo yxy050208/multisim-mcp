@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 if (-not $Python32) { throw 'Provide -Python32 pointing to a 32-bit Python with pywin32 and Multisim access.' }
 $python = (Resolve-Path -LiteralPath $Python32).Path
-$bits = & $python -c 'import struct; print(struct.calcsize("P") * 8)'
+$bits = & $python -c 'import ctypes; print(ctypes.sizeof(ctypes.c_void_p) * 8)'
 if ($LASTEXITCODE -ne 0 -or $bits.Trim() -ne '32') { throw "Python32 must be 32-bit; detected $bits" }
 $clients = if ($Client -eq 'all') { @('qwen','chatgpt','clawcode','workbody','deepseek') } else { @($Client) }
 New-Item -ItemType Directory -Force -Path $Output | Out-Null
