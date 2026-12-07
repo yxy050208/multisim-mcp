@@ -1,0 +1,38 @@
+name: Download verified release archives
+description: Check the tagged source, successful CI run and locked archive digests.
+inputs:
+  ci-run:
+    description: Successful push run of ci.yml for the tagged commit
+    required: true
+  manifest-sha256:
+    description: Reviewed SHA-256 of SHA256SUMS.txt
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Fetch the tested package bytes
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CI_RUN: ${{ inputs.ci-run }}
+        MANIFEST_SHA256: ${{ inputs.manifest-sha256 }}
+      run: |
+        set -euo pipefail
+        [[ "$CI_RUN" =~ ^[1-9][0-9]*$ && "$MANIFEST_SHA256" =~ ^[a-f0-9]{64}$ ]]
+        version=$(jq -er '.version' server.json)
+        # Reject ref syntax and paths before looking up the repository's release tag.
+        [[ "$version" =~ ^[0-9]+([.][0-9A-Za-z-]+)+$ ]]
+        tag_commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/v$version" --jq .sha)
+        gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN" |
+          jq -e --arg sha "$tag_commit" --arg repo "$GITHUB_REPOSITORY" '
+            .head_sha == $sha and .head_repository.full_name == $repo and
+            .event == "push" and .path == ".github/workflows/ci.yml" and
+            .status == "completed" and .conclusion == "success"' > /dev/null
+        mkdir locked
+        gh run download "$CI_RUN" --repo "$GITHUB_REPOSITORY" --name candidate-packages --dir locked
+        cd locked
+        printf '%s  SHA256SUMS.txt\n' "$MANIFEST_SHA256" | sha256sum --check --strict
+        # Construct the expected manifest from the only three supported archives.
+        sha256sum "multisim-mcp-dsh-plugin-$version.tgz" \
+          "multisim_mcp-$version-py3-none-any.whl" "multisim_mcp-$version.tar.gz" |
+          diff -u SHA256SUMS.txt -
