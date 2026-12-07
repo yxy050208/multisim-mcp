@@ -10,7 +10,10 @@ from pathlib import Path
 import struct
 import subprocess
 import sys
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 import venv
+import zipfile
 
 
 PUBLISHED_VERSION = "1.3.1"
@@ -29,6 +32,30 @@ def interpreter(environment: Path) -> Path:
 def inventory(python: Path) -> dict[str, str]:
     result = subprocess.check_output([str(python), "-I", "-m", "pip", "list", "--format=json"])
     return {p["name"].lower(): p["version"] for p in json.loads(result)}
+
+
+def check_origin(python: Path, archive: Path) -> int:
+    query = ("import importlib.metadata as m,json; d=m.distribution('multisim-mcp'); "
+             "print(json.dumps([d.read_text('direct_url.json'),str(d.locate_file(''))]))")
+    origin_text, site = json.loads(subprocess.check_output([str(python), "-I", "-c", query]))
+    origin = json.loads(origin_text)
+    location = urlsplit(origin["url"])
+    assert location.scheme == "file" and location.netloc in ("", "localhost")
+    assert Path(url2pathname(location.path)).samefile(archive)
+    # Older pip can write an empty archive_info or just the deprecated "hash" field.
+    info = origin["archive_info"]
+    expected = digest(archive)
+    if "sha256" in info.get("hashes", {}):
+        assert info["hashes"]["sha256"] == expected
+    if info.get("hash", "").startswith("sha256="):
+        assert info["hash"] == "sha256=" + expected
+    # pip rewrites RECORD to include the console script and its own installation metadata.
+    with zipfile.ZipFile(archive) as wheel:
+        files = [item for item in wheel.infolist() if not item.is_dir() and not item.filename.endswith(".dist-info/RECORD")]
+        assert files
+        for item in files:
+            assert (Path(site) / item.filename).read_bytes() == wheel.read(item), item.filename
+    return len(files)
 
 
 def main() -> None:
@@ -59,11 +86,6 @@ def main() -> None:
     def run(*command: object) -> None:
         subprocess.run(list(map(str, command)), check=True, cwd=root, env=env)
 
-    def check_origin(python: Path, archive: Path) -> None:
-        run(python, "-c", "import importlib.metadata as m,json,sys; "
-            "origin=json.loads(m.distribution('multisim-mcp').read_text('direct_url.json')); "
-            "assert origin['archive_info']['hashes']['sha256']==sys.argv[1]", digest(archive))
-
     environment = root / "universal"
     venv.create(environment, with_pip=True)
     python = interpreter(environment)
@@ -75,11 +97,11 @@ def main() -> None:
     original = root / "published.json"
     summary = {"commit": commit, "candidate_version": version, "archives": sums,
                "published_wheel_sha256": digest(published), "python": sys.version.split()[0],
-               "platform": sys.platform, "bits": struct.calcsize("P") * 8}
+               "platform": sys.platform, "bits": struct.calcsize("P") * 8, "verified_installed_files": {}}
     for stage, archive, expected in (("baseline", published, PUBLISHED_VERSION),
                                     ("candidate", wheel, version), ("rollback", published, PUBLISHED_VERSION)):
         run(python, "-m", "pip", "install", "--upgrade", archive)
-        check_origin(python, archive)
+        summary["verified_installed_files"][stage] = check_origin(python, archive)
         if stage == "baseline":
             baseline = inventory(python)
             run(cli, "config", "--client", "generic", "--output", original)
