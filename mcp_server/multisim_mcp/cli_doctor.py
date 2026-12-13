@@ -25,7 +25,15 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
         "--json", dest="json_command", action="store_true", help="emit stable JSON"
     )
     doctor.add_argument("--lang", choices=("auto", "zh", "en"), default="auto")
-    doctor.add_argument(
+    from .connections import CLIENTS
+    mode = doctor.add_mutually_exclusive_group()
+    mode.add_argument("--client", type=str.lower, choices=CLIENTS, default=argparse.SUPPRESS,
+                      help="check a host config and local MCP only")
+    doctor.add_argument("--config", type=Path, default=argparse.SUPPRESS,
+                        help="client fragment to read without executing it")
+    doctor.add_argument("--name", default=argparse.SUPPRESS,
+                        help="select a single MCP server entry in --client mode")
+    mode.add_argument(
         "--connect",
         action="store_true",
         help="explicitly activate and connect to Multisim in a disposable worker",
@@ -683,6 +691,20 @@ def _print_doctor_human(report: dict[str, Any]) -> None:
 
 
 def run(args: argparse.Namespace, json_output: bool) -> int:
+    if getattr(args, "client", None) and args.strict:
+        message = "--strict requires the Multisim workflow, not a client-only check"
+        print(json.dumps({"success": False, "message": message}) if json_output else message)
+        return 2
+    if getattr(args, "client", None):
+        from .client_doctor import diagnose
+        report = diagnose(args.client, getattr(args, "config", None), getattr(args, "name", None),
+                          _preferred_language(args.lang))
+        print(json.dumps(report, ensure_ascii=False) if json_output else report["message"])
+        return 0 if report["success"] else 1
+    if getattr(args, "config", None) is not None or getattr(args, "name", None) is not None:
+        message = "--config and --name require doctor --client"
+        print(json.dumps({"success": False, "message": message}) if json_output else message)
+        return 2
     report = collect_doctor_report(args.lang, connect=args.connect)
     if json_output:
         print(json.dumps(report, ensure_ascii=False, indent=2))

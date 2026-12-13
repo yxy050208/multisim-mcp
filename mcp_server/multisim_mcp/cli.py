@@ -25,7 +25,7 @@ from multisim_mcp.command_defaults import (
 )
 from multisim_mcp.tool_profiles import TOOL_PROFILES
 from multisim_mcp.platform_profiles import PLATFORM_ENV, PLATFORM_PROFILES, connection_name
-from multisim_mcp.connections import AGENT_CLIENTS, CLIENTS, add_model_options, client_extension, render_client_config
+from multisim_mcp.connections import AGENT_CLIENTS, CLIENTS, add_discovery_option, add_model_options, client_extension, render_client_config
 from multisim_mcp.provider_config import MODEL_PROVIDERS
 
 
@@ -140,6 +140,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve = subparsers.add_parser("serve", help="start the MCP stdio server")
     serve.add_argument("--platform", choices=("all", *PLATFORM_PROFILES), help="select the EDA connection")
 
+    add_discovery_option(serve)
     cli_capabilities.register_parser(subparsers)
 
     cli_projects.register_engineering_parsers(subparsers)
@@ -829,6 +830,7 @@ def build_parser() -> argparse.ArgumentParser:
         "config", help="generate an MCP client configuration fragment"
     )
     config.add_argument("--client", type=str.lower, choices=CLIENTS, required=True)
+    add_discovery_option(config)
     add_model_options(config)
     config.add_argument("--name", help="MCP server name (defaults to the selected connection name)")
     config.add_argument("--platform", choices=("all", *PLATFORM_PROFILES), help="select the EDA connection")
@@ -1077,6 +1079,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     if args.command == "serve":
+        if args.on_demand:
+            from .tool_discovery import DISCOVERY_ENV
+            os.environ[DISCOVERY_ENV] = "1"
         if args.platform:
             os.environ[PLATFORM_ENV] = args.platform
         _run_server()
@@ -1099,7 +1104,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             content = render_client_config(
                 args.client,
-                model_provider=args.model_provider,
+                on_demand=args.on_demand, model_provider=args.model_provider,
                 model_id=args.model_id,
                 model_base_url=args.model_base_url,
                 server_name=args.name,

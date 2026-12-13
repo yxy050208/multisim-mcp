@@ -8,6 +8,7 @@ import sys
 from .client_profiles import CLIENT_ALIASES, HOSTS, render_host, resolve_host
 from .platform_profiles import build_launch, connection_name
 from .provider_config import MODEL_PROVIDERS, model_reference
+from .tool_discovery import DISCOVERY_ENV
 
 
 # Historical --client hunyuan is shorthand for a host/model pair, not a transport.
@@ -17,6 +18,11 @@ AGENT_CLIENTS = tuple(name for name, profile in HOSTS.items() if profile.compact
 _SERVER_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
+def add_discovery_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--on-demand", action="store_true",
+                        help="load tools via discover_tools on clients that refresh tools/list")
+
+
 def add_model_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--model-provider", choices=MODEL_PROVIDERS,
                         help="optional model for a host with model configuration support")
@@ -24,8 +30,12 @@ def add_model_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--model-base-url", help="explicit API base for --model-provider")
 
 
+def connection_host(client: str) -> str:
+    return resolve_host(_PRESETS.get(client, (client, None))[0])
+
+
 def client_extension(client: str) -> str:
-    host = resolve_host(_PRESETS.get(client, (client, None))[0])
+    host = connection_host(client)
     kind = HOSTS[host].format
     return "json" if kind == "bare" else kind
 
@@ -42,6 +52,7 @@ def render_client_config(
     runtime_environment: dict[str, str] | None = None,
     platform: str | None = None,
     *,
+    on_demand: bool = False,
     model_provider: str | None = None,
     model_id: str | None = None,
     model_base_url: str | None = None,
@@ -62,4 +73,6 @@ def render_client_config(
     launch = build_launch(platform, HOSTS[host].compact, python_executable or sys.executable,
                           worker_python, template_dir, work_dir, tool_profile,
                           artifact_export_dir, runtime_environment)
+    if on_demand:
+        launch.setdefault("env", {})[DISCOVERY_ENV] = "1"
     return render_host(host, server_name, launch, model)

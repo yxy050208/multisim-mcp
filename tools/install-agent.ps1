@@ -4,7 +4,8 @@ param(
   [string]$Python32 = $(if ($env:MULTISIM_MCP_WORKER_PYTHON) { $env:MULTISIM_MCP_WORKER_PYTHON } else { $env:MULTISIM_MCP_PYTHON }),
   [string]$Output = (Join-Path (Get-Location) 'generated-config'),
   [string]$FrontendPython,
-  [switch]$Force
+  [switch]$Force,
+  [switch]$OnDemand
 )
 $ErrorActionPreference = 'Stop'
 if (-not $Python32) { throw 'Provide -Python32 pointing to a 32-bit Python with pywin32 and Multisim access.' }
@@ -19,6 +20,7 @@ foreach ($name in $clients) {
   $options = @()
   if ($FrontendPython) { $options += @('--python', (Resolve-Path -LiteralPath $FrontendPython).Path) }
   if ($Force) { $options += '--force' }
+  if ($OnDemand) { $options += '--on-demand' }
   & $python (Join-Path $PSScriptRoot 'generate_agent_config.py') --client $name --python32 $python --output $target @options
   if ($LASTEXITCODE -ne 0) { throw "Failed to generate $name configuration" }
 }

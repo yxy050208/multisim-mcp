@@ -1,0 +1,61 @@
+"""Bounded discovery for a single stdio connection, within its registered tools."""
+from __future__ import annotations
+
+from collections.abc import Iterable
+import re
+
+DISCOVERY_ENV = "MULTISIM_MCP_ON_DEMAND"
+PAGE_SIZE = 6
+START = frozenset({"runtime_status", "discover_tools"})
+_HINTS = {
+    "截图": ("get_circuit_image",), "导图": ("get_circuit_image",),
+    "截图导出": ("get_circuit_image",), "screenshot": ("get_circuit_image",),
+    "连接": ("connect", "open_circuit", "circuit_info", "disconnect"),
+    "打开": ("open_circuit",), "保存": ("save_circuit",),
+    "仿真": ("run_transient", "run_spice_netlist", "run_circuit_experiment",
+           "run_dc_operating_point", "run_ac_sweep", "enum_outputs"),
+    "simulate": ("run_transient", "run_spice_netlist", "run_circuit_experiment"),
+    "瞬态": ("run_transient", "enum_outputs"), "波形": ("run_transient", "get_output_data"),
+    "元件": ("schematic_component_catalog", "component_adapter_catalog", "lookup_component_mapping"),
+    "原理图": ("create_schematic_from_netlist", "export_kicad_schematic"),
+    "改版": ("compare_board_revisions",), "电路板": ("generate_functional_board", "compare_board_revisions"),
+    "优化": ("optimize_design", "submit_design_optimization"),
+    "诊断": ("diagnose_design",), "报告": ("export_formal_experiment_report", "report_bom"),
+}
+
+
+def enabled(value: str | None) -> bool:
+    flag = (value or "").strip().lower()
+    if flag not in ("", "0", "1", "false", "true"):
+        raise ValueError(f"{DISCOVERY_ENV} must be 0 or 1")
+    return flag in ("1", "true")
+
+
+class ToolWindow:
+    """Discovery changes visibility only. It never dispatches a tool."""
+
+    def __init__(self, allowed: Iterable[str], requested: bool):
+        self.allowed = frozenset(allowed)
+        self.active = requested and len(self.allowed) > PAGE_SIZE
+        self.visible = START if self.active else self.allowed
+
+    def search(self, query: str, offset: int = 0) -> dict:
+        if not self.active or len(query) > 100 or offset < 0:
+            raise ValueError("Use a query up to 100 characters and a non-negative offset.")
+        text = query.strip().casefold()
+        names = self.allowed - START
+        terms = re.findall(r"[a-z0-9]+", text)
+        ranked = dict.fromkeys([text] if text in names else [])
+        for hint, candidates in _HINTS.items():
+            if hint in text:
+                ranked.update(dict.fromkeys(name for name in candidates if name in names))
+        if terms or text in ("", "*"):
+            ranked.update(dict.fromkeys(name for name in sorted(names)
+                                        if all(term in name for term in terms)))
+        page = list(ranked)[offset:offset + PAGE_SIZE]
+        previous = self.visible
+        if page:
+            self.visible = START.union(page)
+        return {"tools": page, "total": len(ranked),
+                "next_offset": offset + len(page) if offset + len(page) < len(ranked) else None,
+                "changed": self.visible != previous}

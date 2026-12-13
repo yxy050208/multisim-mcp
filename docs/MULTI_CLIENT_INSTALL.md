@@ -2,6 +2,37 @@
 
 客户端负责启动本地 MCP 服务，模型负责理解任务。使用已有客户端的模型时，无需在 EDA-mcp 中再次填写模型密钥。服务不会自动修改客户端配置、授权工具或安装 EDA 软件。
 
+## 快速诊断客户端
+
+在运行 EDA-mcp 的 Python 环境执行。第一条自动查找 WorkBuddy 的用户配置，第二条适合核对尚未导入的本地片段。
+
+```powershell
+python -m multisim_mcp doctor --client workbuddy --lang zh --json
+python -m multisim_mcp doctor --client grok-ui --config ./eda-multisim.json --lang zh --json
+```
+
+- 自动路径覆盖 WorkBuddy、Cursor 桌面入口、Qwen Code、Claude Code、Codex 和 Windows Claude Desktop 的用户配置。项目级设置、Grok CLI 和 CC Switch 导出的 JSON 或 TOML 请用 `--config` 指定。多个服务时可加 `--name eda-multisim`。TOML 需要 Python 3.11+。当前检查不解析 DSH YAML，DSH 继续使用独立的兼容检查。
+- 只读检查最多 1 MiB 的文件，识别禁用项、非 stdio 启动方式、解释器或源码目录不匹配、错误平台、工具范围和部分敏感环境字段。只用当前 Python 和本项目的服务入口做独立握手，不执行文件中的命令，不导入其中的路径或密钥，不修改宿主配置。自定义启动器需单独验证。
+- `config` 表示静态检查结果。`local_mcp` 表示本地服务探测结果。探测只检查清单与按需刷新，不证明宿主已授权，也不验证 32 位 worker 和 EDA。后两项按实际证据判定，`host_call` 和 `eda` 保留为 `unverified`。检查成功返回 0，失败返回 1，参数冲突返回 2。原有 `doctor`、`doctor --strict` 和 `doctor --connect` 保持独立。
+- 如果宿主只读取到配置却没启动服务，先核对宿主的启用、信任和登录状态。不要靠接管桌面、重装 EDA 或反复启动仿真来排查。
+
+## 按需加载工具
+
+已有连接的默认清单保持不变。确认宿主能接收工具清单变更并重新调用 `tools/list` 后，可为该连接单独启用。
+
+```powershell
+python -m multisim_mcp config --client qwen --platform multisim --on-demand --output ./eda-small.json
+python -m multisim_mcp doctor --client qwen --config ./eda-small.json --lang zh --json
+```
+
+`install.py`、`tools/generate_agent_config.py`、`serve` 也支持 `--on-demand`。旧入口 `tools/install-agent.ps1` 使用 `-OnDemand`。已有连接可在服务环境中加入 `MULTISIM_MCP_ON_DEMAND=1`。宿主不能刷新时移除该变量或改为 `0`，重启该 MCP 连接即可。
+
+当平台与工具配置的交集大于 6 项时，初始仅列出 `runtime_status` 和 `discover_tools`。其余连接直接列出原有工具。每个 stdio 进程独立保存当前页。一次命中最多显示 6 项业务工具，原有平台和工具范围仍生效。
+
+1. 调用 `discover_tools`，传入 `{"query":"连接 截图 仿真"}`。支持中英文关键词和完整工具名。查询 `*` 后可用返回的 `next_offset` 作为下一次请求的 `offset`。
+2. 宿主刷新 `tools/list` 取得工具参数，仍按原工具名、参数和授权规则调用。搜索本身不执行工程操作。搜索命中会替换上一页，未命中会保留上一页。
+3. 如需从其他页面返回仿真页，可再次搜索。避免并行发送会互相替换的搜索。工具可见性只用于减少上下文，不替代授权。
+
 ## 分开选择客户端、模型和 EDA
 
 | 选择 | 负责什么 | 修改时保持不变的部分 |

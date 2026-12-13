@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from multisim_mcp.dsh_schema import normalize_dsh_tool_schema
@@ -227,7 +227,9 @@ from multisim_mcp.sweep_resources import (
     register_sweep,
     sweep_id_for_output_dir,
 )
+from multisim_mcp.tool_discovery import DISCOVERY_ENV, ToolWindow, enabled as discovery_enabled
 from multisim_mcp.tool_profiles import (
+    PROFILE_TOOL_NAMES,
     selected_tool_profile,
     tool_enabled,
     tool_profile_status,
@@ -255,6 +257,9 @@ def _call_finished(_future: Any) -> None:
 _TOOL_PROFILE = selected_tool_profile()
 _PLATFORM_ID = selected_platform()
 _PLATFORM = PLATFORM_PROFILES.get(_PLATFORM_ID)
+_ALLOWED = PROFILE_TOOL_NAMES[_TOOL_PROFILE]
+_WINDOW = ToolWindow(_ALLOWED & _PLATFORM.tools if _PLATFORM else _ALLOWED,
+                     discovery_enabled(os.getenv(DISCOVERY_ENV)))
 _DEFAULT_SPICE_BACKEND = _PLATFORM_ID if _PLATFORM and "run_spice_netlist" in _PLATFORM.tools else "multisim"
 
 
@@ -303,6 +308,24 @@ class MultisimMCPServer(MCPServer):
             return lambda function: function
         return super().prompt(*args, **kwargs)
 
+    async def run_stdio_async(self) -> None:
+        if not _WINDOW.active:
+            return await super().run_stdio_async()
+        # Legacy MCP needs listChanged explicitly advertised at initialization.
+        from mcp.server.lowlevel.server import NotificationOptions
+        from mcp.server.stdio import stdio_server
+
+        options = self._lowlevel_server.create_initialization_options(
+            notification_options=NotificationOptions(tools_changed=True))
+        async with stdio_server() as (reader, writer):
+            await self._lowlevel_server.run(reader, writer, options)
+
+    async def call_tool(self, name: str, arguments: dict[str, Any],
+                        context: Context | None = None) -> Any:
+        if _WINDOW.active and name not in _WINDOW.visible:
+            raise ToolError("Tool unavailable. Use discover_tools and refresh tools/list.")
+        return await super().call_tool(name, arguments, context)
+
     async def list_tools(self) -> list[Any]:
         """List tools with schemas normalized for the DSH registration subset."""
         tools = await super().list_tools()
@@ -310,7 +333,7 @@ class MultisimMCPServer(MCPServer):
             tool.model_copy(
                 update={"input_schema": normalize_dsh_tool_schema(tool.input_schema)}
             )
-            for tool in tools
+            for tool in tools if not _WINDOW.active or tool.name in _WINDOW.visible
         ]
 
     def tool(self, *decorator_args: Any, **decorator_kwargs: Any) -> Any:
@@ -358,7 +381,11 @@ mcp = MultisimMCPServer(
     connection_name(_PLATFORM_ID),
     title="EDA-mcp",
     version=__version__,
-    instructions=_PLATFORM.instructions if _PLATFORM else (
+    instructions=(
+        "Use discover_tools with a task or tool name, then refresh tools/list. "
+        "Each successful search replaces the previous page. Never take desktop control."
+        + (MULTISIM_GUIDANCE if _PLATFORM_ID in (None, "multisim") else "")
+    ) if _WINDOW.active else _PLATFORM.instructions if _PLATFORM else (
         "Design and review circuits across EDA platforms. Use compare_board_revisions for board, ERC and DRC review. "
         "Generate editable Multisim circuits, run validated experiments, and "
         "read completed experiment artifacts through multisim:// resources. "
@@ -394,6 +421,25 @@ mcp = MultisimMCPServer(
         + MULTISIM_GUIDANCE
     ),
 )
+if _WINDOW.active:
+    # A stdio process has one client. Register the async helper outside the COM queue.
+    @MCPServer.tool(mcp)
+    async def discover_tools(ctx: Context, query: str, offset: int = 0) -> dict:
+        """Load up to six tools. Search by name, keyword, 仿真, 截图 or * for all pages."""
+        from mcp_types.version import MODERN_PROTOCOL_VERSIONS
+
+        try:
+            result = _WINDOW.search(query, offset)
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
+        if result["changed"]:
+            if ctx.protocol_version in MODERN_PROTOCOL_VERSIONS:
+                await ctx.notify_tools_changed()
+            else:
+                await ctx.session.send_tool_list_changed()
+        return result
+
+
 _MULTISIM_WORKER = MultisimWorkerProcess()
 client = WorkerMultisimClient(_MULTISIM_WORKER)
 codec = WorkerMs14Codec(_MULTISIM_WORKER)
@@ -802,6 +848,9 @@ def runtime_status(
 ) -> dict:
     """Check local EDA runtime compatibility without starting Multisim."""
     profile = tool_profile_status(_TOOL_PROFILE)
+    if _WINDOW.active:
+        profile.update(on_demand=True, visible_count=len(_WINDOW.visible),
+                       visible_tools=sorted(_WINDOW.visible))
     if not _PLATFORM or _PLATFORM_ID == "multisim":
         profile["native_tools"] = {
             name: tool_enabled(name, _TOOL_PROFILE) and (not _PLATFORM or name in _PLATFORM.tools)

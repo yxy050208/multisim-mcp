@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent
 PACKAGE = ROOT / "mcp_server"
 sys.path.insert(0, str(PACKAGE))
 
-from multisim_mcp.connections import CLIENTS, add_model_options, client_extension, render_client_config
+from multisim_mcp.connections import CLIENTS, add_discovery_option, add_model_options, client_extension, render_client_config
 from multisim_mcp.platform_profiles import PLATFORM_PROFILES, connection_name, platform_environment
 
 
@@ -48,6 +48,7 @@ def main(argv: list[str] | None = None) -> int:
                         help=f"one or more of {', '.join(options)} (default: all, a single universal connection)")
     parser.add_argument("--client", type=str.lower, choices=CLIENTS, default="claude-desktop",
                         help="client configuration format (default: claude-desktop JSON)")
+    add_discovery_option(parser)
     add_model_options(parser)
     parser.add_argument("--output-dir", type=Path, help="directory for generated client snippets")
     parser.add_argument("--force", action="store_true", help="replace conflicting generated snippets")
@@ -70,7 +71,7 @@ def main(argv: list[str] | None = None) -> int:
             snippets[directory / f"{name}.{extension}"] = render_client_config(
                 args.client, server_name=name, python_executable=sys.executable,
                 tool_profile="full", platform=platform,
-                runtime_environment=runtime, model_provider=args.model_provider,
+                runtime_environment=runtime, on_demand=args.on_demand, model_provider=args.model_provider,
                 model_id=args.model_id, model_base_url=args.model_base_url,
                 worker_python=str(worker) if worker and platform in ("all", "multisim") else None,
             )
