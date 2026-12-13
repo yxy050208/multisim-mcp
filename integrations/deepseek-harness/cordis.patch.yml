@@ -12,6 +12,7 @@
           PYTHONUTF8: "1"
           PYTHONUNBUFFERED: "1"
           MULTISIM_MCP_TOOL_PROFILE: !!js process.env.MULTISIM_MCP_TOOL_PROFILE ?? "experiment"
+          MULTISIM_MCP_WORKER_PYTHON: !!js process.env.MULTISIM_MCP_WORKER_PYTHON ?? ""
           MULTISIM_MCP_TEMPLATE_DIR: !!js process.env.MULTISIM_MCP_TEMPLATE_DIR ?? ""
           MULTISIM_MCP_WORKDIR: !!js process.env.MULTISIM_MCP_WORKDIR ?? ""
           MULTISIM_MCP_ARTIFACT_EXPORT_DIR: !!js process.env.MULTISIM_MCP_ARTIFACT_EXPORT_DIR ?? ""

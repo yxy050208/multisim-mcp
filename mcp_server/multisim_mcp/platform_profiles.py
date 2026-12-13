@@ -12,10 +12,11 @@ from typing import Any
 PLATFORM_ENV = "MULTISIM_MCP_PLATFORM"
 MULTISIM_GUIDANCE = (
     " For a schematic image use get_circuit_image. For a transient on the current circuit "
-    "check tool availability and use enum_outputs and run_transient when exposed. "
+    "use run_transient directly. Omit output_name only for an unambiguous probe. "
+    "Prefer a compact result. Do not restart a timed-out simulation. "
     "On failure read the diagnostic and runtime_status yourself. File generation alone "
     "does not verify simulation. Report unavailable tools, preserve the user's circuit, "
-    "and do not switch to desktop control or a different solver without their consent."
+    "never take desktop control, and require consent to change solvers."
 )
 
 

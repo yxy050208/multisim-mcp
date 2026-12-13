@@ -338,7 +338,7 @@ _OPTIMIZATION_WORKFLOW = frozenset(
 PROFILE_TOOL_NAMES: Mapping[str, frozenset[str]] = {
     "core": _COMMON | _CIRCUIT_CORE | _BASIC_SIMULATION,
     "experiment": (
-        _COMMON | _CIRCUIT_CORE | _EXPERIMENT_WORKFLOW | _ARTIFACT_WORKFLOW
+        _COMMON | _CIRCUIT_CORE | _EXPERIMENT_WORKFLOW | _ARTIFACT_WORKFLOW | {"run_transient"}
     ),
     "optimization": (
         _COMMON

@@ -28,6 +28,7 @@ from .design_verification import validate_experiment_spec
 from .eda_core import CircuitDesign, DesignPatch, PatchOperation
 from .experiment_service import ExperimentApplicationService, ExperimentRequest
 from .job_engine import output_lease
+from .native_diagnostics import describe, error_diagnostic
 from .preferred_values import (
     generate_preferred_values,
     spice_value_key,
@@ -1202,6 +1203,18 @@ class DesignOptimizationService:
                     }
                     cancelled = True
                 except Exception as exc:  # one failed candidate must not hide later evidence
+                    info = error_diagnostic(exc)
+                    if info and info["reason"] in {
+                        "host_busy", "running", "worker_timeout", "worker_unavailable",
+                        "connection_failed", "unconfirmed", "wrong_architecture", "missing_pywin32",
+                    }:
+                        # Infrastructure failures say nothing about circuit feasibility.
+                        evaluation.update(status="interrupted", error={
+                            "type": type(exc).__name__, "message": describe(info),
+                        })
+                        state["updated_at"] = _utc_now()
+                        _atomic_json(root / OPTIMIZATION_STATE_NAME, state)
+                        raise RuntimeError(describe(info)) from exc
                     evaluation["status"] = "error"
                     evaluation["error"] = {
                         "type": type(exc).__name__,

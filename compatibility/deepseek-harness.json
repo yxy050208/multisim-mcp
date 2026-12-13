@@ -39,7 +39,7 @@
     "bundle_path": "integrations/deepseek-harness",
     "tool_profiles": {
       "core": 36,
-      "experiment": 97,
+      "experiment": 98,
       "optimization": 73,
       "full": 128
     },

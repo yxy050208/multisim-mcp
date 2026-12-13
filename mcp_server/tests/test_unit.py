@@ -53,12 +53,12 @@ class RowsToDictTest(unittest.TestCase):
 class CommandCancellationTest(unittest.TestCase):
     def test_checkpoint_cancellation_stops_simulation_before_return(self) -> None:
         class Circuit:
-            SimulationState = 1
+            SimulationState = 0
             LastErrorMessage = ""
             stop_calls = 0
 
             def DoCommandLine(self, _command: str, _log: str) -> None:
-                return None
+                self.SimulationState = 1
 
             def StopSimulation(self) -> None:
                 self.stop_calls += 1
@@ -97,6 +97,7 @@ class DispatchFallbackTest(unittest.TestCase):
             patch("multisim_mcp.multisim_client.require_compatible_runtime"),
             patch("multisim_mcp.multisim_client.win32_client", fake_client),
             patch.object(client, "_ensure_com"),
+            patch.object(client._session, "acquire"),
         ):
             result = client._ensure_app()
         self.assertIs(result, app)
@@ -116,6 +117,7 @@ class DispatchFallbackTest(unittest.TestCase):
             patch("multisim_mcp.multisim_client.require_compatible_runtime"),
             patch("multisim_mcp.multisim_client.win32_client", fake_client),
             patch.object(client, "_ensure_com"),
+            patch.object(client._session, "acquire"),
             self.assertRaisesRegex(
                 RuntimeError, "Generated-wrapper error: CLSIDToClassMap"
             ),

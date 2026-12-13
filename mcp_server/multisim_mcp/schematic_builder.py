@@ -2855,6 +2855,16 @@ def build_schematic(
                 f"{spec.refdes}: {spec.kind} uses a verified generic carrier symbol; "
                 f"{model_note}"
             )
+        if spec.kind == "CD4017" and any(
+            "eda4017_%p" in card.get("String", "")
+            for card in templates.clone("cd4017_element.xml").iter("CiaSpiceTmpltExprt")
+        ):
+            model_warnings.append(
+                f"{spec.refdes}: CD4017 uses a 5 V functional counter model. "
+                "Vendor timing, drive strength and supply current are unverified."
+            )
+        if spec.kind == "SWB":
+            model_warnings.append(f"{spec.refdes}: SWB is an ideal voltage-controlled switch without contact bounce")
         if spec.kind == "TIMER8":
             model_warnings.append(
                 f"{spec.refdes}: TIMER8 uses the user-local verified LM555CN native "

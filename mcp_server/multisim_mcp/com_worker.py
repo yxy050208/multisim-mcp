@@ -224,6 +224,9 @@ def run_worker(parent_pid: int = 0) -> int:
     ).start()
 
     diagnostics = runtime_diagnostics()
+    if os.name == "nt":
+        from .native_desktop import desktop_name
+        diagnostics["private_desktop"] = desktop_name().startswith("EDA_MCP_")
     _emit(
         protocol_output,
         emit_lock,

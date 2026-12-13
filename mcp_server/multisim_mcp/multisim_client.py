@@ -31,6 +31,7 @@ win32_client: Any = _win32_client
 from multisim_mcp import __version__
 from multisim_mcp.native_diagnostics import diagnostic, native_stage
 from multisim_mcp.native_image import export_image
+from multisim_mcp.native_session import NativeSession
 from multisim_mcp.native_temperature import temperature_capability
 from multisim_mcp.safety import NPX_DOWNLOAD_ENV, env_flag
 
@@ -83,72 +84,6 @@ def native_capability_flags(circuit_members: Iterable[str]) -> dict[str, Any]:
         "model_replacement": has("ReplaceComponent"),
         "analysis_api": has("DoACSweep") and has("DoDCOperatingPoint"),
     }
-
-
-def _com_cache_root() -> Optional[Path]:
-    """Where pywin32 keeps its generated makepy wrappers for this user."""
-    try:
-        from win32com import client as wc  # noqa: WPS433 (local import is fine)
-
-        return Path(wc.gencache.GetGeneratePath())
-    except Exception:
-        temp = os.environ.get("TEMP") or os.environ.get("TMP")
-        if not temp:
-            return None
-        return Path(temp) / "gen_py"
-
-
-def repair_com_cache() -> Optional[str]:
-    """Delete a broken pywin32 gen_py cache before it can break COM startup.
-
-    WHY THIS EXISTS
-    ---------------
-    pywin32 materialises COM type-library wrappers under
-    ``%TEMP%\\gen_py``.  When that cache is left half-written -- a crashed
-    Multisim, an interrupted makepy, an antivirus sweep -- the directory can
-    end up holding nothing but ``__init__.py``, or a stale ``*.py.<pid>.temp``
-    placeholder.  ``gencache.EnsureDispatch`` then dies while writing the
-    wrapper:
-
-        FileNotFoundError: ... gen_py\\3.11\\<CLSID>x0x1x0\\
-                           MultisimCircuit.py.48716.temp
-
-    which surfaces to the user as "Multisim cannot open the file" even though
-    the .ms14 itself is fine.  It is a cache, so wiping it is safe: pywin32
-    regenerates it on demand.
-
-    Returns a short human-readable note when a repair happened, else None.
-    """
-    root = _com_cache_root()
-    if root is None or not root.exists():
-        return None
-
-    broken: list[str] = []
-    # 1. leftovers from an interrupted generate
-    for temp_file in root.rglob("*.temp"):
-        broken.append(f"stale {temp_file.name}")
-        break
-    # 2. a version dir that has __init__.py but no generated module at all
-    if not broken:
-        for child in root.iterdir():
-            if not child.is_dir():
-                continue
-            if not (child / "__init__.py").exists():
-                continue
-            modules = [p for p in child.iterdir()
-                       if p.suffix == ".py" and p.name != "__init__.py"]
-            if not modules and not any(child.iterdir()):
-                broken.append(f"empty {child.name}")
-                break
-
-    if not broken:
-        return None
-
-    try:
-        shutil.rmtree(root)
-    except Exception as exc:  # pragma: no cover - best-effort housekeeping
-        return f"gen_py cache looked broken ({', '.join(broken)}) but could not be removed: {exc}"
-    return f"removed corrupt gen_py cache ({', '.join(broken)})"
 
 
 def runtime_diagnostics() -> dict:
@@ -220,6 +155,7 @@ def r8_array(values: Iterable[float]) -> Any:
 
 class MultisimClient:
     def __init__(self) -> None:
+        self._session = NativeSession()
         self._app: Any = None
         self._circuit: Any = None
         self._connected_by_client = False
@@ -235,10 +171,9 @@ class MultisimClient:
         require_compatible_runtime()
         self._ensure_com()
         if self._app is None:
-            # A half-written gen_py cache makes EnsureDispatch fail *while
-            # writing the wrapper* (FileNotFoundError on a *.py.<pid>.temp)
-            # and also poisons later calls. Sweep it before first use.
-            repair_com_cache()
+            self._session.acquire()
+            # Each supervised worker has a private cache. Never delete another
+            # program's pywin32 wrappers when recovering from a corrupt cache.
             try:
                 self._app = win32_client.gencache.EnsureDispatch(PROG_ID)
             except (AttributeError, FileNotFoundError, OSError) as cache_exc:
@@ -277,6 +212,8 @@ class MultisimClient:
                 return app
             except Exception:
                 self._circuit = None
+                if self._app is None:
+                    self._session.release()
                 raise
 
     @property
@@ -296,13 +233,14 @@ class MultisimClient:
                 raise
 
     def disconnect(self) -> dict:
-        if self._app is not None:
-            try:
+        try:
+            if self._app is not None:
                 self._app.Disconnect()
-            finally:
-                self._app = None
-                self._circuit = None
-                self._connected_by_client = False
+        finally:
+            self._app = None
+            self._circuit = None
+            self._connected_by_client = False
+            self._session.release()
         return {"connected": False}
 
     def close(self) -> None:
@@ -314,6 +252,7 @@ class MultisimClient:
             self._app = None
             self._circuit = None
             self._connected_by_client = False
+            self._session.release()
 
     def open_circuit(self, path: str) -> dict:
         self._circuit = None
@@ -475,6 +414,33 @@ class MultisimClient:
         result["output"] = output_name
         return result
 
+    def _resolve_probe(self, requested: str) -> str:
+        """Repair only unambiguous spelling differences. Never guess between channels."""
+        with native_stage("EnumOutputs"):
+            enum = getattr(self.circuit, "EnumOutputs", None)
+            if enum is None and requested:
+                return requested
+            available = enum(0) if enum else []
+            if not isinstance(available, (tuple, list)):
+                available = []
+            if requested and requested in available:
+                return requested
+            candidates = [s for s in available if isinstance(s, str) and s.strip()
+                          and (not requested or s.casefold() == requested.strip().casefold())]
+            if not requested:
+                probes = [s for s in candidates if "probe" in s.casefold()]
+                if probes:
+                    candidates = probes
+            if len(candidates) == 1:
+                return candidates[0]
+            with native_stage("EnumOutputs", "ambiguous" if candidates else "missing_output"):
+                raise ValueError("Choose an available output from enum_outputs")
+
+    def _require_idle(self) -> None:
+        with native_stage("RunSimulation", "running"):
+            if int(self.circuit.SimulationState) != 0:
+                raise RuntimeError("A simulation is already running")
+
     def _check_probes(self, names: list[str]) -> None:
         circuit = self.circuit
         with native_stage("EnumOutputs"):
@@ -553,7 +519,7 @@ class MultisimClient:
             try:
                 if int(self.circuit.SimulationState) != 0:
                     self.circuit.StopSimulation()
-                stop_succeeded = True
+                stop_succeeded = int(self.circuit.SimulationState) == 0
             except Exception:
                 pass
             result["diagnostic"] = diagnostic("OutputReady", "timeout")
@@ -586,18 +552,18 @@ class MultisimClient:
         if not all(math.isfinite(v) and v > 0 for v in (sample_rate, duration, timeout)):
             raise ValueError("sample_rate, duration and timeout must be finite and positive")
         if num_samples <= 0 or max_points <= 0:
-            raise ValueError("sample counts must be positive")
+            raise ValueError("采样点数必须为正。sample counts must be positive")
         circuit = self.circuit
-        self._check_probes([output_name])
-        with native_stage("StopSimulation"):
-            if int(circuit.SimulationState) != 0:
-                circuit.StopSimulation()
+        self._require_idle()
+        output_name = self._resolve_probe(output_name)
         self.clear_output_request(output_name)
         with native_stage("SetOutputRequest"):
             circuit.SetOutputRequest(output_name, 0, sample_rate, num_samples, bool(repeat_flag))
+        started = False
         try:
             with native_stage("RunSimulation"):
                 circuit.RunSimulation(duration, False)
+                started = True
             ready = self.wait_ready(output_name, timeout)
             result: dict[str, Any] = {"ready": ready, "state": None}
             if ready:
@@ -613,11 +579,18 @@ class MultisimClient:
                     result["last_error"] = clean_error(str(circuit.LastErrorMessage))
                 with suppress(Exception):
                     circuit.StopSimulation()
-                    result["stop_succeeded"] = True
+                    result["stop_succeeded"] = int(circuit.SimulationState) == 0
+                result["request_cleared"] = self.clear_output_request(output_name)["cleared"]
+                result["diagnostic"]["message_zh"] = (
+                    "仿真超时，已停止并清理本次请求，未自动重跑。"
+                    if result["stop_succeeded"] and result["request_cleared"]
+                    else "仿真超时，无法确认清理完成，未自动重跑。"
+                )
             return result
         except Exception:
-            with suppress(Exception):
-                circuit.StopSimulation()
+            if started:
+                with suppress(Exception):
+                    circuit.StopSimulation()
             self.clear_output_request(output_name)
             raise
 
@@ -633,10 +606,10 @@ class MultisimClient:
         if not 1 <= num_samples <= 100000 or not 1 <= max_points <= 100000:
             raise ValueError("sample limits must be between 1 and 100000")
         circuit = self.circuit
+        self._require_idle()
         self._check_probes(output_names)
-        if int(circuit.SimulationState) != 0:
-            circuit.StopSimulation()
         requested = []
+        started = False
         try:
             for name in output_names:
                 self.clear_output_request(name)
@@ -645,10 +618,11 @@ class MultisimClient:
                     circuit.SetOutputRequest(name, 0, sample_rate, num_samples, False)
             with native_stage("RunSimulation"):
                 circuit.RunSimulation(duration, False)
+                started = True
             return self._collect_analysis_outputs("tran", output_names, timeout, max_points)
         finally:
             with suppress(Exception):
-                if int(circuit.SimulationState) != 0:
+                if started and int(circuit.SimulationState) != 0:
                     circuit.StopSimulation()
             for name in requested:
                 self.clear_output_request(name)
@@ -659,6 +633,7 @@ class MultisimClient:
         if not output_names:
             raise ValueError("output_names must contain at least one output")
         circuit = self.circuit
+        self._require_idle()
         with native_stage("DoDCOperatingPoint"):
             circuit.DoDCOperatingPoint(bstr_array(output_names))
         return self._collect_analysis_outputs("dc", output_names, timeout, max_points)
@@ -676,6 +651,7 @@ class MultisimClient:
         if not output_names:
             raise ValueError("output_names must contain at least one output")
         circuit = self.circuit
+        self._require_idle()
         with native_stage("DoACSweep"):
             circuit.DoACSweep(
                 sweep_type,
@@ -698,6 +674,7 @@ class MultisimClient:
         if not output_names:
             raise ValueError("output_names must contain at least one output")
         circuit = self.circuit
+        self._require_idle()
         with native_stage("DoACSingleFrequency"):
             circuit.DoACSingleFrequency(frequency, bstr_array(output_names))
         return self._collect_analysis_outputs(
@@ -871,6 +848,7 @@ class MultisimClient:
         }
 
     def do_command_line(self, command_file: str, log_file: str) -> str:
+        self._require_idle()
         return str(self.circuit.DoCommandLine(
             os.path.abspath(command_file), os.path.abspath(log_file)
         ))
@@ -889,6 +867,7 @@ class MultisimClient:
         command_file = os.path.abspath(command_file)
         log_file = os.path.abspath(log_file)
         started_at = time.monotonic()
+        self._require_idle()
         self.circuit.DoCommandLine(command_file, log_file)
         state = int(self.circuit.SimulationState)
         deadline = time.monotonic() + timeout
@@ -1008,6 +987,7 @@ class Ms14Codec:
             encoding="utf-8",
             errors="replace",
             timeout=120,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if proc.returncode != 0:
             raise RuntimeError(proc.stderr or proc.stdout or "ewd failed")
@@ -1038,6 +1018,7 @@ class Ms14Codec:
             encoding="utf-8",
             errors="replace",
             timeout=120,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if proc.returncode != 0:
             raise RuntimeError(proc.stderr or proc.stdout or "ewe failed")

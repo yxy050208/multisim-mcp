@@ -114,3 +114,12 @@ it with `dsh plugin --profile web add multisim-mcp-dsh-plugin@1.3.2`, set
 `multisim-mcp` release, and restart the profile. Model credentials remain in
 Harness and are never forwarded to the MCP child process. Maintainer release
 instructions are in `docs/DEEPSEEK_HARNESS_NPM_RELEASE.md`.
+
+## 当前工程的后台仿真
+
+在默认 `experiment` 配置中，使用 `open_circuit` 成功绑定指定文件后，直接调用 `run_transient`。这里的当前工程只指本次 MCP 会话绑定的工程。Windows 后台进程在独立桌面启动，不切换用户桌面。工具不会接管用户已打开的窗口。若目标工程无法绑定，旧绑定会失效。
+
+- 探针唯一时可省略名称。多个候选时由代理调用 `enum_outputs` 核对通道。不会自动选第一条曲线。
+- 默认只返回时间范围、点数、所返采样点的极值和末值。用 `compact=false` 可取得数据行，仍受 `max_points` 限制。降采样后的极值不能用于确认窄脉冲峰值。
+- 本配置只允许单次仿真，等待上限 80 秒。普通超时会尝试停止本次运行并撤销请求。检查 `stop_succeeded` 和 `request_cleared`。后台进程超时意味着结果未知，下一次调用会重新启动进程，须重新绑定工程。禁止自动重放。
+- 若提示其他会话正在使用 Multisim，保留原工程与任务。可继续离线生成或检查文件。截图只使用工程导出，禁止模拟键鼠、切换窗口和抓取桌面。

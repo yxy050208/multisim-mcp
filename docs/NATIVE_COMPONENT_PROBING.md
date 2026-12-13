@@ -3,6 +3,23 @@
 本页记录课程设计从行为级参考走向原生 Multisim 器件时的安全边界。数据库路径只是
 本机 Multisim 14.3 的候选元数据，不包含、也不授权重新发布 NI 或第三方模型。
 
+## 本机扩展模板
+
+新建本机包时自动尝试四个系列。旧的第二版清单支持离线补齐，运行时无需打开 Multisim。维护者在已配置 Python 与编解码器的源码目录中使用以下命令。不要将生成的 XML、工程、模型正文或本机清单加入 Git。
+
+```powershell
+python tools/bootstrap_local_component_pack.py --repair-extensions --output "$env:MULTISIM_MCP_TEMPLATE_DIR"
+```
+
+| 系列 | 来源与核验范围 |
+| --- | --- |
+| DFF8 | 从已授权的 QuizShowVariants 样例提取 7474N 的 A 单元。核对 D、低有效预置和清零、时钟、两输出及电源。原生报告可能省略该单元，需解码保存后的工程逐项核对。命令模型只对明确的 GND/0 与 VCC 使用隐式电源。 |
+| TIMER8 | 从带有本机来源记录和 SHA-256 的 LM555CN 模板包导入。优先检查 `MULTISIM_MCP_LICENSED_PACK`，再检查指定模板目录和本机课程包。仅对已识别的旧宏恢复换行。 |
+| SWB | 复用本机四端载体，按主端正、主端负、控制正、控制负绑定。采用理想电压控制开关，未模拟触点抖动。 |
+| CD4017 | 采用 5 V 功能模型。网表顺序为 CP0、INH、MR、VDD、VSS、Q0 至 Q9、CO。报告中的 R1A 至 R8A、R8B 至 R1B 按此顺序映射。未验证厂商传播延迟、驱动或功耗。 |
+
+缺少授权材料时只报告缺项。已有完整系列保持原样，与已有部分文件冲突时跳过该系列。清单的 `extensions` 记录本次生成的型号、哈希或不可用原因。模板齐备、能重开、节点正确和波形验证是不同的检查。
+
 ## 三脚电位器
 
 在已配置好本机 Multisim、解码工具和 Python 的环境中，`tools/bootstrap_local_component_pack.py` 会从 NI 自带的 `Getting Started/Getting Started 1.ms14` 提取 R3 的 POTENTIOMETER 元件、符号和三个端口。已有模板包可增量补齐。在仓库根目录用 PowerShell 运行以下命令。

@@ -242,6 +242,16 @@ _WORKER_EXECUTOR = ThreadPoolExecutor(
     max_workers=1,
     thread_name_prefix="multisim-worker",
 )
+_SUBMISSION_LOCK = threading.RLock()
+_PENDING_CALLS = 0
+
+
+def _call_finished(_future: Any) -> None:
+    global _PENDING_CALLS
+    with _SUBMISSION_LOCK:
+        _PENDING_CALLS -= 1
+
+
 _TOOL_PROFILE = selected_tool_profile()
 _PLATFORM_ID = selected_platform()
 _PLATFORM = PLATFORM_PROFILES.get(_PLATFORM_ID)
@@ -327,7 +337,15 @@ class MultisimMCPServer(MCPServer):
                     args,
                     kwargs,
                 )
-                return await loop.run_in_executor(_WORKER_EXECUTOR, invoke)
+                global _PENDING_CALLS
+                with _SUBMISSION_LOCK:
+                    if name == "run_transient" and _PENDING_CALLS:
+                        raise ToolError("后台任务忙，未提交仿真。Worker busy. Simulation not queued.")
+                    pending = _WORKER_EXECUTOR.submit(invoke)
+                    _PENDING_CALLS += 1
+                    # A cancelled client must not unlock an active COM operation.
+                    pending.add_done_callback(_call_finished)
+                return await asyncio.wrap_future(pending, loop=loop)
 
             register(serialized)
             # Direct imports and unit tests retain the original synchronous API.
@@ -1645,24 +1663,39 @@ def get_output_data(output_name: str, max_points: int = 2000) -> dict:
 
 @mcp.tool()
 def run_transient(
-    output_name: str,
+    output_name: str = "",
     sample_rate: float = 1_000_000.0,
     num_samples: int = 1_000,
     duration: float = 0.001,
     repeat_flag: bool = False,
     timeout: float = 30.0,
     max_points: int = 2000,
+    compact: bool | None = None,
 ) -> dict:
-    """Run a transient simulation and return downsampled time/real data."""
-    return client.run_transient(
-        output_name,
-        sample_rate,
-        num_samples,
-        duration,
-        repeat_flag,
-        timeout,
-        max_points,
+    """Simulate the bound circuit once. Auto-select a unique probe. Use compact=false for rows."""
+    experiment = _TOOL_PROFILE == "experiment"
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("仿真超时必须是正有限数。Invalid timeout.")
+    if experiment and repeat_flag:
+        raise ValueError("实验配置仅运行一次，禁止后台重复触发。")
+    summary = experiment if compact is None else compact
+    result = client.run_transient(
+        output_name, sample_rate, num_samples, duration, repeat_flag,
+        min(timeout, 80.0) if experiment else timeout, max_points,
     )
+    if not summary:
+        return result
+    if not result.get("ready"):
+        return {key: result[key] for key in (
+            "ready", "state", "timed_out", "stop_succeeded", "request_cleared", "diagnostic"
+        ) if key in result}
+    axis, values = result["rows"][:2]
+    return {
+        "ready": True, "state": result.get("state"), "output": result["output"],
+        "n_points": result.get("n_points", len(values)), "sampled_points": len(values),
+        "time_s": [axis[0], axis[-1]],
+        "sampled_min": min(values), "sampled_max": max(values), "last": values[-1],
+    }
 
 
 @mcp.tool()
@@ -2154,7 +2187,10 @@ def _run_spice_netlist_impl(
     overwrite: bool = False,
     cancel_requested: Callable[[], bool] | None = None,
     heartbeat: Callable[[], None] | None = None,
+    *,
+    experiment_worker: MultisimWorkerProcess | None = None,
 ) -> dict:
+    session = client if experiment_worker is None else WorkerMultisimClient(experiment_worker)
     if not netlist.strip():
         raise ValueError("netlist must not be empty")
     if len(netlist.encode("utf-8")) > 2_000_000:
@@ -2200,7 +2236,7 @@ def _run_spice_netlist_impl(
         fh.write("\n".join(kept) + "\n")
 
     try:
-        client.circuit
+        session.circuit
     except RuntimeError as exc:
         if str(exc) != "No circuit is open":
             raise
@@ -2208,8 +2244,8 @@ def _run_spice_netlist_impl(
         # command file immediately sources the authoritative SPICE netlist.
         # A blank document is therefore required for standalone simulations
         # and sweep workers that did not first build/open a schematic.
-        client.new_circuit()
-    result = client.run_command_file(
+        session.new_circuit()
+    result = session.run_command_file(
         command_path,
         log_path,
         timeout,
@@ -2402,7 +2438,11 @@ def _create_schematic_impl(
     require_layout_pass: bool = False,
     component_orientations: dict[str, str] | None = None,
     critical_nets: list[str] | None = None,
+    *,
+    experiment_worker: MultisimWorkerProcess | None = None,
 ) -> dict:
+    session = client if experiment_worker is None else WorkerMultisimClient(experiment_worker)
+    encoder = codec if experiment_worker is None else WorkerMs14Codec(experiment_worker)
     validate_spice_netlist(netlist)
     parsed = parse_netlist(netlist)
     if parsed.unsupported:
@@ -2473,7 +2513,7 @@ def _create_schematic_impl(
                 "finding_count": finding_count,
             },
         }
-    encode_result = codec.encode(str(xml_path), str(output_path))
+    encode_result = encoder.encode(str(xml_path), str(output_path))
     result: dict = {
         "success": True,
         "maturity": "experimental",
@@ -2497,11 +2537,11 @@ def _create_schematic_impl(
         return result
 
     if open_after_build or image_path:
-        result["open"] = client.open_circuit(str(output_path))
+        result["open"] = session.open_circuit(str(output_path))
         result["verification"] = {
-            "components": client.enum_components(0),
-            "inputs": client.enum_inputs(0),
-            "outputs": client.enum_outputs(0),
+            "components": session.enum_components(0),
+            "inputs": session.enum_inputs(0),
+            "outputs": session.enum_outputs(0),
         }
         verification_path = Path(str(output_path) + ".verification.netlist")
         # ReportNetlist is not usable on every supported Multisim build: 14.0
@@ -2512,7 +2552,7 @@ def _create_schematic_impl(
         # whole experiment pipeline.
         netlist_export_error: str | None = None
         try:
-            client.report_netlist(str(verification_path), False, 0)
+            session.report_netlist(str(verification_path), False, 0)
             exported = (
                 verification_path.read_text(encoding="utf-8", errors="replace")
                 if verification_path.is_file()
@@ -2748,7 +2788,7 @@ def _create_schematic_impl(
     if image_path:
         assert image is not None
         image.parent.mkdir(parents=True, exist_ok=True)
-        client.get_circuit_image(str(image), 0)
+        session.get_circuit_image(str(image), 0)
         result["image"] = str(image)
     return result
 
@@ -3555,6 +3595,7 @@ def _run_circuit_experiment_transaction(
     approval_provenance: Mapping[str, Any] | None = None,
 ) -> ExperimentResult | VerifiedExperimentResult:
     """Assemble the selected local EDA dependencies for the experiment pipeline."""
+    worker = None
     backend_id = selected_experiment_backend()
     if backend_id == "ngspice":
         pipeline = MultisimExperimentPipeline(
@@ -3571,27 +3612,34 @@ def _run_circuit_experiment_transaction(
             editable_schematic=False,
         )
     else:
+        # Keep a transaction's binding private and release its lease on every exit.
+        # A later durable job must never inherit a foreground design or a stale lock.
+        worker = MultisimWorkerProcess()
         pipeline = MultisimExperimentPipeline(
-            _create_schematic_impl,
-            _run_spice_netlist_impl,
+            functools.partial(_create_schematic_impl, experiment_worker=worker),
+            functools.partial(_run_spice_netlist_impl, experiment_worker=worker),
         )
-    result = pipeline.run(
-        netlist=netlist,
-        commands=commands,
-        output_dir=output_dir,
-        title=title,
-        timeout=timeout,
-        max_points=max_points,
-        overwrite=overwrite,
-        checkpoint=checkpoint,
-        cancel_requested=cancel_requested,
-        owner=owner,
-        requirements=requirements,
-        theoretical_values=theoretical_values,
-        model_references=model_references,
-        declared_dialect=declared_dialect,
-        approval_provenance=approval_provenance,
-    )
+    try:
+        result = pipeline.run(
+            netlist=netlist,
+            commands=commands,
+            output_dir=output_dir,
+            title=title,
+            timeout=timeout,
+            max_points=max_points,
+            overwrite=overwrite,
+            checkpoint=checkpoint,
+            cancel_requested=cancel_requested,
+            owner=owner,
+            requirements=requirements,
+            theoretical_values=theoretical_values,
+            model_references=model_references,
+            declared_dialect=declared_dialect,
+            approval_provenance=approval_provenance,
+        )
+    finally:
+        if worker is not None:
+            worker.close()
     return result  # type: ignore[return-value]
 
 
