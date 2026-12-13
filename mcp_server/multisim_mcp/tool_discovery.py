@@ -12,6 +12,8 @@ _HINTS = {
     "截图导出": ("get_circuit_image",), "screenshot": ("get_circuit_image",),
     "连接": ("connect", "open_circuit", "circuit_info", "disconnect"),
     "打开": ("open_circuit",), "保存": ("save_circuit",),
+    "增益": ("run_ac_single_frequency",), "gain": ("run_ac_single_frequency",),
+    "工程验收": ("run_ac_single_frequency",),
     "工程验证": ("run_transient",), "verify circuit": ("run_transient",),
     "仿真": ("run_transient", "run_spice_netlist", "run_circuit_experiment",
            "run_dc_operating_point", "run_ac_sweep", "enum_outputs"),

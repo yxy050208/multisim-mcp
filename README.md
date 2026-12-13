@@ -217,6 +217,9 @@ cd mcp_server
 `get_circuit_image` 导出原理图，`snapshot_open_circuit` 导出网表快照。若当前客户端未提供 `run_transient`，
 应明确告知无法直接运行当前电路的瞬态仿真。需要反馈时，只分享核对过的 `support_summary` 和错误阶段，完整状态可能包含本机路径。
 
+当前开发版还支持[交流增益验收与改版](docs/MULTI_CLIENT_INSTALL.md#交流增益验收与改版)。
+提供输入、输出电压探针、目标频率、增益和误差后，`run_ac_single_frequency` 可在工程副本上试改一个 R、L 或 C，保存并重开复验。原工程保持不变。
+
 当前开发版支持[一次调用完成工程复核](docs/MULTI_CLIENT_INSTALL.md#一次调用复核-multisim-工程)。给 `run_transient` 传入
 `project_path` 或 `netlist` 与 `probe_net`，并指定一个新的 `output_dir`。任务在隔离会话中导出原理图、
 采集完整瞬态波形并返回摘要。省略这些新增参数时仍使用原来绑定的工程。

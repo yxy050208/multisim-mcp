@@ -12,7 +12,9 @@ from typing import Any
 
 PLATFORM_ENV = "MULTISIM_MCP_PLATFORM"
 MULTISIM_GUIDANCE = (
-    " For an isolated .ms14 copy or netlist + probe_net, use run_transient with a new output_dir "
+    " For AC gain acceptance use run_ac_single_frequency on a private project copy with "
+    "[input, output] voltage probes, target_gain (V/V), frequency (Hz) and tolerance_pct. "
+    "For an isolated .ms14 copy or netlist + probe_net, use run_transient with a new output_dir "
     "for PNG, waveform and metrics. For a schematic image use get_circuit_image. "
     "For a transient on the current circuit "
     "use run_transient directly. Omit output_name only for an unambiguous probe. "

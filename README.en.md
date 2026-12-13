@@ -187,6 +187,12 @@ If `run_transient` is unavailable in the current profile, the client should repo
 before starting a different experiment. Share only a reviewed `support_summary` and failure
 stage. Full diagnostics can contain local paths.
 
+The development build supports [AC gain acceptance and retesting](docs/MULTI_CLIENT_INSTALL.md#交流增益验收与改版).
+Call `run_ac_single_frequency` with `project_path`, a new `output_dir`, two voltage probes in
+`output_names` (input first), `frequency` in Hz, `target_gain` in V/V and `tolerance_pct`.
+The worker tests single R/L/C changes on a private copy and reopens the best improvement.
+A saved candidate can still fail the target. Check `verdict` before using it.
+
 The development build supports [single-call project verification](docs/MULTI_CLIENT_INSTALL.md#一次调用复核-multisim-工程).
 Pass `project_path` or both `netlist` and `probe_net` to `run_transient` with a new `output_dir`.
 A private worker exports a schematic, captures the full transient and returns summary metrics.

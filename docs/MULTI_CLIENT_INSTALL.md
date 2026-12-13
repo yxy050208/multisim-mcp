@@ -16,6 +16,32 @@ python -m multisim_mcp doctor --client grok-ui --config ./eda-multisim.json --la
 - `config` 表示静态检查结果。`local_mcp` 表示本地服务探测结果。探测只检查清单与按需刷新，不证明宿主已授权，也不验证 32 位 worker 和 EDA。后两项按实际证据判定，`host_call` 和 `eda` 保留为 `unverified`。检查成功返回 0，失败返回 1，参数冲突返回 2。原有 `doctor`、`doctor --strict` 和 `doctor --connect` 保持独立。
 - 如果宿主只读取到配置却没启动服务，先核对宿主的启用、信任和登录状态。不要靠接管桌面、重装 EDA 或反复启动仿真来排查。
 
+## 交流增益验收与改版
+
+在当前开发版的 `full` 或 `core` 连接中使用 `run_ac_single_frequency`。按需模式可搜索“增益”。任务在独立会话中处理已保存的、带电压探针和 AC 激励的单文件 Multisim 工程。可以向客户端提出以下要求。
+
+> 在这份低通电路的副本上，检查 1 kHz 下电压增益能否达到 0.80 V/V，允许相对误差 1%。若不通过，试改一个无源元件，保存后重开复验，并给我原值、改值和误差。
+
+下例使用[首次验证的双探针 RC 工程](../examples/first-use/README.md)。工程路径和探针名称要与实际工程一致。每次使用尚不存在的输出目录。
+
+```json
+{
+  "project_path": "D:/EDA/rc-1khz.ms14",
+  "output_dir": "D:/EDA/results/gain-01",
+  "output_names": ["V(OutProbe)", "V(OutProbe1)"],
+  "frequency": 1000,
+  "target_gain": 0.8,
+  "tolerance_pct": 1
+}
+```
+
+- `output_names` 必须按输入、输出顺序提供两个不同的电压通道。取同一次 AC 分析的复数相量，增益为 `|Vout / Vin|`，相对误差为 `100 × |增益 − 目标| / 目标`。误差等于限值也通过。目标用正数 V/V 表示，频率用 Hz 表示。不要用 dB 值直接代替线性增益。
+- 已达标时立即结束。未达标时默认对最多 4 个可调 R、L、C 位号逐个试验，取原值 50% 到 150% 间的 E24 标称值，试验下一个元件前恢复前一个。超过 4 个时请指定 `adjust_component`。如只允许换 R1，可追加 `"adjust_component": "R1", "candidate_values": [1200, 1300, 1500]`。清单只接受 1 至 16 个正数，单位为 Ω、H 或 F。
+- 只有相对误差减小才保存候选。系统用新的 worker 重开副本，比较导出的引脚连接、无源元件值、同频双通道幅值与相位。不会把修改写回原工程。工程依赖的外部模型需要在本机可用。不触发桌面操作，超时不重跑。
+- `verdict=pass` 表示原件副本已达标，或改版重开后达标。`fail` 表示未达标，也可能包含已改善但仍不合格的 `candidate.ms14`。`unverified` 表示缺探针、无有效输入、超时、读回不一致等，不能当作电路不合格。检查 `stage`、`reason` 和 `message`。
+- `responsive_parts` 表示单独试改时增益有变化的元件，`passing_parts_in_trials` 是曾使样本达标的位号。它们能提示调节方向，无法单独证明唯一故障原因。只有 `change` 对应的改版独立重开复验。完整数据见本地 `evidence.json`。默认不把全部候选读进对话。
+- 本项核验单一频率的交流小信号增益，不推断截止频率、全频段稳定性、饱和、元件容差、功耗或实板表现。未传工程验收参数时，仍按原接口对已绑定工程执行单频分析。
+
 ## 一次调用复核 Multisim 工程
 
 当前开发版扩展了 `run_transient`，保留原有工具名和调用方式。可以直接向客户端提出任务。

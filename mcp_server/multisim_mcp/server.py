@@ -362,7 +362,10 @@ class MultisimMCPServer(MCPServer):
                 )
                 global _PENDING_CALLS
                 with _SUBMISSION_LOCK:
-                    if name == "run_transient" and _PENDING_CALLS:
+                    gain_task = name == "run_ac_single_frequency" and (
+                        len(args) > 4 or kwargs.get("project_path") is not None
+                    )
+                    if _PENDING_CALLS and (name == "run_transient" or gain_task):
                         raise ToolError("后台任务忙，未提交仿真。Worker busy. Simulation not queued.")
                     pending = _WORKER_EXECUTOR.submit(invoke)
                     _PENDING_CALLS += 1
@@ -1802,8 +1805,32 @@ def run_ac_single_frequency(
     frequency: float = 1000.0,
     timeout: float = 30.0,
     max_points: int = 200,
+    project_path: str | None = None,
+    output_dir: str | None = None,
+    target_gain: float | None = None,
+    tolerance_pct: float | None = None,
+    adjust_component: str | None = None,
+    candidate_values: list[float] | None = None,
 ) -> dict:
-    """Run AC analysis at a single frequency."""
+    """Run AC at frequency (Hz). With project_path, new output_dir, target_gain (V/V)
+    and tolerance_pct, use [Vin,Vout] probes to test, tune one R/L/C on a copy and reopen.
+    Optional adjust_component and candidate_values (SI) constrain the search.
+    """
+    if any(v is not None for v in (project_path, output_dir, target_gain, tolerance_pct,
+                                   adjust_component, candidate_values)):
+        from .gain_acceptance import GainGoal
+        from .native_gain_task import accept_gain
+
+        required = {"run_ac_single_frequency", "open_circuit", "save_circuit", "get_rlc_value",
+                    "set_rlc_value", "connect", "circuit_info", "enum_outputs", "enum_components",
+                    "report_netlist"}
+        if not required.issubset(_WINDOW.allowed):
+            raise ValueError("增益验收需要完整工程读写与分析工具，请选择 core 或 full。")
+        if len(output_names) != 2 or target_gain is None or tolerance_pct is None:
+            raise ValueError("请按 [输入, 输出] 指定电压探针、target_gain 和 tolerance_pct。")
+        goal = GainGoal(frequency, target_gain, tolerance_pct, *output_names)
+        return accept_gain(project_path=project_path, output_dir=output_dir, goal=goal,
+                           timeout=timeout, adjust_component=adjust_component, candidate_values=candidate_values)
     return client.run_ac_single_frequency(output_names, frequency, timeout, max_points)
 
 
