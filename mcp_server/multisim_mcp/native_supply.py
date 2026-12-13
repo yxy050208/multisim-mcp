@@ -98,7 +98,8 @@ def read_supplies(client, path, probes, expected, timeout):
         if (block.get("output") != name or block.get("timed_out") or block.get("ready") is False
                 or block.get("n_points") != 1 or block.get("sampled_points") != 1
                 or len(rows) != 2 or any(len(row) != 1 or not _finite(row[0]) for row in rows)
-                or rows[0][0] != 0 or not math.isclose(rows[1][0], expected[ref], rel_tol=1e-6)):
+                or rows[0][0] != 0 or (expected is not None and
+                                        not math.isclose(rows[1][0], expected[ref], rel_tol=1e-6))):
             raise GainEvidenceError("supply_mismatch", "供电工作点与请求不符，未计入验收。", component=ref)
         actual[ref] = rows[1][0]
     return actual

@@ -187,6 +187,11 @@ If `run_transient` is unavailable in the current profile, the client should repo
 before starting a different experiment. Share only a reviewed `support_summary` and failure
 stage. Full diagnostics can contain local paths.
 
+For [large-signal checks](docs/MULTI_CLIENT_INSTALL.md#大信号和负载验证), the development build
+accepts a [bounded sine and pulse test](examples/ac-feedback/large-signal.json) in
+`run_transient`. It checks a private copy of a dual-supply amplifier, compares loads,
+detects flat peaks and measures both step directions. Four-channel CSVs stay local.
+
 The development build also accepts optional [corner scenarios](docs/MULTI_CLIENT_INSTALL.md#元件容差温漂和供电工况复验)
 in `run_ac_sweep`. Test tolerance endpoints, passive linear temperature drift and
 DC supplies with measured rail voltages. The verdict covers the listed cases only.

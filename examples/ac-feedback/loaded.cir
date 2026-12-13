@@ -1,0 +1,9 @@
+* amp
+VCC vcc 0 DC 15
+VSS vss 0 DC -15
+V1 in 0 DC 0 AC 1 SIN(0 .1 1000)
+XU1 in fb vcc vss out LM324AJ
+R1 out fb 20k
+R2 fb 0 10k
+R3 out 0 10k
+.end

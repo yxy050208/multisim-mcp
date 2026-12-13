@@ -1,0 +1,45 @@
+{
+  "project_path": "D:/EDA/loaded.ms14",
+  "output_dir": "D:/EDA/results/drive-01",
+  "large_signal": {
+    "source": "V1",
+    "probes": [
+      "V(OutProbe)",
+      "V(OutProbe1)",
+      "V(OutProbe2)",
+      "V(OutProbe3)"
+    ],
+    "gain": 3,
+    "frequency_hz": 1000,
+    "amplitudes_vpk": [
+      1,
+      3,
+      3.5,
+      4,
+      4.5,
+      5
+    ],
+    "required_vpk": 4,
+    "step_peak_v": 1,
+    "refine": 1,
+    "load": "R3",
+    "loads_ohm": [
+      10000,
+      470
+    ],
+    "supplies": {
+      "VCC": {
+        "probe": "V(OutProbe2)",
+        "values_v": [
+          12
+        ]
+      },
+      "VSS": {
+        "probe": "V(OutProbe3)",
+        "values_v": [
+          -12
+        ]
+      }
+    }
+  }
+}

@@ -1728,10 +1728,31 @@ def run_transient(
     netlist: str | None = None,
     probe_net: str | None = None,
     output_dir: str | None = None,
+    large_signal: dict | None = None,
 ) -> dict:
     """Simulate the bound circuit once. Or verify a project_path copy or netlist + probe_net
     in a new output_dir with isolated PNG, transient, CSV and metrics. compact=false returns rows.
+    With project_path + output_dir, large_signal tests sine limits and bipolar steps on a copy:
+    {"source":"V1","probes":["V(in)","V(out)","V(plus)","V(minus)"],"gain":3,"frequency_hz":1000,
+    "amplitudes_vpk":[1,4,5],"required_vpk":4,"step_peak_v":1,"refine":2}. Optional load + loads_ohm.
     """
+    if large_signal is not None:
+        from .native_large_signal import characterize
+
+        required = {"run_transient", "connect", "open_circuit", "circuit_info", "enum_inputs",
+                    "enum_outputs", "enum_components", "report_netlist", "get_rlc_value",
+                    "run_dc_operating_point", "set_output_request", "get_output_data"}
+        # Only built-in, bounded stimuli on private copies. No client-supplied raw arrays.
+        if large_signal.get("load") is not None:
+            required.add("set_rlc_value")
+        if not required.issubset(_WINDOW.allowed):
+            raise ValueError("大信号验收需要完整的原生仿真权限，请选择 core 或 full。")
+        if (repeat_flag or netlist is not None or probe_net is not None or output_name
+                or compact is False or (sample_rate, num_samples, duration, max_points) !=
+                (1_000_000.0, 1_000, 0.001, 2000)):
+            raise ValueError("大信号任务由 large_signal 管理激励和采样，请勿混用普通瞬态参数。")
+        return characterize(project_path=project_path, output_dir=output_dir,
+                            options=large_signal, timeout=timeout)
     if any(item is not None for item in (project_path, netlist, probe_net, output_dir)):
         from .circuit_task import run_task
 

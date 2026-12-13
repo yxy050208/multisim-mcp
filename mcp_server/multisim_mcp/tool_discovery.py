@@ -20,6 +20,8 @@ _HINTS = {
     "仿真": ("run_transient", "run_spice_netlist", "run_circuit_experiment",
            "run_dc_operating_point", "run_ac_sweep", "enum_outputs"),
     "simulate": ("run_transient", "run_spice_netlist", "run_circuit_experiment"),
+    **{term: ("run_transient",) for term in ("大信号", "削顶", "压摆", "阶跃", "建立时间",
+                                            "slew", "clipping", "large signal")},
     "瞬态": ("run_transient", "enum_outputs"), "波形": ("run_transient", "get_output_data"),
     "元件": ("schematic_component_catalog", "component_adapter_catalog", "lookup_component_mapping"),
     "原理图": ("create_schematic_from_netlist", "export_kicad_schematic"),
