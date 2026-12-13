@@ -16,6 +16,48 @@ python -m multisim_mcp doctor --client grok-ui --config ./eda-multisim.json --la
 - `config` 表示静态检查结果。`local_mcp` 表示本地服务探测结果。探测只检查清单与按需刷新，不证明宿主已授权，也不验证 32 位 worker 和 EDA。后两项按实际证据判定，`host_call` 和 `eda` 保留为 `unverified`。检查成功返回 0，失败返回 1，参数冲突返回 2。原有 `doctor`、`doctor --strict` 和 `doctor --connect` 保持独立。
 - 如果宿主只读取到配置却没启动服务，先核对宿主的启用、信任和登录状态。不要靠接管桌面、重装 EDA 或反复启动仿真来排查。
 
+## 一次调用复核 Multisim 工程
+
+当前开发版扩展了 `run_transient`，保留原有工具名和调用方式。可以直接向客户端提出任务。
+
+> 在一个新目录里复核这份 RC 电路，保留源文件，导出原理图，测量输出端 6 ms 内的峰峰值和有效值。只给我摘要和文件位置。
+
+以下为客户端传给同一个工具的两种参数。使用按需清单时，可先搜索“工程验证”。普通模式只需一次工具调用。
+
+**复核已保存的工程。** 本例对应[首次验证](../examples/first-use/README.md)保存的双探针工程。提供本机实际路径和输出名称，只有探针唯一时才省略 `output_name`。
+
+```json
+{
+  "project_path": "D:/EDA/rc-1khz.ms14",
+  "output_dir": "D:/EDA/results/rc-copy-01",
+  "output_name": "V(OutProbe1)",
+  "duration": 0.006,
+  "sample_rate": 1000000,
+  "num_samples": 6000,
+  "max_points": 10000
+}
+```
+
+**从网表绘制并复核。** 本例使用[1 kHz RC 输入](../examples/first-use/rc-1khz.cir)。需要本机模板包、编解码器和原生自动化。探针放置仍属实验能力。任务检查布局、重开后的元件和网络、引脚连接及指定探针，证据不足时停止。不要同时传入 `output_name`。精简的 `core` 配置没有原理图生成工具，请在 `experiment` 或 `full` 中使用网表模式。
+
+```json
+{
+  "netlist": "* 1 kHz unloaded RC low-pass, peak amplitudes in volts\nV1 in 0 DC 0 AC 1 SIN(0 1 1000)\nR1 in out 1.6k\nC1 out 0 100n\n.end\n",
+  "probe_net": "out",
+  "output_dir": "D:/EDA/results/rc-new-01",
+  "duration": 0.006,
+  "sample_rate": 1000000,
+  "num_samples": 6000,
+  "max_points": 10000
+}
+```
+
+- 隔离任务要求 `output_dir` 尚不存在。工程模式只复制单个 `.ms14`，不复制相对引用的模型库或其他依赖。需自行提供完整的模型环境。原生宿主忙时不会接管其他工程。若要仿真已经绑定的当前工程，沿用不含这四个新参数的调用。
+- 成功时目录内包含 `circuit.ms14`、`schematic.png`、`waveform.csv` 和 `summary.json`。网表模式另存布局和拓扑检查证据。默认不返回原始采样行，需要时显式传 `compact=false`。
+- 仅接受时间轴严格递增、覆盖请求时长、未抽稀且数值有限的波形。若返回 `required_points`，说明本次点数超出指定上限，不能把抽样摘要当作完整波形。新任务的 `max_points` 最大 100000，`timeout` 最大 80 秒，禁止循环触发。
+- 峰峰值取原生采样的最大值减最小值。有效值按相邻采样点之间的线性插值积分，适用于非均匀时间步。两者覆盖整个仿真窗口，包含启动瞬态。任务成功说明取得了完整结果，电路是否满足设计要求还要对照具体指标。
+- 失败时看 `stage`、`message` 和可用的 `diagnostic`。探针有歧义时最多列出 8 个候选。仅在只读导图明确被拒绝为忙且无目标文件时，重新核对绑定并重试一次。仿真超时不自动重跑。发生错误时保留已产生的部分文件，不能只根据存在图片或工程文件判定成功。
+
 ## 按需加载工具
 
 已有连接的默认清单保持不变。确认宿主能接收工具清单变更并重新调用 `tools/list` 后，可为该连接单独启用。

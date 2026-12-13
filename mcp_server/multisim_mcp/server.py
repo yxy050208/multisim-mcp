@@ -1720,8 +1720,26 @@ def run_transient(
     timeout: float = 30.0,
     max_points: int = 2000,
     compact: bool | None = None,
+    project_path: str | None = None,
+    netlist: str | None = None,
+    probe_net: str | None = None,
+    output_dir: str | None = None,
 ) -> dict:
-    """Simulate the bound circuit once. Auto-select a unique probe. Use compact=false for rows."""
+    """Simulate the bound circuit once. Or verify a project_path copy or netlist + probe_net
+    in a new output_dir with isolated PNG, transient, CSV and metrics. compact=false returns rows.
+    """
+    if any(item is not None for item in (project_path, netlist, probe_net, output_dir)):
+        from .circuit_task import run_task
+
+        required = {"open_circuit", "get_circuit_image", "connect", "circuit_info"}
+        if netlist is not None:
+            required.add("create_schematic_from_netlist")
+        if not required.issubset(_WINDOW.allowed) or repeat_flag:
+            raise ValueError("该任务需要对应工程工具权限且只能运行一次。")
+        return run_task(project_path=project_path, netlist=netlist, probe_net=probe_net,
+                        output_dir=output_dir, output_name=output_name, sample_rate=sample_rate,
+                        num_samples=num_samples, duration=duration, timeout=timeout,
+                        max_points=max_points, compact=compact, build=_create_schematic_impl)
     experiment = _TOOL_PROFILE == "experiment"
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("仿真超时必须是正有限数。Invalid timeout.")

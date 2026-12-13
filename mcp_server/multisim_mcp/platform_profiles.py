@@ -12,7 +12,9 @@ from typing import Any
 
 PLATFORM_ENV = "MULTISIM_MCP_PLATFORM"
 MULTISIM_GUIDANCE = (
-    " For a schematic image use get_circuit_image. For a transient on the current circuit "
+    " For an isolated .ms14 copy or netlist + probe_net, use run_transient with a new output_dir "
+    "for PNG, waveform and metrics. For a schematic image use get_circuit_image. "
+    "For a transient on the current circuit "
     "use run_transient directly. Omit output_name only for an unambiguous probe. "
     "Prefer a compact result. Do not restart a timed-out simulation. "
     "On failure read the diagnostic and runtime_status yourself. File generation alone "

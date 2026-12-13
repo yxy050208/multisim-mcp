@@ -187,6 +187,11 @@ If `run_transient` is unavailable in the current profile, the client should repo
 before starting a different experiment. Share only a reviewed `support_summary` and failure
 stage. Full diagnostics can contain local paths.
 
+The development build supports [single-call project verification](docs/MULTI_CLIENT_INSTALL.md#一次调用复核-multisim-工程).
+Pass `project_path` or both `netlist` and `probe_net` to `run_transient` with a new `output_dir`.
+A private worker exports a schematic, captures the full transient and returns summary metrics.
+Omit the new arguments to retain the existing bound-circuit behavior.
+
 Maintainers can use the following commands for installation diagnostics and client configuration.
 By default, they do not start Multisim or modify an existing client
 configuration:

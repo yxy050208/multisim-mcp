@@ -217,6 +217,10 @@ cd mcp_server
 `get_circuit_image` 导出原理图，`snapshot_open_circuit` 导出网表快照。若当前客户端未提供 `run_transient`，
 应明确告知无法直接运行当前电路的瞬态仿真。需要反馈时，只分享核对过的 `support_summary` 和错误阶段，完整状态可能包含本机路径。
 
+当前开发版支持[一次调用完成工程复核](docs/MULTI_CLIENT_INSTALL.md#一次调用复核-multisim-工程)。给 `run_transient` 传入
+`project_path` 或 `netlist` 与 `probe_net`，并指定一个新的 `output_dir`。任务在隔离会话中导出原理图、
+采集完整瞬态波形并返回摘要。省略这些新增参数时仍使用原来绑定的工程。
+
 维护者可使用以下命令诊断安装并生成客户端配置。默认情况下它们不会启动
 Multisim，也不会修改现有客户端配置：
 
