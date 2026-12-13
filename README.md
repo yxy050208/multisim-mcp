@@ -217,6 +217,8 @@ cd mcp_server
 `get_circuit_image` 导出原理图，`snapshot_open_circuit` 导出网表快照。若当前客户端未提供 `run_transient`，
 应明确告知无法直接运行当前电路的瞬态仿真。需要反馈时，只分享核对过的 `support_summary` 和错误阶段，完整状态可能包含本机路径。
 
+开发版可在单运放同相电路副本上做[环路裕度和振铃复核](docs/MULTI_CLIENT_INSTALL.md#环路裕度和振铃复核)。一次 `run_ac_sweep` 调用比较多种容性负载，结合双向阶跃和增益误差筛选输出隔离电阻。保存后重新打开验证，原工程保持不变。见[示例参数](examples/ac-feedback/loop.json)。
+
 开发版支持[大信号和负载验证](docs/MULTI_CLIENT_INSTALL.md#大信号和负载验证)。用一次 `run_transient` 调用在双电源放大器副本上测量输入幅度范围、平顶迹象、负载电流和双向阶跃响应。完整四通道波形保留在本地。
 
 开发版支持[元件容差、温漂和供电工况复验](docs/MULTI_CLIENT_INSTALL.md#元件容差温漂和供电工况复验)。`run_ac_sweep` 的可选参数 `corners` 会区分标称通过与整组通过，并报告已测工况中的最差项。温漂仅模拟指定无源元件的参数变化。

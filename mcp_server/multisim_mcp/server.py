@@ -1821,6 +1821,7 @@ def run_ac_sweep(
     adjust_component: str | None = None,
     candidate_values: list[float] | None = None,
     corners: dict | None = None,
+    loop_stability: dict | None = None,
 ) -> dict:
     """AC rows, or test/tune a project_path copy in a new output_dir with [Vin,Vout].
     Log sweep (type 0). acceptance example: {"points":[{"hz":100,"gain":3,"tolerance_pct":2,
@@ -1830,14 +1831,28 @@ def run_ac_sweep(
     {"tolerances_pct":{"R1":1},"passive_tempco_ppm_c":{"R1":100},"passive_temperatures_c":[0,70],
     "supplies":{"VCC":{"probe":"V(rail)","values_v":[12]}}}. With corners, provide both trial
     arguments to tune, or neither for verification only. No global temperature control.
+    Alternatively loop_stability={"loads_f":[1e-9,4.7e-9],"gain":3} uses [sense,drive,in,out,fb],
+    series AC injection, 10 Hz to 10 MHz recommended. Optional adjust_component = isolation R.
     """
-    if any(v is not None for v in (project_path, output_dir, acceptance, adjust_component, candidate_values, corners)):
+    if any(v is not None for v in (project_path, output_dir, acceptance, adjust_component, candidate_values, corners, loop_stability)):
         from .native_gain_task import accept_gain
         from .sweep_acceptance import SweepGoal
 
         _require_ac_access("run_ac_sweep")
         if sweep_type != 0 or type(num_points) is not int or num_points < 1:
             raise ValueError("验收使用十倍频程对数扫描，num_points 必须为正整数。")
+        if loop_stability is not None:
+            from .native_loop import accept_loop
+
+            if acceptance is not None or corners is not None:
+                raise ValueError("环路注入与闭环增益验收应分别运行。")
+            if not {"run_dc_operating_point", "run_transient", "enum_inputs",
+                    "set_output_request", "get_output_data"}.issubset(_WINDOW.allowed):
+                raise ValueError("环路验收需要直流、交流与瞬态权限。")
+            return accept_loop(project_path=project_path, output_dir=output_dir, options=loop_stability,
+                               names=output_names, start=start_frequency, stop=stop_frequency,
+                               density=max(60, num_points), limit=max_points, timeout=timeout,
+                               part=adjust_component, candidates=candidate_values)
         goal = SweepGoal(output_names, start_frequency, stop_frequency,
                          max(100, num_points), max_points, acceptance)
         if corners is not None:

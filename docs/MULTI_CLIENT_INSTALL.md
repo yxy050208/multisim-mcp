@@ -53,6 +53,18 @@ python -m multisim_mcp doctor --client grok-ui --config ./eda-multisim.json --la
 - 先排除会破坏任何原合格指标的候选，再按最差一项的误差与容差之比排序。只有全部达标或最差比值下降才交付副本。重新打开后核对引脚、元件值、全频轴、输入幅值、增益和相位。每次任务的 worker 调用共享约 90 秒预算，超时不自动重放。
 - `verdict` 可为 `pass`、`fail` 或 `unverified`。有副本仍可能未达标。查看 `baseline.failed`、`diagnosis`、`change` 和 `reopened`。未判定候选不参与排序。完整轨迹保存在输出目录的 `evidence.json`，`curve.phase_deg` 为展开相位。默认仅返回摘要。报告描述指定工况下的小信号频响，不能推断环路相位裕度、大信号稳定性、故障唯一性或实板表现。
 
+## 环路裕度和振铃复核
+
+> 用 1、2.2 和 4.7 nF 检查放大器振铃。要求相位裕度至少 45°，增益裕度至少 12 dB，过冲不超过 15%，回摆不超过 3%，2% 建立时间不超过 10 µs，增益 3 的误差不超过 3%。只改副本的 R4，返回最小达标阻值。
+
+开发版 `core` 和 `full` 可按“环路”“裕度”“振铃”发现 `run_ac_sweep`。用[示例网表](../examples/ac-feedback/loop.cir)和本地 LM324AJ 模板生成独立测试工程。向 `create_schematic_from_netlist` 提供网表原文、`probe_nets=["sense","drive","in","out","fb"]`、新 `output_ms14` 和 `open_after_build=false`。再按实际探针名、工程路径和全新输出目录调用[示例参数](../examples/ac-feedback/loop.json)。已有符合条件的工程可直接验收。
+
+- 仅支持带同相输入的单运放和可识别的原生引脚。输出 drive 通过现有隔离电阻接 out，out 对地并联负载电阻和电容。反馈取自隔离电阻前，V2 串在 drive 和反馈分压器上端 sense 之间。V1 接 in，fb 为反相输入。检查直流工作点、交流注入幅相、低频反馈分压和整个扫频范围内负载的复数分压。禁止同时传 `acceptance` 或 `corners`。
+- 采用[串联电压注入法](https://ez.analog.com/adiacademy/university-program/a/studentzone-articles/SA1026/adalm2000-measuring-loop-gain)。V1 直流和交流置零，V2 直流置零、交流 1 V。在低输出阻抗驱动高输入阻抗的注入点，用 `T ≈ −V(drive)/V(sense)` 估计环路增益。对连续展开的相位和 dB 值按对数频率插值。0 dB 处的相位加 180° 得相位裕度，−180° 处的增益取负得增益裕度。用 0 型对数扫描，建议 10 Hz 到 10 MHz，每十倍频程 100 点，最少 60 点。交越缺失、多个交越、相切或探针校验失败时返回 `unverified`。有限扫频和阻抗比限制了估计精度，不适用于任意多环系统的稳定性证明。
+- `loop_stability` 可覆盖 `source=V1`、`injection=V2`、`load_cap=C1`。始终含标称电容，`loads_f` 可再给至多五个不同正值。瞬态下 V2 短接，V1 按负、正、负三个 40 µs 平台驱动，`step_peak_v` 默认 0.01，最高 0.05。以实测高低平台差消除偏置，分别计算两次跳变的过冲、过冲后反向回摆和最后一次进入 ±2% 误差带的时间，取较差方向。末段平台不稳时不判达标。默认门限与上例一致，字段依次为 `min_phase_deg`、`min_gain_db`、`max_overshoot_pct`、`max_rebound_pct`、`max_settling_us`、`gain` 和 `gain_error_pct`。
+- 同时省略 `adjust_component` 与 `candidate_values` 仅验收。只指定隔离电阻时按 100、150、220、270 Ω 升序试到首次通过。显式给出至多八个正阻值时按所给范围比较。基线已达标时不改。全程含重开最多 24 组，共用约 90 秒 worker 预算，超时不重放。仅在全负载达标、保存后标称电容和引脚不变、重新仿真一致时交付 `candidate.ms14`。负载容差、热效应、寄生参数和器件分散性需要另测。
+- 只返回摘要。按需查看本地 `evidence.json` 的逐工况结果、直流电压、文件哈希，以及同名标签的环路和阶跃 CSV。各项最差值可能来自不同负载。补偿仅调整已有的串联隔离电阻，不自动增删支路。
+
 ## 大信号和负载验证
 
 开发版在 `core` 和 `full` 中复用 `run_transient`。按需模式可搜索“大信号”“削顶”“压摆率”。不传 `large_signal` 时原有瞬态接口不变。仅支持带独立电压输入源、正负双电源和四个对地电压探针的已保存单文件 `.ms14`。需要可用的本地模型。操作始终在独立会话的临时副本内进行，不改变原工程或当前窗口。

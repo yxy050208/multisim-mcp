@@ -187,6 +187,14 @@ If `run_transient` is unavailable in the current profile, the client should repo
 before starting a different experiment. Share only a reviewed `support_summary` and failure
 stage. Full diagnostics can contain local paths.
 
+For single non-inverting amplifiers in the development build, use the
+[series injection circuit](examples/ac-feedback/loop.cir) with voltage probes in
+`sense, drive, in, out, fb` order and the [run_ac_sweep request](examples/ac-feedback/loop.json).
+The optional `loop_stability` mode estimates gain and phase margins, checks both step
+edges and gain error under capacitive loading, then reopens the selected isolation
+resistor variant to repeat the tests. Missing or ambiguous crossovers yield
+`unverified`. The verdict covers the supplied model and loads only.
+
 For [large-signal checks](docs/MULTI_CLIENT_INSTALL.md#大信号和负载验证), the development build
 accepts a [bounded sine and pulse test](examples/ac-feedback/large-signal.json) in
 `run_transient`. It checks a private copy of a dual-supply amplifier, compares loads,
