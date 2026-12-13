@@ -12,6 +12,7 @@ from typing import Any
 
 PLATFORM_ENV = "MULTISIM_MCP_PLATFORM"
 MULTISIM_GUIDANCE = (
+    " For multi-frequency gain, phase or bandwidth use run_ac_sweep with acceptance."
     " For AC gain acceptance use run_ac_single_frequency on a private project copy with "
     "[input, output] voltage probes, target_gain (V/V), frequency (Hz) and tolerance_pct. "
     "For an isolated .ms14 copy or netlist + probe_net, use run_transient with a new output_dir "

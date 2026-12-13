@@ -1,0 +1,9 @@
+* filter
+VCC vcc 0 DC 15
+VSS vss 0 DC -15
+V1 in 0 DC 0 AC 1 SIN(0 .1 1000)
+XU1 0 fb vcc vss out LM324AJ
+R1 out fb 15k
+R2 in fb 5k
+C1 out fb 15n
+.end

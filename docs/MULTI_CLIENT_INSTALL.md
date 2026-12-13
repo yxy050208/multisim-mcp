@@ -16,6 +16,43 @@ python -m multisim_mcp doctor --client grok-ui --config ./eda-multisim.json --la
 - `config` 表示静态检查结果。`local_mcp` 表示本地服务探测结果。探测只检查清单与按需刷新，不证明宿主已授权，也不验证 32 位 worker 和 EDA。后两项按实际证据判定，`host_call` 和 `eda` 保留为 `unverified`。检查成功返回 0，失败返回 1，参数冲突返回 2。原有 `doctor`、`doctor --strict` 和 `doctor --connect` 保持独立。
 - 如果宿主只读取到配置却没启动服务，先核对宿主的启用、信任和登录状态。不要靠接管桌面、重装 EDA 或反复启动仿真来排查。
 
+## 多频点验收与反馈诊断
+
+开发版在 `full` 或 `core` 连接中复用 `run_ac_sweep`。按需模式可搜索“带宽”或“反馈”。需要已保存的单文件 `.ms14`、有效的交流激励、输入和输出电压探针，以及独立 worker 可读取的本地模型。输出目录必须是新路径。原来的裸扫频调用方式和返回值保持不变。
+
+> 请在副本上检查反相低通的三个频点和半功率截止频率。找出影响最大的反馈支路，试改一个元件，重开后确认所有指标仍合格。只返回超差项、改值和复验结论。
+
+下面的配置对应[反相有源低通](../examples/ac-feedback/filter.cir)。用本地 LM324AJ 模板生成原理图时，依次在 `in` 和 `out` 上加探针。按实际工程替换路径和通道名。
+
+```json
+{
+  "project_path": "D:/EDA/filter.ms14",
+  "output_dir": "D:/EDA/results/filter-01",
+  "output_names": ["V(OutProbe)", "V(OutProbe1)"],
+  "start_frequency": 10, "stop_frequency": 1000000, "num_points": 160,
+  "acceptance": {
+    "response": "lowpass", "reference_hz": 10,
+    "cutoff_hz": 1061, "tolerance_pct": 3,
+    "points": [
+      {"hz": 10, "gain": 3, "tolerance_pct": 2, "phase_deg": 180, "phase_tolerance_deg": 3},
+      {"hz": 1000, "gain": 2.18, "tolerance_pct": 2, "phase_deg": 137, "phase_tolerance_deg": 3},
+      {"hz": 10000, "gain": 0.317, "tolerance_pct": 4, "phase_deg": 96, "phase_tolerance_deg": 3}
+    ]
+  }
+}
+```
+
+用[同相放大器](../examples/ac-feedback/amp.cir)做第二个练习时，改为 `bandwidth_hz=380000`，带宽容差 5%，删除 `cutoff_hz`。在 100 Hz、1 kHz 和 10 kHz 三点都要求增益 3 V/V ±2%、相位 0° ±3°。可把带宽改成 480 kHz 并限定 `adjust_component="R1"`、`candidate_values=[20000]`，验证系统能拒绝以带宽超差换取增益合格的方案。目标值用于演示，结果随本机模型而变。
+
+### 判定口径
+
+- 可只填 `points`，最多 16 个不同频点。每点可指定增益和相对容差、相位和绝对角度容差，或两组同时指定。增益使用 V/V，百分比容差大于 0 且小于 100，角度容差大于 0 且不超过 180°。相位按输出相对输入计算，误差取圆周最短距离。
+- 提供 `response` 时必须给出通带内的 `reference_hz`。半功率电平取该处幅值的 1/√2，约为相对 −3.0103 dB。低通 `lowpass` 使用上截止频率，带宽按从直流到上截止的约定计算，未实际测量直流。高通 `highpass` 仅给下截止频率。带通 `bandpass` 带宽取上、下交点之差。低通或高通可约束 `cutoff_hz`，低通或带通可约束 `bandwidth_hz`。选一个频率目标，配套给出顶层 `tolerance_pct`。仅查看交点时也须提供至少一个频点目标。
+- 验收使用十倍频程扫频（`sweep_type=0`），每十倍频程取 `max(100, num_points)` 点，上限 400。总点数含起点不得超过 `max_points`（默认 2000，最多 4096）。只有同一次扫频、完整对齐的双通道原始数据可用于验收。频点间用对数频率、dB 和展开相位插值。超出采样轴不外推。未覆盖交点、多段通带、零幅值或交点区间跨过验收边界时返回未判定。窄峰或陡变可能落在样本之间，需选足够密的网格。
+- 依据原生网络表中单个运放的 `1IN+`、`1IN-` 和 `1OUT` 识别简单同相、反相和反相反馈电容低通。理想闭环增益和反馈 RC 极点仅用于解释。未识别时不推断反馈结构，按通用无源元件规则搜索。默认最多 4 个位号，逐个试验原值 50% 至 150% 范围的 E24 值。明确指定元件可以限制搜索。支持数字位号及 RF、RG、RIN、CF 等常用反馈位号。自定义值使用 Ω、H、F，最多 16 个。
+- 先排除会破坏任何原合格指标的候选，再按最差一项的误差与容差之比排序。只有全部达标或最差比值下降才交付副本。重新打开后核对引脚、元件值、全频轴、输入幅值、增益和相位。每次任务的 worker 调用共享约 90 秒预算，超时不自动重放。
+- `verdict` 可为 `pass`、`fail` 或 `unverified`。有副本仍可能未达标。查看 `baseline.failed`、`diagnosis`、`change` 和 `reopened`。未判定候选不参与排序。完整轨迹保存在输出目录的 `evidence.json`，`curve.phase_deg` 为展开相位。默认仅返回摘要。报告描述指定工况下的小信号频响，不能推断环路相位裕度、大信号稳定性、故障唯一性或实板表现。
+
 ## 交流增益验收与改版
 
 在当前开发版的 `full` 或 `core` 连接中使用 `run_ac_single_frequency`。按需模式可搜索“增益”。任务在独立会话中处理已保存的、带电压探针和 AC 激励的单文件 Multisim 工程。可以向客户端提出以下要求。

@@ -362,8 +362,9 @@ class MultisimMCPServer(MCPServer):
                 )
                 global _PENDING_CALLS
                 with _SUBMISSION_LOCK:
-                    gain_task = name == "run_ac_single_frequency" and (
-                        len(args) > 4 or kwargs.get("project_path") is not None
+                    ac_args = {"run_ac_single_frequency": 4, "run_ac_sweep": 7}
+                    gain_task = name in ac_args and (
+                        len(args) > ac_args[name] or kwargs.get("project_path") is not None
                     )
                     if _PENDING_CALLS and (name == "run_transient" or gain_task):
                         raise ToolError("后台任务忙，未提交仿真。Worker busy. Simulation not queued.")
@@ -1777,6 +1778,13 @@ def run_dc_operating_point(
     return client.run_dc_operating_point(output_names, timeout, max_points)
 
 
+def _require_ac_access(tool):
+    required = {tool, "open_circuit", "save_circuit", "get_rlc_value", "set_rlc_value",
+                "connect", "circuit_info", "enum_outputs", "enum_components", "report_netlist"}
+    if not required.issubset(_WINDOW.allowed):
+        raise ValueError("增益验收需要完整工程读写与分析工具，请选择 core 或 full。")
+
+
 @mcp.tool()
 def run_ac_sweep(
     output_names: list[str],
@@ -1786,8 +1794,29 @@ def run_ac_sweep(
     stop_frequency: float = 1_000_000.0,
     timeout: float = 60.0,
     max_points: int = 2000,
+    project_path: str | None = None,
+    output_dir: str | None = None,
+    acceptance: dict | None = None,
+    adjust_component: str | None = None,
+    candidate_values: list[float] | None = None,
 ) -> dict:
-    """Run AC sweep and return frequency/real/imag rows."""
+    """AC rows, or test/tune a project_path copy in a new output_dir with [Vin,Vout].
+    Log sweep (type 0). acceptance example: {"points":[{"hz":100,"gain":3,"tolerance_pct":2,
+    "phase_deg":0,"phase_tolerance_deg":5}],"response":"lowpass","reference_hz":100,
+    "cutoff_hz":1000,"tolerance_pct":5}. For bandpass use bandwidth_hz. Optional
+    adjust_component and candidate_values (SI) limit one-part trials.
+    """
+    if any(v is not None for v in (project_path, output_dir, acceptance, adjust_component, candidate_values)):
+        from .native_gain_task import accept_gain
+        from .sweep_acceptance import SweepGoal
+
+        _require_ac_access("run_ac_sweep")
+        if sweep_type != 0 or type(num_points) is not int or num_points < 1:
+            raise ValueError("验收使用十倍频程对数扫描，num_points 必须为正整数。")
+        goal = SweepGoal(output_names, start_frequency, stop_frequency,
+                         max(100, num_points), max_points, acceptance)
+        return accept_gain(project_path=project_path, output_dir=output_dir, goal=goal,
+                           timeout=timeout, adjust_component=adjust_component, candidate_values=candidate_values)
     return client.run_ac_sweep(
         output_names,
         sweep_type,
@@ -1821,11 +1850,7 @@ def run_ac_single_frequency(
         from .gain_acceptance import GainGoal
         from .native_gain_task import accept_gain
 
-        required = {"run_ac_single_frequency", "open_circuit", "save_circuit", "get_rlc_value",
-                    "set_rlc_value", "connect", "circuit_info", "enum_outputs", "enum_components",
-                    "report_netlist"}
-        if not required.issubset(_WINDOW.allowed):
-            raise ValueError("增益验收需要完整工程读写与分析工具，请选择 core 或 full。")
+        _require_ac_access("run_ac_single_frequency")
         if len(output_names) != 2 or target_gain is None or tolerance_pct is None:
             raise ValueError("请按 [输入, 输出] 指定电压探针、target_gain 和 tolerance_pct。")
         goal = GainGoal(frequency, target_gain, tolerance_pct, *output_names)

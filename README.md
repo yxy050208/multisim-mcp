@@ -217,6 +217,8 @@ cd mcp_server
 `get_circuit_image` 导出原理图，`snapshot_open_circuit` 导出网表快照。若当前客户端未提供 `run_transient`，
 应明确告知无法直接运行当前电路的瞬态仿真。需要反馈时，只分享核对过的 `support_summary` 和错误阶段，完整状态可能包含本机路径。
 
+[多频点验收与反馈诊断](docs/MULTI_CLIENT_INSTALL.md#多频点验收与反馈诊断)可在一次 `run_ac_sweep` 调用中核对增益、相位、截止频率和带宽。系统读取原生引脚连接，识别简单运放反馈支路，试改单个无源元件，并在新进程中重开副本复核整条频响。
+
 当前开发版还支持[交流增益验收与改版](docs/MULTI_CLIENT_INSTALL.md#交流增益验收与改版)。
 提供输入、输出电压探针、目标频率、增益和误差后，`run_ac_single_frequency` 可在工程副本上试改一个 R、L 或 C，保存并重开复验。原工程保持不变。
 

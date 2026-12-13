@@ -187,6 +187,13 @@ If `run_transient` is unavailable in the current profile, the client should repo
 before starting a different experiment. Share only a reviewed `support_summary` and failure
 stage. Full diagnostics can contain local paths.
 
+For [multi-frequency acceptance](docs/MULTI_CLIENT_INSTALL.md#多频点验收与反馈诊断), call
+`run_ac_sweep` with a saved `project_path`, a new `output_dir`, input and output voltage
+probes and an `acceptance` mask. Check gain, phase, cutoff or bandwidth in one call.
+The development build identifies simple op-amp feedback branches from native pin names,
+tests one passive at a time and reopens the saved candidate to compare the entire sweep.
+Existing calls without these optional arguments still return the original raw sweep.
+
 The development build supports [AC gain acceptance and retesting](docs/MULTI_CLIENT_INSTALL.md#交流增益验收与改版).
 Call `run_ac_single_frequency` with `project_path`, a new `output_dir`, two voltage probes in
 `output_names` (input first), `frequency` in Hz, `target_gain` in V/V and `tolerance_pct`.

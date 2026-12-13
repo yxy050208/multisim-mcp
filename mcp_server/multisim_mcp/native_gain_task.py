@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 import json
 import math
+import re
 from pathlib import Path
 import shutil
 import tempfile
@@ -12,11 +13,17 @@ import time
 
 from .circuit_task import _Budget, _binding, _digest
 from .com_worker_client import MultisimWorkerProcess, WorkerMultisimClient
+from .feedback_diagnostics import (
+    best_response, feedback_network, summarize_search, sweep_summary, verify_response,
+)
+from .sweep_acceptance import SweepGoal
 from .gain_acceptance import (
     MAX_PARTS, PART, GainEvidenceError, GainGoal, best_trial, diagnose_trials, trial_values,
 )
 from .native_diagnostics import describe, error_diagnostic
 from .native_netlist_validation import parse_native_netlist
+
+_FEEDBACK_PART = re.compile(r"(?:R(?:F|FB|G|I|IN)|C(?:F|FB))[0-9]*", re.I | re.ASCII)
 
 _HINT = {
     "copy": "请检查源工程及副本。",
@@ -60,17 +67,18 @@ def _set(client, path: Path, name: str, value: float) -> None:
         raise ValueError("Native readback mismatch")
 
 
-def _inventory(client, path: Path, export: Path) -> tuple[dict, dict]:
+def _inventory(client, path: Path, export: Path, *, feedback=False) -> tuple[dict, dict]:
     _binding(client.circuit_info(), path)
     client.report_netlist(str(export), False, 0)
     pins = parse_native_netlist(export.read_text(encoding="utf8", errors="replace"))
-    names = sorted(name for name in client.enum_components(0) if PART.fullmatch(name))
+    names = sorted(name for name in client.enum_components(0)
+                   if PART.fullmatch(name) or (feedback and _FEEDBACK_PART.fullmatch(name)))
     if not pins or len(names) != len(set(names)) or any(len(pins.get(n, {})) != 2 for n in names):
         raise ValueError("Incomplete native pin table")
     return pins, {name: _read(client, name) for name in names}
 
 
-def _measure(client, path: Path, goal: GainGoal, timeout: float) -> dict:
+def _measure(client, path: Path, goal: GainGoal | SweepGoal, timeout: float) -> dict:
     _binding(client.circuit_info(), path)
     available = client.enum_outputs(0)
     missing = [name for name in goal.channels if name not in available]
@@ -78,20 +86,28 @@ def _measure(client, path: Path, goal: GainGoal, timeout: float) -> dict:
         choices = [name for name in available if name.upper().startswith("V(") and len(name) <= 80]
         raise GainEvidenceError("missing_probe", "未找到指定电压探针，请按输入、输出顺序核对 choices。",
                                 missing=missing, choices=choices[:8])
-    data = client.run_ac_single_frequency(goal.channels, goal.frequency, timeout, 1,
-                                          rpc_timeout=timeout + 5)
+    if isinstance(goal, SweepGoal):
+        data = client.run_ac_sweep(goal.channels, 0, goal.density, goal.start, goal.stop,
+                                   timeout, goal.max_points, rpc_timeout=timeout + 5)
+    else:
+        data = client.run_ac_single_frequency(goal.channels, goal.frequency, timeout, 1,
+                                              rpc_timeout=timeout + 5)
     result = goal.evaluate(data)
     _binding(client.circuit_info(), path)
     return result
 
 
 def _recheck(client, path, folder, goal, timeout, pins, values, best):
-    current, actual = _inventory(client, path, folder / "reopened-netlist.txt")
+    current, actual = _inventory(client, path, folder / "reopened-netlist.txt",
+                                 feedback=isinstance(goal, SweepGoal))
     expected = {**values, best["component"]: best["to"]}
     if (current != pins or actual.keys() != expected.keys()
             or any(not math.isclose(actual[k], v, rel_tol=1e-8) for k, v in expected.items())):
         raise ValueError("Reopened circuit differs")
     final = _measure(client, path, goal, timeout)
+    if isinstance(goal, SweepGoal):
+        verify_response(final, best)
+        return final
     if (final["pass"] != best["pass"]
             or abs(math.remainder(final["phase_deg"] - best["phase_deg"], 360)) > 1e-4
             or any(not math.isclose(final[k], best[k], rel_tol=1e-6, abs_tol=1e-12)
@@ -101,14 +117,18 @@ def _recheck(client, path, folder, goal, timeout, pins, values, best):
 
 
 def _summary(row: dict) -> dict:
+    if "checks" in row:
+        return sweep_summary(row)
     return {k: row[k] for k in ("gain", "error_pct", "pass")}
 
 
-def accept_gain(*, project_path: str, output_dir: str, goal: GainGoal, timeout: float,
+def accept_gain(*, project_path: str, output_dir: str, goal: GainGoal | SweepGoal, timeout: float,
                 adjust_component: str | None = None, candidate_values: list[float] | None = None) -> dict:
     if not project_path or not output_dir or not output_dir.strip() or not 0 < timeout <= 60:
         raise ValueError("请指定源工程、新的 output_dir 和 0 到 60 秒的正超时。")
-    if adjust_component is not None and not PART.fullmatch(adjust_component):
+    sweep = isinstance(goal, SweepGoal)
+    if adjust_component is not None and not (PART.fullmatch(adjust_component) or
+                                              sweep and _FEEDBACK_PART.fullmatch(adjust_component)):
         raise ValueError("adjust_component 仅支持 R、L、C 位号，例如 R1。")
     if candidate_values is not None:
         if not adjust_component:
@@ -119,9 +139,10 @@ def accept_gain(*, project_path: str, output_dir: str, goal: GainGoal, timeout: 
         raise ValueError("需要非空的 .ms14 工程。")
     folder = Path(output_dir).expanduser().resolve()
     folder.mkdir(parents=True, exist_ok=False)
-    result = {"verdict": "unverified", "success": False, "output_dir": str(folder),
-              "frequency_hz": goal.frequency, "target_gain": goal.target_gain,
-              "tolerance_pct": goal.tolerance_pct}
+    result = {"verdict": "unverified", "success": False, "output_dir": str(folder)}
+    if not sweep:
+        result.update(frequency_hz=goal.frequency, target_gain=goal.target_gain,
+                      tolerance_pct=goal.tolerance_pct)
     trials = []
     evidence = {"goal": asdict(goal), "trials": trials}
     stage = "copy"
@@ -141,14 +162,20 @@ def accept_gain(*, project_path: str, output_dir: str, goal: GainGoal, timeout: 
                 base = _measure(client, work, goal, timeout)
                 evidence["baseline"] = base
                 result["baseline"] = _summary(base)
-                if not base["pass"]:
+                if sweep or not base["pass"]:
                     stage = "inventory"
-                    pins, values = _inventory(client, work, folder / "baseline-netlist.txt")
+                    pins, values = _inventory(client, work, folder / "baseline-netlist.txt", feedback=sweep)
                     evidence["original_values"] = values
+                network = feedback_network(pins, values) if sweep else {}
+                if network:
+                    result["original_feedback"] = network
+                if not base["pass"]:
                     names = [k for k in values if adjust_component is None or
                              k.casefold() == adjust_component.casefold()]
                     if adjust_component and len(names) != 1:
                         raise GainEvidenceError("unknown_part", "未找到唯一的可调位号。", choices=list(values)[:8])
+                    if network and not adjust_component:
+                        names = sorted(network["roles"].values())
                     if len(names) > MAX_PARTS:
                         result["message"] = "可调元件超过 4 个，请指定 adjust_component。"
                         names = []
@@ -157,11 +184,21 @@ def accept_gain(*, project_path: str, output_dir: str, goal: GainGoal, timeout: 
                         old = values[name]
                         for value in trial_values(old, candidate_values):
                             _set(client, work, name, value)
-                            measured = _measure(client, work, goal, timeout)
-                            trials.append({"component": name, "from": old, "to": value, **measured})
+                            entry = {"component": name, "from": old, "to": value}
+                            try:
+                                measured = _measure(client, work, goal, timeout)
+                            except GainEvidenceError as exc:
+                                reason = exc.diagnostic["reason"]
+                                if not sweep or reason not in ("ambiguous_band", "grid_limit"):
+                                    raise
+                                measured = {"unverified": reason}
+                            trials.append({**entry, **measured})
                         _set(client, work, name, old)
-                    evidence["sensitivity"] = diagnose_trials(trials, base)
-                    best = best_trial(trials, base)
+                    if sweep:
+                        best = best_response(trials, base)
+                    else:
+                        evidence["sensitivity"] = diagnose_trials(trials, base)
+                        best = best_trial(trials, base)
                     if best:
                         stage = "save"
                         _set(client, work, best["component"], best["to"])
@@ -176,7 +213,7 @@ def accept_gain(*, project_path: str, output_dir: str, goal: GainGoal, timeout: 
                 with _session(work, deadline) as fresh:
                     final = _recheck(fresh, work, folder, goal, timeout, pins, values, best)
                 evidence["reopened"] = final
-                if _digest(work) != saved or final["error_pct"] >= base["error_pct"]:
+                if _digest(work) != saved or (not sweep and final["error_pct"] >= base["error_pct"]):
                     raise RuntimeError("Unconfirmed improvement")
             stage = "integrity"
             if _digest(source) != original:
@@ -192,7 +229,9 @@ def accept_gain(*, project_path: str, output_dir: str, goal: GainGoal, timeout: 
                               candidate=target.name, reopened=_summary(final))
             passed = final["pass"] if best else base["pass"]
             result.update(success=passed, verdict="pass" if passed else "fail")
-            if not base["pass"]:
+            if sweep and not base["pass"]:
+                summarize_search(result, trials, evidence, best)
+            elif not base["pass"]:
                 result["deviation"] = "low" if base["gain"] < goal.target_gain else "high"
                 if trials:
                     result["responsive_parts"] = [
