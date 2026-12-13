@@ -246,7 +246,20 @@ C:\path\to\python32\Scripts\multisim-mcp.exe doctor --json --strict
 Python version and architecture, pywin32, the 32-bit COM registration, the
 local template pack, and the pinned `.ms14` codecs. A normal diagnostic run
 returns exit code zero even when setup is incomplete so an agent can parse all
-checks. `--strict` returns non-zero unless the complete workflow is ready.
+checks. `--strict` returns non-zero for incomplete prerequisites and, with
+`--connect`, for an unsuccessful or unconfirmed connection. The existing
+`automation_ready` field describes prerequisites. Check `connection_status` for
+`not_run`, `unconfirmed`, `failed` or `confirmed`. Neither check starts a simulation.
+
+On a native error, use the reported method and reason first. `runtime_status`
+exposes the server's available Multisim calls under `tool_profile.native_tools`.
+Compare these with the client's discovered tools. The passive `support_summary`
+is at the top level for the general server and under `native_runtime` for the
+Multisim connection. Its `not_run` entries describe only that check. It does
+not retain another request's errors, export the user's design or upload logs.
+A failed open clears the binding. Do not retry writes, start a new experiment
+or use desktop control as a substitute for a failed native operation.
+
 `--connect` is the explicit opt-in that may start Multisim; it restores a
 previously disconnected COM state after the probe and does not disturb an
 already connected instance.

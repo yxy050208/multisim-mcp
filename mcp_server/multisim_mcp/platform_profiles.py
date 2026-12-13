@@ -10,6 +10,13 @@ from typing import Any
 
 
 PLATFORM_ENV = "MULTISIM_MCP_PLATFORM"
+MULTISIM_GUIDANCE = (
+    " For a schematic image use get_circuit_image. For a transient on the current circuit "
+    "check tool availability and use enum_outputs and run_transient when exposed. "
+    "On failure read the diagnostic and runtime_status yourself. File generation alone "
+    "does not verify simulation. Report unavailable tools, preserve the user's circuit, "
+    "and do not switch to desktop control or a different solver without their consent."
+)
 
 
 def selected_platform(environment: Mapping[str, str] | None = None) -> str | None:
@@ -48,6 +55,7 @@ def _multisim_runtime() -> dict[str, Any]:
         "available": report["automation_ready"],
         "full_workflow_ready": report["full_workflow_ready"],
         "activation_checked": report["activation_checked"],
+        "support_summary": report["support_summary"],
         "checks": report["checks"],
     }
 
@@ -104,7 +112,8 @@ PLATFORM_PROFILES = {
         frozenset({"runtime_status", "compare_board_revisions"}), _lceda_runtime, ("MULTISIM_MCP_LCEDA_CLI",),
     ),
     "multisim": PlatformProfile(
-        "Use the local NI Multisim COM worker to create editable schematics, run simulations and read experiment artifacts.",
+        "Use the local NI Multisim COM worker to create editable schematics, run simulations and read experiment artifacts."
+        + MULTISIM_GUIDANCE,
         _EXPERIMENTS | {
             "connect", "disconnect", "open_circuit", "new_circuit", "save_circuit", "circuit_info",
             "enum_components", "enum_inputs", "enum_outputs", "get_rlc_value", "set_rlc_value",

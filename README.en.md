@@ -178,7 +178,14 @@ npm install --global electronics-workbench-decoder@0.2.0
 .\run_server.ps1
 ```
 
-Use the following commands for installation diagnostics and client configuration.
+**If drawing works but export or simulation fails**, ask your AI client to check the failed
+Multisim call and `runtime_status` while preserving the current circuit. No terminal is
+required. `get_circuit_image` exports a schematic. `snapshot_open_circuit` exports a netlist.
+If `run_transient` is unavailable in the current profile, the client should report the limitation
+before starting a different experiment. Share only a reviewed `support_summary` and failure
+stage. Full diagnostics can contain local paths.
+
+Maintainers can use the following commands for installation diagnostics and client configuration.
 By default, they do not start Multisim or modify an existing client
 configuration:
 

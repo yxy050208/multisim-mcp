@@ -188,7 +188,22 @@ class DoctorTest(unittest.TestCase):
         self.assertIsNone(report["activation_ready"])
         self.assertTrue(report["full_workflow_ready"])
 
-    def _doctor_report_for_pack(self, root: Path) -> dict:
+    def test_explicit_connection_requires_confirmation_even_with_complete_pack(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_all_component_templates(root)
+            for reply, status in (({}, "unconfirmed"), ({"connected": False}, "failed"),
+                                  ({"connected": True}, "confirmed")):
+                with self.subTest(reply=reply), patch(
+                    "multisim_mcp.com_worker_client.WorkerMultisimClient.connect",
+                    create=True, return_value=reply,
+                ):
+                    report = self._doctor_report_for_pack(root, connect=True)
+                    self.assertEqual(report["connection_status"], status)
+                    self.assertEqual(report["full_workflow_ready"], status == "confirmed")
+                    self.assertNotIn(str(root), json.dumps(report["support_summary"]))
+
+    def _doctor_report_for_pack(self, root: Path, connect: bool = False) -> dict:
         runtime = {
             "platform": "Windows-test",
             "windows": True,
@@ -231,7 +246,7 @@ class DoctorTest(unittest.TestCase):
                 },
             ),
         ):
-            return collect_doctor_report("en")
+            return collect_doctor_report("en", connect=connect)
 
     @staticmethod
     def _template_check(report: dict) -> dict:
@@ -254,6 +269,8 @@ class DoctorTest(unittest.TestCase):
         check = self._template_check(report)
         self.assertEqual(check["status"], "warn")
         self.assertEqual(check["extended_missing_kinds"], ["TIMER8"])
+        self.assertIn("schematic.template_pack", report["support_summary"]["warnings"])
+        self.assertFalse(report["support_summary"]["full_workflow_ready"])
         self.assertEqual(check["core_missing_kinds"], [])
         self.assertIn("TIMER8", check["missing_component_templates"])
         # Readiness must be false: the pack cannot build every documented family.

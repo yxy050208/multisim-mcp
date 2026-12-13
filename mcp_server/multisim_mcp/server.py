@@ -177,13 +177,14 @@ from multisim_mcp.com_worker_client import (
     worker_runtime_diagnostics,
 )
 from multisim_mcp.multisim_client import Ms14Codec
+from multisim_mcp.native_diagnostics import describe, error_diagnostic, support_summary
 from multisim_mcp.multisim_backend import MultisimBackend
 from multisim_mcp.ngspice_backend import NgspiceBackend, cancellable_process_runner
 from multisim_mcp.gnucap_backend import GnucapBackend
 from multisim_mcp.lceda_backend import LcedaReviewBackend
 from multisim_mcp.ltspice_backend import LtspiceBackend
 from multisim_mcp.kicad_backend import KiCadBackend
-from multisim_mcp.platform_profiles import PLATFORM_PROFILES, connection_name, selected_platform
+from multisim_mcp.platform_profiles import MULTISIM_GUIDANCE, PLATFORM_PROFILES, connection_name, selected_platform
 from multisim_mcp import component_placement
 from multisim_mcp.backend_selection import (
     EXPERIMENT_BACKEND_ENV,
@@ -259,7 +260,8 @@ _EXPECTED_TOOL_ERRORS: tuple[type[BaseException], ...] = (
 
 
 def _tool_error(exc: BaseException) -> ToolError:
-    return ToolError(str(exc) or type(exc).__name__)
+    info = error_diagnostic(exc)
+    return ToolError(describe(info) if info else str(exc) or type(exc).__name__)
 
 
 def _wrap_with_tool_error_reporting(function: Any) -> Any:
@@ -371,6 +373,7 @@ mcp = MultisimMCPServer(
         " Use audit_spice_compatibility before a run when dialect/model provenance "
         "matters; completed experiments retain source/executed-netlist hashes and "
         "solver evidence for compare_experiment_backends."
+        + MULTISIM_GUIDANCE
     ),
 )
 _MULTISIM_WORKER = MultisimWorkerProcess()
@@ -781,6 +784,12 @@ def runtime_status(
 ) -> dict:
     """Check local EDA runtime compatibility without starting Multisim."""
     profile = tool_profile_status(_TOOL_PROFILE)
+    if not _PLATFORM or _PLATFORM_ID == "multisim":
+        profile["native_tools"] = {
+            name: tool_enabled(name, _TOOL_PROFILE) and (not _PLATFORM or name in _PLATFORM.tools)
+            for name in ("connect", "open_circuit", "get_circuit_image", "enum_outputs",
+                         "run_transient", "run_circuit_experiment")
+        }
     if _PLATFORM:
         profile["tool_count"] = sum(tool_enabled(name, _TOOL_PROFILE) for name in _PLATFORM.tools)
         requirements = backend_requirements
@@ -815,6 +824,7 @@ def runtime_status(
     result["tool_profile"] = profile
     result["api_contract"] = contract
     result["engineering_runtime"] = engineering_runtime_readiness(result)
+    result["support_summary"] = support_summary(result)
     result.update(_backend_status(_eda_application_service(), backend_requirements))
     result["ngspice_runtime"] = NgspiceBackend().probe_runtime()
     result["experiment_backend"] = {
@@ -1776,10 +1786,39 @@ def snapshot_open_circuit(
     root.mkdir(parents=True, exist_ok=True)
     if any(root.iterdir()):
         raise FileExistsError("snapshot output directory must be empty")
+    with tempfile.TemporaryDirectory(dir=root, prefix=".ms-snapshot-") as folder:
+        staged = Path(folder)
+        snapshot = _export_snapshot(staged, probes_flag, fmt, allow_unsupported)
+        netlist = staged / "multisim-exported.cir"
+        metadata = staged / "design-snapshot.json"
+        snapshot["netlist_path"] = str(root / netlist.name)
+        snapshot["snapshot_path"] = str(root / metadata.name)
+        if snapshot["export_result"] == str(netlist):
+            snapshot["export_result"] = snapshot["netlist_path"]
+        metadata.write_text(
+            json.dumps(snapshot, ensure_ascii=False, allow_nan=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        if any(entry != staged for entry in root.iterdir()):
+            raise FileExistsError("snapshot output directory changed during export")
+        # Publish without replacing concurrent writers. Only undo files we created.
+        created: list[tuple[Path, os.stat_result]] = []
+        try:
+            for source in (netlist, metadata):
+                target = root / source.name
+                with source.open("rb") as src, target.open("xb") as dest:
+                    created.append((target, os.fstat(dest.fileno())))
+                    shutil.copyfileobj(src, dest)
+        except Exception:
+            for target, identity in created:
+                if target.is_file() and os.path.samestat(identity, target.lstat()):
+                    target.unlink()
+            raise
+        return snapshot
+
+
+def _export_snapshot(root: Path, probes_flag: bool, fmt: int, allow_unsupported: bool) -> dict[str, Any]:
     netlist_path = root / "multisim-exported.cir"
-    snapshot_path = root / "design-snapshot.json"
-    if netlist_path.exists() or snapshot_path.exists():
-        raise FileExistsError("snapshot output already exists; choose a new output_dir")
     exported = client.report_netlist(str(netlist_path), probes_flag, fmt)
     if not netlist_path.is_file():
         raise RuntimeError("Multisim did not produce the requested netlist export")
@@ -1843,13 +1882,7 @@ def snapshot_open_circuit(
             "raw_model_material_included": False,
         }
     snapshot = enrich_snapshot_with_native_metadata(snapshot, native_evidence)
-    snapshot["netlist_path"] = str(netlist_path)
-    snapshot["snapshot_path"] = str(snapshot_path)
     snapshot["export_result"] = exported
-    snapshot_path.write_text(
-        json.dumps(snapshot, ensure_ascii=False, allow_nan=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
     return snapshot
 
 

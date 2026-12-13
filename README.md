@@ -210,14 +210,19 @@ cd mcp_server
 模板包生成器会连接已授权的 Multisim，并新建一个临时空白电路以取得与当前安装版本
 一致的工程骨架；执行前请保存正在编辑的工作。alpha 版本生成的 schema 1 包需要重建。
 
-使用以下命令诊断安装并生成客户端配置。默认情况下它们不会启动
+**能生成电路文件，但无法导图或仿真？** 可以直接告诉 AI「检查这次 Multisim 调用失败在哪一步，保留当前工程，不操作桌面」。
+客户端可以从工具错误和 `runtime_status` 读取诊断，无需你运行命令。生成文件、连接宿主、导出图片和取得波形分别验证。
+`get_circuit_image` 导出原理图，`snapshot_open_circuit` 导出网表快照。若当前客户端未提供 `run_transient`，
+应明确告知无法直接运行当前电路的瞬态仿真。需要反馈时，只分享核对过的 `support_summary` 和错误阶段，完整状态可能包含本机路径。
+
+维护者可使用以下命令诊断安装并生成客户端配置。默认情况下它们不会启动
 Multisim，也不会修改现有客户端配置：
 
 ```powershell
 # 人类可读诊断；完整工作流未就绪时给出逐项修复建议
 C:\path\to\python32\Scripts\multisim-mcp.exe doctor --lang zh
 
-# 可选：显式启动/连接 Multisim，验证许可证和 COM 激活
+# 可选：显式启动或连接 Multisim，验证 COM 连接。此检查不判定许可证权益
 C:\path\to\python32\Scripts\multisim-mcp.exe doctor --lang zh --connect
 
 # 便于 Agent/脚本解析的稳定 JSON；--strict 可用于 CI

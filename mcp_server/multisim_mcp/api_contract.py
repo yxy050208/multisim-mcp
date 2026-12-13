@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from typing import Any, Final
 
 from .agent_workflow_contract import build_agent_workflow_capabilities
+from .native_diagnostics import describe, error_diagnostic
 from .engineering_capabilities import build_engineering_capabilities
 
 
@@ -170,6 +171,12 @@ def build_error(
         "message": str(exc),
         "retryable": retryable,
     }
+    info = error_diagnostic(exc)
+    if info:
+        error["diagnostic"] = info
+        error["message"] = describe(info)
+        if info["reason"] == "access_denied":
+            error["code"] = "permission_denied"
     if command:
         error["command"] = command
     if details is not None:

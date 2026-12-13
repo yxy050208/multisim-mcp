@@ -20,6 +20,7 @@ from typing import Any, Final
 from packaging.version import InvalidVersion, Version
 
 from . import __version__
+from .native_diagnostics import checked_diagnostic, describe, native_stage
 from .worker_protocol import PROTOCOL_VERSION
 
 
@@ -92,7 +93,11 @@ def _remote_exception(error: object) -> BaseException:
         "TimeoutError": TimeoutError,
         "ValueError": ValueError,
     }
-    return classes.get(kind, RuntimeError)(message)
+    info = checked_diagnostic(details.get("diagnostic"))
+    exc = classes.get(kind, RuntimeError)(describe(info) if info else message)
+    if info:
+        setattr(exc, "native_diagnostic", info)
+    return exc
 
 
 class MultisimWorkerProcess:
@@ -392,7 +397,18 @@ class WorkerMultisimClient:
             raise AttributeError(name)
 
         def invoke(*args: object, **kwargs: object) -> Any:
-            return self._worker.call("client", name, *args, **kwargs)
+            try:
+                result = self._worker.call("client", name, *args, **kwargs)
+            except (WorkerUnavailableError, TimeoutError):
+                with native_stage("worker", "worker_unavailable"):
+                    raise
+            if name == "connect":
+                connected = result.get("connected") if isinstance(result, dict) else None
+                if connected is not True:
+                    reason = "connection_failed" if connected is False else "unconfirmed"
+                    with native_stage("Connect", reason):
+                        raise RuntimeError("Worker did not confirm a Multisim connection")
+            return result
 
         return invoke
 

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .native_diagnostics import describe, diagnostic, error_diagnostic, support_summary
 from .cli_common import SCHEMA_VERSION, _load_module
 
 
@@ -223,9 +224,16 @@ def _activation_diagnostics() -> dict[str, Any]:
     client = worker_module.WorkerMultisimClient(worker)
     try:
         details = client.connect()
-        return {"checked": True, "ready": True, "details": details}
+        value = details.get("connected") if isinstance(details, dict) else None
+        if value is True:
+            return {"checked": True, "ready": True, "details": details}
+        info = diagnostic("Connect", "connection_failed" if value is False else "unconfirmed")
+        return {"checked": True, "ready": False if value is False else None,
+                "diagnostic": info, "error": describe(info)}
     except Exception as exc:
-        return {"checked": True, "ready": False, "error": str(exc)}
+        info = error_diagnostic(exc) or diagnostic("Connect", "connection_failed", exc)
+        return {"checked": True, "ready": None if info["reason"] == "unconfirmed" else False,
+                "diagnostic": info, "error": describe(info)}
     finally:
         worker.close()
 
@@ -430,15 +438,12 @@ def collect_doctor_report(
                 else "Multisim COM activation or connection failed."
             ),
         )
-        activation_repair = (
-            None
-            if activation["ready"]
-            else _message(
-                language,
-                "启动并激活已授权的 Multisim，然后重新运行 doctor --connect。",
-                "Start and activate licensed Multisim, then rerun doctor --connect.",
+        if activation["ready"] is None:
+            activation_status = "warn"
+            activation_message = _message(
+                language, "无法确认 Multisim 连接状态。", "Multisim connection was not confirmed."
             )
-        )
+        activation_repair = activation.get("error")
     else:
         activation = {"checked": False, "ready": None}
         activation_status = "skipped"
@@ -466,6 +471,7 @@ def collect_doctor_report(
             ready=activation["ready"],
             details=activation.get("details"),
             error=activation.get("error"),
+            diagnostic=activation.get("diagnostic"),
         )
     )
 
@@ -606,13 +612,13 @@ def collect_doctor_report(
         automation_ready
         and templates_ready
         and codec["ready"]
-        and activation["ready"] is not False
+        and (not connect or activation["ready"] is True)
     )
     summary = _message(
         language,
         (
             (
-                "Multisim COM 实际连接以及完整原理图与实验工作流已就绪。"
+                "Multisim 连接和静态检查通过。尚未验证导图和仿真。"
                 if activation["ready"]
                 else "静态前置检查已通过；运行 doctor --connect 可继续验证 Multisim 实际连接。"
             )
@@ -621,7 +627,7 @@ def collect_doctor_report(
         ),
         (
             (
-                "The real Multisim COM connection and complete experiment workflow are ready."
+                "Multisim connection and prerequisites verified. Image export and simulation untested."
                 if activation["ready"]
                 else "Static prerequisites passed; run doctor --connect to "
                 "verify the real Multisim connection."
@@ -633,6 +639,22 @@ def collect_doctor_report(
             )
         ),
     )
+    connection = (
+        "not_run" if not activation["checked"] else
+        "confirmed" if activation["ready"] else
+        "failed" if activation["ready"] is False else "unconfirmed"
+    )
+    support = support_summary(runtime, connection)
+    support["diagnostic"] = activation.get("diagnostic")
+    support["full_workflow_ready"] = full_workflow_ready
+    support["warnings"] = [item["id"] for item in checks if item["status"] == "warn"]
+    support["failed_checks"] = [item["id"] for item in checks if item["status"] == "fail"]
+    if activation["ready"] is True and not full_workflow_ready:
+        summary = _message(
+            language,
+            "Multisim 已连接。部分工作流前置检查未通过，导图和仿真尚未验证。",
+            "Multisim connected. Some prerequisites are missing. Image export and simulation untested.",
+        )
     return {
         "schema_version": SCHEMA_VERSION,
         "command": "doctor",
@@ -640,6 +662,8 @@ def collect_doctor_report(
         "language": language,
         "introspection_ready": True,
         "automation_ready": automation_ready,
+        "connection_status": connection,
+        "support_summary": support,
         "activation_checked": activation["checked"],
         "activation_ready": activation["ready"],
         "full_workflow_ready": full_workflow_ready,
