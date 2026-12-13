@@ -2,6 +2,25 @@
 
 客户端负责启动本地 MCP 服务，模型负责理解任务。使用已有客户端的模型时，无需在 EDA-mcp 中再次填写模型密钥。服务不会自动修改客户端配置、授权工具或安装 EDA 软件。
 
+## 分开选择客户端、模型和 EDA
+
+| 选择 | 负责什么 | 修改时保持不变的部分 |
+| --- | --- | --- |
+| `--client` | 宿主配置格式、连接超时、摘要偏好 | 电路和仿真器 |
+| `--model-provider` | 可选的宿主模型、API 地址和密钥环境变量名 | MCP 启动命令、工具及 EDA 环境 |
+| `--platform` | 后端、可见工具、运行时路径和 worker | 模型设置和宿主格式 |
+
+一般只选客户端和平台，沿用客户端自己的模型。需要同时生成 Qwen Code 的模型设置时，可用下面的命令。两条命令生成的 `mcpServers` 一致。
+
+```powershell
+python -m multisim_mcp config --client qwen --platform kicad
+python -m multisim_mcp config --client qwen --platform kicad --model-provider hunyuan
+```
+
+`install.py` 和 `tools/generate_agent_config.py` 也接受 `--model-provider`、`--model-id`、`--model-base-url`。模型连接使用 OpenAI 兼容接口。自定义地址需显式指定，不要把密钥放进地址。比如选 `grok` 提供方时需要提供账号可用的 `--model-id`。选 `qwen` 提供方时需要提供工作空间的 `--model-base-url`。旧写法 `--client hunyuan` 等价于 `--client qwen-code --model-provider hunyuan`。
+
+其他宿主在自己的设置里管理模型。对它们显式传模型参数会在安装前报错，避免生成看似有效、实际未生效的设置。CC Switch 负责导入和同步，最终执行工具的是接收配置的客户端。下方的工作台提供方配置独立保存。
+
 ## 按平台生成
 
 在仓库根目录用当前 Python 环境执行一条命令。下面几种组合都使用同一个包。
@@ -29,7 +48,7 @@ python -m multisim_mcp config --platform multisim --client hunyuan --output ./ed
 | `qwen` 或 `qwen-code` | 合并到 [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/features/mcp/) 的 `~/.qwen/settings.json` 或项目 `.qwen/settings.json`，通过 `qwen mcp list` 检查。 |
 | `claude-code` | 合并到 [Claude Code](https://code.claude.com/docs/en/mcp) 项目根目录的 `.mcp.json`，通过 `claude mcp list` 检查。项目配置可能等待用户批准。 |
 | `grok` | 把 TOML 表加入 [Grok Build 终端](https://docs.grok.com/build/features/mcp-servers) 的 `~/.grok/config.toml`。用 `grok mcp doctor` 检查。 |
-| `grok-ui` | 把 JSON 服务加入 [Grok Agents Window](https://docs.grok.com/build/agents-window/mcp) 的 `mcp.json`。 |
+| `grok-ui` | [官方桌面安装入口](https://docs.grok.com/build/agents-window/help/getting-started/install) 指向 Cursor。把 JSON 服务合并到 [Agents Window](https://docs.grok.com/build/agents-window/mcp) 的 ~/.cursor/mcp.json，避免与 Grok CLI 的 TOML 混用。 |
 | `workbuddy` | 在 [WorkBuddy 连接器](https://open.workbuddy.cn/docs/connector) 中添加自定义 MCP，将 `mcpServers` 条目合并到 `mcp.json`。使用支持本地 stdio 的桌面端。 |
 | `cc-switch` | 在 [CC Switch](https://github.com/farion1231/cc-switch/blob/main/docs/user-manual/en/3-extensions/3.1-mcp.md) 的 MCP 管理中新增服务并粘贴完整 JSON。单服务编辑器只粘贴该服务对象。只向需要的客户端同步，避免直接注册和同步重复。 |
 | `hunyuan` | 使用 [Qwen Code 模型提供方](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/model-providers/) 连接 [腾讯混元](https://cloud.tencent.com/document/product/1729/111007)，本机运行 EDA-mcp。新建的独立配置需要合并 `modelProviders`、`model`、`security.auth` 和 `mcpServers`。已有配置请追加模型并用 `/model` 选择，避免改动其他模型。密钥通过宿主环境变量 `HUNYUAN_API_KEY` 提供。 |
@@ -47,6 +66,16 @@ python -m multisim_mcp config --platform multisim --client hunyuan --output ./ed
 | [Grok](https://docs.x.ai/developers/rest-api-reference/inference/chat) | `python -m multisim_mcp configure --provider grok` | `XAI_API_KEY`、账号可用的 `XAI_MODEL`，可选 `XAI_BASE_URL` |
 
 模型列表探测与推理是两种请求。提供方不支持 `/models` 时，单次列表探测失败无法证明推理不可用。使用云模型会将提示及返回给模型的工具结果交给相应服务，敏感工程应遵守组织的数据规则。
+
+## 桌面端验证边界
+
+| 客户端 | 可核验的结果 | 还需要单独核对 |
+| --- | --- | --- |
+| WorkBuddy 5.12.3 | 独立用户目录下，读取 `~/.workbuddy/mcp.json` 后识别了 0、1 和 2 个用户服务。 | 未登录环境没有观察到 EDA 服务握手。配置条目数量不能证明工具可调用。 |
+| CC Switch 3.20.3 | 从独立 Claude 配置导入一个服务，保存的命令、参数、环境和 Claude 启用状态均符合预期。 | 已有数据库的合并及其他宿主的实际执行需另测。 |
+| Grok 桌面入口 Cursor 3.34.14 | 客户端主动完成 `initialize` 和 `tools/list`，Multisim 连接返回 44 个工具。 | 模型推理、账号权限与工具执行各自独立。 |
+
+接入验证可在启动命令前临时加一层透明的 stdio 记录器，只记握手方法、协议版本和工具数量。不要记录请求参数、密钥和电路内容。发现服务启动失败时，先核对模型宿主日志是否真的启动了子进程，再用同一连接在本地验证 MCP。避免重复注册或自动授权工具。
 
 ## 首次验收
 

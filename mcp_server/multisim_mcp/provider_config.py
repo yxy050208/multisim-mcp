@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import urlsplit, urlunsplit
 
+from .connection_contract import ModelReference
+
 PROVIDER_CONFIG_SCHEMA_VERSION = 1
 PROVIDER_CONFIG_ENV = "MULTISIM_MODEL_PROVIDER_CONFIG"
 
@@ -234,6 +236,22 @@ def build_provider(
     else:
         result["credential"] = None
     return result
+
+
+MODEL_PROVIDERS = tuple(_PRESETS)
+
+
+def model_reference(provider: str, model: str | None = None,
+                    base_url: str | None = None) -> ModelReference:
+    """Build host settings from explicit choices without reading process secrets."""
+    if provider in _PRESETS:
+        preset = _PRESETS[provider]
+        if not (base_url or preset["base_url"]):
+            raise ValueError(f"--model-base-url is required for provider {provider}")
+        if not (model or preset["model"]):
+            raise ValueError(f"--model-id is required for provider {provider}")
+    item = build_provider(provider, model=model, base_url=base_url, environ={})
+    return ModelReference(item["model"], item["base_url"], (item.get("credential") or {}).get("name"))
 
 
 def make_provider_config(

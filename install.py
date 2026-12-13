@@ -14,8 +14,8 @@ ROOT = Path(__file__).resolve().parent
 PACKAGE = ROOT / "mcp_server"
 sys.path.insert(0, str(PACKAGE))
 
-from multisim_mcp.cli import CLIENTS, client_extension, render_client_config
-from multisim_mcp.platform_profiles import PLATFORM_PROFILES, connection_name
+from multisim_mcp.connections import CLIENTS, add_model_options, client_extension, render_client_config
+from multisim_mcp.platform_profiles import PLATFORM_PROFILES, connection_name, platform_environment
 
 
 def write_connection(path: Path, content: str, replace: bool) -> None:
@@ -48,6 +48,7 @@ def main(argv: list[str] | None = None) -> int:
                         help=f"one or more of {', '.join(options)} (default: all, a single universal connection)")
     parser.add_argument("--client", type=str.lower, choices=CLIENTS, default="claude-desktop",
                         help="client configuration format (default: claude-desktop JSON)")
+    add_model_options(parser)
     parser.add_argument("--output-dir", type=Path, help="directory for generated client snippets")
     parser.add_argument("--force", action="store_true", help="replace conflicting generated snippets")
     parser.add_argument("--worker-python", type=Path, help="also install the Multisim MCP worker in this 32-bit Windows Python")
@@ -62,17 +63,19 @@ def main(argv: list[str] | None = None) -> int:
     directory = args.output_dir or ROOT / ".multisim-mcp" / "connections" / args.client
     extension = client_extension(args.client)
     snippets = {}
-    for platform in selected:
-        name = connection_name(platform)
-        profiles = PLATFORM_PROFILES.values() if platform == "all" else [PLATFORM_PROFILES[platform]]
-        runtime = {key: os.environ[key] for profile in profiles
-                   for key in profile.runtime_variables if os.environ.get(key)}
-        snippets[directory / f"{name}.{extension}"] = render_client_config(
-            args.client, server_name=name, python_executable=sys.executable,
-            tool_profile="full", platform=platform,
-            runtime_environment=runtime,
-            worker_python=str(worker) if worker and platform in ("all", "multisim") else None,
-        )
+    try:
+        for platform in selected:
+            name = connection_name(platform)
+            runtime = platform_environment(platform, os.environ)
+            snippets[directory / f"{name}.{extension}"] = render_client_config(
+                args.client, server_name=name, python_executable=sys.executable,
+                tool_profile="full", platform=platform,
+                runtime_environment=runtime, model_provider=args.model_provider,
+                model_id=args.model_id, model_base_url=args.model_base_url,
+                worker_python=str(worker) if worker and platform in ("all", "multisim") else None,
+            )
+    except ValueError as exc:
+        parser.error(str(exc))
     try:
         for path, content in snippets.items():
             if not args.force and path.exists() and path.read_text(encoding="utf-8") != content:

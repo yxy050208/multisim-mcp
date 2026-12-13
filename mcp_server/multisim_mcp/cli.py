@@ -5,10 +5,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Sequence
 
 from multisim_mcp import __version__, cli_boards, cli_capabilities, cli_doctor, cli_experiments, cli_projects
 from multisim_mcp.cli_common import SCHEMA_VERSION, _cli_error, _load_module
@@ -24,198 +23,10 @@ from multisim_mcp.command_defaults import (
     DEFAULT_WORKBENCH_API_HOST,
     DEFAULT_WORKBENCH_API_PORT,
 )
-from multisim_mcp.tool_profiles import TOOL_PROFILE_ENV, TOOL_PROFILES
+from multisim_mcp.tool_profiles import TOOL_PROFILES
 from multisim_mcp.platform_profiles import PLATFORM_ENV, PLATFORM_PROFILES, connection_name
-
-
-CLIENT_ALIASES = {
-    "qwen": "qwen-code", "qwencode": "qwen-code",
-    "claudecode": "claude-code", "clawcode": "claude-code",
-    "gork": "grok", "grok-build": "grok", "workbody": "workbuddy",
-    "ccswitch": "cc-switch", "混元": "hunyuan",
-}
-AGENT_CLIENTS = ("qwen-code", "claude-code", "grok", "grok-ui", "workbuddy", "cc-switch", "hunyuan")
-CLIENTS = ("claude-desktop", "codex", "deepseek-harness", "generic", *AGENT_CLIENTS, *CLIENT_ALIASES)
-
-
-def client_extension(client: str) -> str:
-    name = CLIENT_ALIASES.get(client, client)
-    return {"codex": "toml", "grok": "toml", "deepseek-harness": "yaml"}.get(name, "json")
-
-
-MODEL_PROVIDERS = ("deepseek", "openai", "ollama", "openai-compatible", "qwen", "hunyuan", "grok")
-_SERVER_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
-_HARNESS_SERVER_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
-
-
-def _server_spec(
-    python_executable: str,
-    worker_python: str | None,
-    template_dir: str | None,
-    work_dir: str | None,
-    tool_profile: str | None,
-    artifact_export_dir: str | None,
-    runtime_environment: dict[str, str] | None = None,
-) -> dict[str, Any]:
-    def normalize(value: str) -> str:
-        return os.path.abspath(os.path.expanduser(value))
-
-    environment = dict(runtime_environment or {})
-    if worker_python:
-        from .com_worker_client import WORKER_PYTHON_ENV
-
-        environment[WORKER_PYTHON_ENV] = normalize(worker_python)
-    if template_dir:
-        environment["MULTISIM_MCP_TEMPLATE_DIR"] = normalize(template_dir)
-    if work_dir:
-        resolved_work_dir = normalize(work_dir)
-        if " " in resolved_work_dir:
-            raise ValueError("work directory must not contain spaces")
-        environment["MULTISIM_MCP_WORKDIR"] = resolved_work_dir
-    if tool_profile:
-        environment[TOOL_PROFILE_ENV] = tool_profile
-    if artifact_export_dir:
-        from .experiment_resources import ARTIFACT_EXPORT_DIR_ENV
-
-        resolved_export_dir = Path(normalize(artifact_export_dir))
-        if resolved_export_dir == Path(resolved_export_dir.anchor):
-            raise ValueError("artifact export directory must not be a filesystem root")
-        environment[ARTIFACT_EXPORT_DIR_ENV] = str(resolved_export_dir)
-    result: dict[str, Any] = {
-        "command": normalize(python_executable),
-        "args": ["-m", "multisim_mcp.server"],
-    }
-    if environment:
-        result["env"] = environment
-    return result
-
-
-def _toml_string(value: str) -> str:
-    return json.dumps(value, ensure_ascii=False)
-
-
-def _render_deepseek_harness_config(
-    server_name: str, spec: dict[str, Any]
-) -> str:
-    """Render a Cordis insert patch for the official Harness MCP client."""
-    if not _HARNESS_SERVER_NAME_RE.fullmatch(server_name):
-        raise ValueError(
-            "DeepSeek Harness server name must be 1-32 characters and contain "
-            "only letters, digits, underscore, and hyphen"
-        )
-
-    # JSON string literals are valid YAML scalars and avoid path escaping bugs on
-    # Windows. Keep this fragment dependency-free so it works in the 32-bit host.
-    lines = [
-        "- insert:",
-        f"    - id: {_toml_string(f'mcp-{server_name}')}",
-        '      name: "@deepseek-ai/dsh-mcp-client"',
-        "      config:",
-        f"        serverName: {_toml_string(server_name)}",
-        '        transport: "stdio"',
-        f"        command: {_toml_string(spec['command'])}",
-        "        args:",
-    ]
-    lines.extend(f"          - {_toml_string(item)}" for item in spec["args"])
-    if spec.get("env"):
-        lines.append("        env:")
-        lines.extend(
-            f"          {key}: {_toml_string(value)}"
-            for key, value in sorted(spec["env"].items())
-        )
-    lines.extend(
-        [
-            "        failOnStartupError: true",
-            "        toolCallTimeoutMs: 120000",
-            "        reconnect:",
-            "          enabled: true",
-            "          initialDelayMs: 500",
-            "          maxDelayMs: 30000",
-            "          maxAttempts: 10",
-        ]
-    )
-    return "\n".join(lines) + "\n"
-
-
-def render_client_config(
-    client: str,
-    server_name: str | None = None,
-    python_executable: str | None = None,
-    worker_python: str | None = None,
-    template_dir: str | None = None,
-    work_dir: str | None = None,
-    tool_profile: str | None = None,
-    artifact_export_dir: str | None = None,
-    runtime_environment: dict[str, str] | None = None,
-    platform: str | None = None,
-) -> str:
-    """Render a copy-pasteable MCP client configuration fragment."""
-    client = CLIENT_ALIASES.get(client, client)
-    if client not in CLIENTS:
-        raise ValueError(f"unsupported client: {client}")
-    if platform is not None and platform not in ("all", *PLATFORM_PROFILES):
-        raise ValueError(f"unsupported EDA platform: {platform}")
-    if server_name is None:
-        server_name = connection_name(platform)
-    if not _SERVER_NAME_RE.fullmatch(server_name):
-        raise ValueError(
-            "server name may contain only letters, digits, dot, underscore, and hyphen"
-        )
-    if tool_profile is not None and tool_profile not in TOOL_PROFILES:
-        raise ValueError(f"unsupported tool profile: {tool_profile}")
-    spec = _server_spec(
-        python_executable or sys.executable,
-        worker_python,
-        template_dir,
-        work_dir,
-        tool_profile,
-        artifact_export_dir,
-        {**(runtime_environment or {}), PLATFORM_ENV: platform} if platform else runtime_environment,
-    )
-    if client == "deepseek-harness":
-        return _render_deepseek_harness_config(server_name, spec)
-    if client in AGENT_CLIENTS and platform in (None, "all", "multisim"):
-        spec.setdefault("env", {})["MULTISIM_MCP_COMPACT_TRANSIENT"] = "1"
-    if client in {"codex", "grok"}:
-        # Dotted names must refer to one server, not a hierarchy of TOML tables.
-        name = _toml_string(server_name) if "." in server_name else server_name
-        lines = [
-            f"[mcp_servers.{name}]",
-            f"command = {_toml_string(spec['command'])}",
-            "args = [" + ", ".join(_toml_string(item) for item in spec["args"]) + "]",
-        ]
-        if client == "grok":
-            lines.extend(["startup_timeout_sec = 30", "tool_timeout_sec = 120"])
-        if spec.get("env"):
-            lines.append("")
-            lines.append(f"[mcp_servers.{name}.env]")
-            lines.extend(
-                f"{key} = {_toml_string(value)}"
-                for key, value in sorted(spec["env"].items())
-            )
-        return "\n".join(lines) + "\n"
-    payload: dict[str, Any]
-    if client == "claude-desktop" or client in AGENT_CLIENTS:
-        if client in {"claude-code", "workbuddy", "cc-switch"}:
-            spec["type"] = "stdio"
-        if client in {"workbuddy", "qwen-code", "hunyuan"}:
-            spec["timeout"] = 120000
-        payload = {"mcpServers": {server_name: spec}}
-        if client == "hunyuan":
-            # Qwen Code hosts local stdio and sends model requests to Hunyuan.
-            # Never copy a secret or an ambient endpoint into this snippet.
-            from .provider_config import build_provider
-
-            provider = build_provider("hunyuan", environ={})
-            payload["security"] = {"auth": {"selectedType": "openai"}}
-            payload["model"] = {"name": provider["model"]}
-            payload["modelProviders"] = {"openai": [{
-                "id": provider["model"], "envKey": provider["credential"]["name"],
-                "baseUrl": provider["base_url"],
-            }]}
-    else:
-        payload = spec
-    return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+from multisim_mcp.connections import AGENT_CLIENTS, CLIENTS, add_model_options, client_extension, render_client_config
+from multisim_mcp.provider_config import MODEL_PROVIDERS
 
 
 def _write_config(path: str, content: str, force: bool) -> Path:
@@ -1018,6 +829,7 @@ def build_parser() -> argparse.ArgumentParser:
         "config", help="generate an MCP client configuration fragment"
     )
     config.add_argument("--client", type=str.lower, choices=CLIENTS, required=True)
+    add_model_options(config)
     config.add_argument("--name", help="MCP server name (defaults to the selected connection name)")
     config.add_argument("--platform", choices=("all", *PLATFORM_PROFILES), help="select the EDA connection")
     config.add_argument(
@@ -1287,6 +1099,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             content = render_client_config(
                 args.client,
+                model_provider=args.model_provider,
+                model_id=args.model_id,
+                model_base_url=args.model_base_url,
                 server_name=args.name,
                 python_executable=args.python,
                 worker_python=args.worker_python,
