@@ -78,7 +78,7 @@ def _inventory(client, path: Path, export: Path, *, feedback=False) -> tuple[dic
     return pins, {name: _read(client, name) for name in names}
 
 
-def _measure(client, path: Path, goal: GainGoal | SweepGoal, timeout: float) -> dict:
+def _measure(client, path: Path, goal: GainGoal | SweepGoal, timeout: float, *, edge_probe=None) -> dict:
     _binding(client.circuit_info(), path)
     available = client.enum_outputs(0)
     missing = [name for name in goal.channels if name not in available]
@@ -92,7 +92,7 @@ def _measure(client, path: Path, goal: GainGoal | SweepGoal, timeout: float) -> 
     else:
         data = client.run_ac_single_frequency(goal.channels, goal.frequency, timeout, 1,
                                               rpc_timeout=timeout + 5)
-    result = goal.evaluate(data)
+    result = goal.evaluate(data) if edge_probe is None else goal.evaluate(data, edge_probe=edge_probe)
     _binding(client.circuit_info(), path)
     return result
 

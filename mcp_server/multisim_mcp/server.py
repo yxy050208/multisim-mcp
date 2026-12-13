@@ -1799,14 +1799,18 @@ def run_ac_sweep(
     acceptance: dict | None = None,
     adjust_component: str | None = None,
     candidate_values: list[float] | None = None,
+    corners: dict | None = None,
 ) -> dict:
     """AC rows, or test/tune a project_path copy in a new output_dir with [Vin,Vout].
     Log sweep (type 0). acceptance example: {"points":[{"hz":100,"gain":3,"tolerance_pct":2,
     "phase_deg":0,"phase_tolerance_deg":5}],"response":"lowpass","reference_hz":100,
     "cutoff_hz":1000,"tolerance_pct":5}. For bandpass use bandwidth_hz. Optional
-    adjust_component and candidate_values (SI) limit one-part trials.
+    adjust_component and candidate_values (SI) limit one-part trials. Optional corners:
+    {"tolerances_pct":{"R1":1},"passive_tempco_ppm_c":{"R1":100},"passive_temperatures_c":[0,70],
+    "supplies":{"VCC":{"probe":"V(rail)","values_v":[12]}}}. With corners, provide both trial
+    arguments to tune, or neither for verification only. No global temperature control.
     """
-    if any(v is not None for v in (project_path, output_dir, acceptance, adjust_component, candidate_values)):
+    if any(v is not None for v in (project_path, output_dir, acceptance, adjust_component, candidate_values, corners)):
         from .native_gain_task import accept_gain
         from .sweep_acceptance import SweepGoal
 
@@ -1815,6 +1819,16 @@ def run_ac_sweep(
             raise ValueError("验收使用十倍频程对数扫描，num_points 必须为正整数。")
         goal = SweepGoal(output_names, start_frequency, stop_frequency,
                          max(100, num_points), max_points, acceptance)
+        if corners is not None:
+            from .native_corners import accept_corners
+
+            if "run_ac_single_frequency" not in _WINDOW.allowed:
+                raise ValueError("工况验收需要单频边界复核权限。")
+            if corners.get("supplies") and "run_dc_operating_point" not in _WINDOW.allowed:
+                raise ValueError("电源工况需要直流工作点分析。")
+            return accept_corners(project_path=project_path, output_dir=output_dir, goal=goal,
+                                  timeout=timeout, corners=corners, adjust_component=adjust_component,
+                                  candidate_values=candidate_values)
         return accept_gain(project_path=project_path, output_dir=output_dir, goal=goal,
                            timeout=timeout, adjust_component=adjust_component, candidate_values=candidate_values)
     return client.run_ac_sweep(

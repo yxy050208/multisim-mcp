@@ -14,7 +14,7 @@ _HINTS = {
     "打开": ("open_circuit",), "保存": ("save_circuit",),
     "增益": ("run_ac_single_frequency",), "gain": ("run_ac_single_frequency",),
     "工程验收": ("run_ac_single_frequency", "run_ac_sweep"),
-    **{term: ("run_ac_sweep",) for term in ("多频", "扫频", "带宽", "截止", "相位", "反馈", "运放",
+    **{term: ("run_ac_sweep",) for term in ("容差", "温漂", "工况", "tolerance", "多频", "扫频", "带宽", "截止", "相位", "反馈", "运放",
                                             "滤波", "bandwidth", "phase", "cutoff", "feedback")},
     "工程验证": ("run_transient",), "verify circuit": ("run_transient",),
     "仿真": ("run_transient", "run_spice_netlist", "run_circuit_experiment",

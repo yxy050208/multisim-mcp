@@ -70,6 +70,42 @@ def _edges(curve, ref, kind):
     return {"half_power_gain": level, **bounds}
 
 
+def _probe_edge(curve, edges, kind, reference, limits, probe):
+    """Narrow one monotone crossing with direct measurements at the mask limits."""
+    side = "upper" if kind == "lowpass" else "lower"
+    lo, hi = edges[side + "_bracket"]
+    level = edges["half_power_gain"]
+    a, b = (_sample(curve, f)[0] for f in (lo, hi))
+    samples = []
+    for boundary in limits:
+        if not lo <= boundary <= hi:
+            continue
+        row = probe(boundary)
+        g = row["gain"]
+        if (not _positive(g) or not min(a, b) <= g <= max(a, b)
+                or (kind == "lowpass" and boundary <= reference)
+                or (kind == "highpass" and boundary >= reference)):
+            raise GainEvidenceError("edge_inconsistent", "边界测量与扫频区间不一致。")
+        samples.append({"hz": boundary, "gain": g, "phase_deg": row["phase_deg"]})
+        if math.isclose(g, level, rel_tol=1e-12):
+            lo = hi = boundary
+            break
+        if (g > level) == (kind == "lowpass"):
+            lo, a = boundary, g
+        else:
+            hi, b = boundary, g
+    if not samples:
+        raise GainEvidenceError("grid_limit", "无法在当前扫频区间复核边界。")
+    f = lo if lo == hi else math.exp(_interpolate(
+        math.log(level), math.log(a), math.log(b), math.log(lo), math.log(hi)))
+    if lo != hi and not lo < f < hi:
+        raise GainEvidenceError("grid_limit", "边界处数值精度不足，无法判定。")
+    for key in (side, "cutoff", "bandwidth"):
+        if key in edges:
+            edges[key], edges[key + "_bracket"] = f, [lo, hi]
+    return samples
+
+
 @dataclass(frozen=True)
 class SweepGoal:
     channels: list[str]
@@ -126,7 +162,7 @@ class SweepGoal:
         if not points and "tolerance_pct" not in m:
             raise ValueError("至少指定一项验收目标。")
 
-    def evaluate(self, data):
+    def evaluate(self, data, *, edge_probe=None):
         curve = _curve(data, self)
         checks = {}
         for item in self.mask.get("points", []):
@@ -137,6 +173,7 @@ class SweepGoal:
             if "phase_deg" in item:
                 checks[f"phase@{f}"] = _check(math.remainder(ph, 360), item["phase_deg"],
                                               item["phase_tolerance_deg"], phase=True)
+        samples = []
         edges = {}
         if "response" in self.mask:
             edges = _edges(curve, self.mask["reference_hz"], self.mask["response"])
@@ -144,15 +181,19 @@ class SweepGoal:
                 if key + "_hz" in self.mask:
                     target = self.mask[key + "_hz"]
                     tol = self.mask["tolerance_pct"]
-                    check = checks[key + "_hz"] = _check(edges[key], target, tol)
                     lo, hi = edges[key + "_bracket"]
                     lower, upper = target*(1-tol/100), target*(1+tol/100)
                     if not (lower <= lo <= hi <= upper or hi < lower or lo > upper):
-                        raise GainEvidenceError("grid_limit", "交点区间跨越验收边界，请提高 num_points。")
+                        if edge_probe is None or self.mask["response"] == "bandpass":
+                            raise GainEvidenceError("grid_limit", "交点区间跨越验收边界，请提高 num_points。")
+                        samples = _probe_edge(curve, edges, self.mask["response"], self.mask["reference_hz"],
+                                              (lower, upper), edge_probe)
+                    checks[key + "_hz"] = _check(edges[key], target, tol)
         ratios = [v["error"]/v["limit"] for v in checks.values()]
         if not all(map(math.isfinite, ratios)):
             raise ValueError("Invalid mask")
-        return {"curve": curve, "edges_hz": edges, "checks": checks,
+        return {**({"edge_samples": samples} if samples else {}),
+                "curve": curve, "edges_hz": edges, "checks": checks,
                 "pass": all(v["pass"] for v in checks.values()), "worst_ratio": max(ratios)}
 
 

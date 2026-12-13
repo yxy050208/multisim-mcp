@@ -1,0 +1,56 @@
+{
+  "project_path": "D:/EDA/filter.ms14",
+  "output_dir": "D:/EDA/results/filter-01",
+  "output_names": [
+    "V(OutProbe)",
+    "V(OutProbe1)"
+  ],
+  "start_frequency": 10,
+  "stop_frequency": 1000000.0,
+  "num_points": 160,
+  "acceptance": {
+    "response": "lowpass",
+    "reference_hz": 10,
+    "cutoff_hz": 1061,
+    "tolerance_pct": 3,
+    "points": [
+      {
+        "hz": 10,
+        "gain": 3,
+        "tolerance_pct": 2,
+        "phase_deg": 180,
+        "phase_tolerance_deg": 3
+      },
+      {
+        "hz": 1000,
+        "gain": 2.18,
+        "tolerance_pct": 2,
+        "phase_deg": 137,
+        "phase_tolerance_deg": 3
+      },
+      {
+        "hz": 10000,
+        "gain": 0.317,
+        "tolerance_pct": 4,
+        "phase_deg": 96,
+        "phase_tolerance_deg": 3
+      }
+    ]
+  },
+  "corners": {
+    "tolerances_pct": {
+      "C1": 1
+    },
+    "passive_tempco_ppm_c": {
+      "C1": 100
+    },
+    "passive_temperatures_c": [
+      -20,
+      70
+    ]
+  },
+  "adjust_component": "C1",
+  "candidate_values": [
+    1e-08
+  ]
+}

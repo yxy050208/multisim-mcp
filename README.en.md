@@ -187,6 +187,11 @@ If `run_transient` is unavailable in the current profile, the client should repo
 before starting a different experiment. Share only a reviewed `support_summary` and failure
 stage. Full diagnostics can contain local paths.
 
+The development build also accepts optional [corner scenarios](docs/MULTI_CLIENT_INSTALL.md#元件容差温漂和供电工况复验)
+in `run_ac_sweep`. Test tolerance endpoints, passive linear temperature drift and
+DC supplies with measured rail voltages. The verdict covers the listed cases only.
+No global temperature or semiconductor temperature control is implied.
+
 For [multi-frequency acceptance](docs/MULTI_CLIENT_INSTALL.md#多频点验收与反馈诊断), call
 `run_ac_sweep` with a saved `project_path`, a new `output_dir`, input and output voltage
 probes and an `acceptance` mask. Check gain, phase, cutoff or bandwidth in one call.
