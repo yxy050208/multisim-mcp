@@ -18,7 +18,7 @@
 python install.py kicad ngspice --client codex
 ```
 
-安装命令打印配置文件的路径。默认生成 Claude Desktop 的 `mcpServers` JSON，目录为 `.multisim-mcp/connections/claude-desktop/`。将所选文件里的条目加入客户端现有配置，重启客户端即可使用。`--client` 也支持 `codex`、`deepseek-harness` 和 `generic`。通用连接名为 `eda`，各平台分别使用 `eda-kicad` 等名字。重复安装可以复用相同的配置。用 `--output-dir` 指定其他目录，或用 `--force` 更新安装器生成的片段。
+安装命令打印配置文件的路径。默认生成 Claude Desktop 的 `mcpServers` JSON，目录为 `.multisim-mcp/connections/claude-desktop/`。将所选文件里的条目加入客户端现有配置，重启客户端即可使用。`--client` 也支持 `codex`、`deepseek-harness`、`generic` 以及 [Qwen Code、Claude Code、Grok、WorkBuddy、混元与 CC Switch](MULTI_CLIENT_INSTALL.md)。通用连接名为 `eda`，各平台分别使用 `eda-kicad` 等名字。重复安装可以复用相同的配置。用 `--output-dir` 指定其他目录，或用 `--force` 更新安装器生成的片段。
 
 ## 复用本机软件
 

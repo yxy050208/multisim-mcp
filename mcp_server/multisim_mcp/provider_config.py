@@ -36,6 +36,30 @@ _PRESETS: dict[str, dict[str, str | None]] = {
         "model_env": "DEEPSEEK_MODEL",
         "models_path": "/models",
     },
+    "qwen": {
+        "base_url": None,  # Region and workspace specific.
+        "model": "qwen-plus",
+        "api_key_env": "DASHSCOPE_API_KEY",
+        "base_url_env": "DASHSCOPE_BASE_URL",
+        "model_env": "QWEN_MODEL",
+        "models_path": "/models",
+    },
+    "hunyuan": {
+        "base_url": "https://api.hunyuan.cloud.tencent.com/v1",
+        "model": "hunyuan-turbos-latest",
+        "api_key_env": "HUNYUAN_API_KEY",
+        "base_url_env": "HUNYUAN_BASE_URL",
+        "model_env": "HUNYUAN_MODEL",
+        "models_path": "/models",
+    },
+    "grok": {
+        "base_url": "https://api.x.ai/v1",
+        "model": None,
+        "api_key_env": "XAI_API_KEY",
+        "base_url_env": "XAI_BASE_URL",
+        "model_env": "XAI_MODEL",
+        "models_path": "/models",
+    },
     "openai": {
         "base_url": "https://api.openai.com/v1",
         "model": None,
@@ -360,7 +384,19 @@ def discover_provider_config(
                 )
             )
 
-    priority = ("deepseek", "openai", "ollama", "openai-compatible")
+    extra = ("qwen", "hunyuan", "grok")
+    for name in extra:
+        preset = _PRESETS[name]
+        if not str(env.get(str(preset["api_key_env"]), "")).strip():
+            continue
+        missing = [str(preset[field + "_env"]) for field in ("base_url", "model")
+                   if not preset[field] and not str(env.get(str(preset[field + "_env"]), "")).strip()]
+        if missing:
+            skipped.append({"provider": name, "missing": missing})
+        else:
+            detected.append(build_provider(name, environ=env))
+
+    priority = ("deepseek", "openai", "ollama", "openai-compatible", *extra)
     ids = {item["id"] for item in detected}
     active = next((item for item in priority if item in ids), None)
     return {

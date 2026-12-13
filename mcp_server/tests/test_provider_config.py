@@ -39,6 +39,22 @@ class _Response:
 
 
 class ProviderConfigTest(unittest.TestCase):
+    def test_new_model_presets_keep_keys_out_of_config_and_preserve_priority(self):
+        values = {"DASHSCOPE_API_KEY": "fake-key", "HUNYUAN_API_KEY": "fake-key",
+                  "XAI_API_KEY": "fake-key", "DEEPSEEK_API_KEY": "fake-key"}
+        incomplete = discover_provider_config(values)
+        self.assertEqual(incomplete["skipped"], [
+            {"provider": "qwen", "missing": ["DASHSCOPE_BASE_URL"]},
+            {"provider": "grok", "missing": ["XAI_MODEL"]}])
+        values.update(DASHSCOPE_BASE_URL="https://workspace.example/compatible-mode/v1", XAI_MODEL="chosen")
+        report = discover_provider_config(values)
+        self.assertNotIn("fake-key", json.dumps(report))
+        config = validate_provider_config(report["config"])
+        self.assertEqual(config["active_provider"], "deepseek")
+        self.assertEqual(config["providers"]["grok"]["model"], "chosen")
+        self.assertEqual(config["providers"]["qwen"]["credential"]["name"], "DASHSCOPE_API_KEY")
+        self.assertEqual(config["providers"]["hunyuan"]["base_url"], "https://api.hunyuan.cloud.tencent.com/v1")
+
     def test_windows_default_path_uses_local_app_data(self) -> None:
         path = default_provider_config_path(
             {"LOCALAPPDATA": r"C:\LocalAppData"}, os_name="nt"

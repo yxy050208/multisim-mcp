@@ -7,6 +7,8 @@
 
 Multi-platform circuit design, simulation and board revision review. Generate editable Multisim circuits, verify KiCad boards or locate ERC findings in original EasyEDA Pro reports. The package and CLI use the established name `multisim-mcp`. [Platform capabilities](docs/EDA_INSTALL.md)
 
+[Connect Qwen Code, Claude Code, Grok, WorkBuddy, Hunyuan and CC Switch](docs/MULTI_CLIENT_INSTALL.md)
+
 ## Install for your EDA platform
 
 From a source checkout, run `python install.py` for the universal connection. Use `python install.py lceda-pro` for EasyEDA Pro, or select `kicad`, `multisim`, `ngspice`, `gnucap` or `ltspice`. To set up two connections, run `python install.py kicad ngspice --client codex` and add the printed snippets to your MCP client. Each connection uses your existing EDA installation. [Platform setup](docs/EDA_INSTALL.md) · [First run with a 1 kHz Multisim circuit or an EasyEDA Pro board revision](examples/first-use/README.md)

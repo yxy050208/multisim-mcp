@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent
 PACKAGE = ROOT / "mcp_server"
 sys.path.insert(0, str(PACKAGE))
 
-from multisim_mcp.cli import CLIENTS, render_client_config
+from multisim_mcp.cli import CLIENTS, client_extension, render_client_config
 from multisim_mcp.platform_profiles import PLATFORM_PROFILES, connection_name
 
 
@@ -46,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     options = ("all", *PLATFORM_PROFILES)
     parser.add_argument("platforms", nargs="*", metavar="PLATFORM",
                         help=f"one or more of {', '.join(options)} (default: all, a single universal connection)")
-    parser.add_argument("--client", choices=CLIENTS, default="claude-desktop",
+    parser.add_argument("--client", type=str.lower, choices=CLIENTS, default="claude-desktop",
                         help="client configuration format (default: claude-desktop JSON)")
     parser.add_argument("--output-dir", type=Path, help="directory for generated client snippets")
     parser.add_argument("--force", action="store_true", help="replace conflicting generated snippets")
@@ -60,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--worker-python requires a Multisim or universal connection on Windows")
     worker = args.worker_python.resolve() if args.worker_python else None
     directory = args.output_dir or ROOT / ".multisim-mcp" / "connections" / args.client
-    extension = {"codex": "toml", "deepseek-harness": "yaml"}.get(args.client, "json")
+    extension = client_extension(args.client)
     snippets = {}
     for platform in selected:
         name = connection_name(platform)

@@ -1678,7 +1678,8 @@ def run_transient(
         raise ValueError("仿真超时必须是正有限数。Invalid timeout.")
     if experiment and repeat_flag:
         raise ValueError("实验配置仅运行一次，禁止后台重复触发。")
-    summary = experiment if compact is None else compact
+    default_summary = experiment or os.environ.get("MULTISIM_MCP_COMPACT_TRANSIENT") == "1"
+    summary = default_summary if compact is None else compact
     result = client.run_transient(
         output_name, sample_rate, num_samples, duration, repeat_flag,
         min(timeout, 80.0) if experiment else timeout, max_points,

@@ -28,8 +28,22 @@ from multisim_mcp.tool_profiles import TOOL_PROFILE_ENV, TOOL_PROFILES
 from multisim_mcp.platform_profiles import PLATFORM_ENV, PLATFORM_PROFILES, connection_name
 
 
-CLIENTS = ("claude-desktop", "codex", "deepseek-harness", "generic")
-MODEL_PROVIDERS = ("deepseek", "openai", "ollama", "openai-compatible")
+CLIENT_ALIASES = {
+    "qwen": "qwen-code", "qwencode": "qwen-code",
+    "claudecode": "claude-code", "clawcode": "claude-code",
+    "gork": "grok", "grok-build": "grok", "workbody": "workbuddy",
+    "ccswitch": "cc-switch", "混元": "hunyuan",
+}
+AGENT_CLIENTS = ("qwen-code", "claude-code", "grok", "grok-ui", "workbuddy", "cc-switch", "hunyuan")
+CLIENTS = ("claude-desktop", "codex", "deepseek-harness", "generic", *AGENT_CLIENTS, *CLIENT_ALIASES)
+
+
+def client_extension(client: str) -> str:
+    name = CLIENT_ALIASES.get(client, client)
+    return {"codex": "toml", "grok": "toml", "deepseek-harness": "yaml"}.get(name, "json")
+
+
+MODEL_PROVIDERS = ("deepseek", "openai", "ollama", "openai-compatible", "qwen", "hunyuan", "grok")
 _SERVER_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _HARNESS_SERVER_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
@@ -136,6 +150,7 @@ def render_client_config(
     platform: str | None = None,
 ) -> str:
     """Render a copy-pasteable MCP client configuration fragment."""
+    client = CLIENT_ALIASES.get(client, client)
     if client not in CLIENTS:
         raise ValueError(f"unsupported client: {client}")
     if platform is not None and platform not in ("all", *PLATFORM_PROFILES):
@@ -159,23 +174,45 @@ def render_client_config(
     )
     if client == "deepseek-harness":
         return _render_deepseek_harness_config(server_name, spec)
-    if client == "codex":
+    if client in AGENT_CLIENTS and platform in (None, "all", "multisim"):
+        spec.setdefault("env", {})["MULTISIM_MCP_COMPACT_TRANSIENT"] = "1"
+    if client in {"codex", "grok"}:
+        # Dotted names must refer to one server, not a hierarchy of TOML tables.
+        name = _toml_string(server_name) if "." in server_name else server_name
         lines = [
-            f"[mcp_servers.{server_name}]",
+            f"[mcp_servers.{name}]",
             f"command = {_toml_string(spec['command'])}",
             "args = [" + ", ".join(_toml_string(item) for item in spec["args"]) + "]",
         ]
+        if client == "grok":
+            lines.extend(["startup_timeout_sec = 30", "tool_timeout_sec = 120"])
         if spec.get("env"):
             lines.append("")
-            lines.append(f"[mcp_servers.{server_name}.env]")
+            lines.append(f"[mcp_servers.{name}.env]")
             lines.extend(
                 f"{key} = {_toml_string(value)}"
                 for key, value in sorted(spec["env"].items())
             )
         return "\n".join(lines) + "\n"
     payload: dict[str, Any]
-    if client == "claude-desktop":
+    if client == "claude-desktop" or client in AGENT_CLIENTS:
+        if client in {"claude-code", "workbuddy", "cc-switch"}:
+            spec["type"] = "stdio"
+        if client in {"workbuddy", "qwen-code", "hunyuan"}:
+            spec["timeout"] = 120000
         payload = {"mcpServers": {server_name: spec}}
+        if client == "hunyuan":
+            # Qwen Code hosts local stdio and sends model requests to Hunyuan.
+            # Never copy a secret or an ambient endpoint into this snippet.
+            from .provider_config import build_provider
+
+            provider = build_provider("hunyuan", environ={})
+            payload["security"] = {"auth": {"selectedType": "openai"}}
+            payload["model"] = {"name": provider["model"]}
+            payload["modelProviders"] = {"openai": [{
+                "id": provider["model"], "envKey": provider["credential"]["name"],
+                "baseUrl": provider["base_url"],
+            }]}
     else:
         payload = spec
     return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
@@ -980,7 +1017,7 @@ def build_parser() -> argparse.ArgumentParser:
     config = subparsers.add_parser(
         "config", help="generate an MCP client configuration fragment"
     )
-    config.add_argument("--client", choices=CLIENTS, required=True)
+    config.add_argument("--client", type=str.lower, choices=CLIENTS, required=True)
     config.add_argument("--name", help="MCP server name (defaults to the selected connection name)")
     config.add_argument("--platform", choices=("all", *PLATFORM_PROFILES), help="select the EDA connection")
     config.add_argument(

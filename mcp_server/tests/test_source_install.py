@@ -20,6 +20,21 @@ with patch.object(sys, "path", sys.path.copy()):
 
 
 class SourceInstallTest(unittest.TestCase):
+    def test_host_formats_and_aliases_follow_platform_selection(self):
+        for name, suffix in (("Gork", "toml"), ("grok-ui", "json"), ("ccswitch", "json"),
+                             ("hunyuan", "json"), ("workbody", "json"), ("claudecode", "json")):
+            with (self.subTest(name=name), tempfile.TemporaryDirectory() as tmp,
+                  patch("subprocess.run") as run, redirect_stdout(StringIO())):
+                self.assertEqual(install(["kicad", "--client", name, "--output-dir", tmp]), 0)
+                run.assert_called_once()
+                data = (Path(tmp) / f"eda-kicad.{suffix}").read_text(encoding="utf-8")
+                if suffix == "json":
+                    entry = json.loads(data)["mcpServers"]["eda-kicad"]
+                    self.assertEqual(entry["env"][PLATFORM_ENV], "kicad")
+                else:
+                    self.assertIn("[mcp_servers.eda-kicad]", data)
+                self.assertNotIn("MULTISIM_MCP_WORKER_PYTHON", data)
+
     def test_combined_install_only_provisions_python_and_scopes_runtime_paths(self):
         with tempfile.TemporaryDirectory() as tmp, patch("subprocess.run") as run, redirect_stdout(StringIO()):
             args = ["kicad", "ngspice", "ngspice", "--output-dir", tmp]

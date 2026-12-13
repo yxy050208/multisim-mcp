@@ -7,6 +7,8 @@
 
 多平台电路设计、仿真与改版复核。可以用 Multisim 生成可编辑电路，用 KiCad 验证板卡，或从嘉立创 EDA 专业版的原生报告追查 ERC 告警。公开安装包和原有命令继续使用 `multisim-mcp`。[平台与能力](docs/EDA_INSTALL.md)
 
+[Qwen Code、Claude Code、Grok、WorkBuddy、混元与 CC Switch 接入指南](docs/MULTI_CLIENT_INSTALL.md)
+
 ## 按 EDA 平台安装
 
 从仓库根目录运行 `python install.py` 安装通用 MCP 接入。只用一个平台时，可以运行 `python install.py lceda-pro` 接入嘉立创专业版，或选择 `kicad`、`multisim`、`ngspice`、`gnucap`、`ltspice`。用 `python install.py kicad ngspice --client codex` 可以一次生成两条独立连接。安装器复用本机已有的 EDA 软件，并打印客户端配置片段的位置。[平台安装](docs/EDA_INSTALL.md) · [首次使用：Multisim 的 1 kHz RC 波形与嘉立创的真实焊盘改版](examples/first-use/README.md)
