@@ -54,29 +54,38 @@ def _consistent(first, replay):
     return True
 
 
+def trace_runner(config, exe, deadline, roots, stream, *, fine=False):
+    part = config["regulator"]
+    models = [solver.library("CSD13380F3", roots[0]), solver.library(part, roots[0]),
+              ti.load_model("TLV9062IDR", roots[1])]
+
+    def run(candidate, preload):
+        rows = solver.simulate(exe, deadline, candidate, models, preload, fine=fine)
+        record = dict(regulator=part, delay_us=candidate["delay_us"] if preload else None,
+                      preload=preload, fine=fine, rows=rows)
+        if config["kind"] == "rail-sar-v2":
+            record.update({k: candidate[k] for k in ("input_v", "isolation_ohm", "load_pf", "clock_khz")})
+        json.dump(record, stream, allow_nan=False, separators=(",", ":"))
+        stream.write("\n")
+        ti.remaining(deadline)
+        return Trace(rows)
+
+    return run
+
+
+def evaluate(config, exe, deadline, roots, stream, *, fine=False):
+    run = trace_runner(config, exe, deadline, roots, stream, fine=fine)
+    control = run(config, None)
+    for delay in [config["delay_us"], *config["delay_options_us"]]:
+        trial = dict(config, delay_us=delay)
+        runs = {pre: measure(trial, control, run(trial, pre), pre) for pre in ("low", "high")}
+        yield assess(trial, runs)
+
+
 def _search(project, exe, deadline, roots, report, stream):
-    def evaluate(config, fine=False):
-        part = config["regulator"]
-        models = [solver.library("CSD13380F3", roots[0]), solver.library(part, roots[0]),
-                  ti.load_model("TLV9062IDR", roots[1])]
-
-        def run(candidate, preload):
-            rows = solver.simulate(exe, deadline, candidate, models, preload, fine=fine)
-            json.dump(dict(regulator=part, delay_us=candidate["delay_us"] if preload else None,
-                           preload=preload, fine=fine, rows=rows), stream, allow_nan=False, separators=(",", ":"))
-            stream.write("\n")
-            ti.remaining(deadline)
-            return Trace(rows)
-
-        control = run(config, None)
-        for delay in [config["delay_us"], *config["delay_options_us"]]:
-            trial = dict(config, delay_us=delay)
-            runs = {pre: measure(trial, control, run(trial, pre), pre) for pre in ("low", "high")}
-            yield assess(trial, runs)
-
     trials = report["trials"]
     for part in [project["regulator"], *project["alternatives"]]:
-        trials.extend(evaluate(dict(project, regulator=part)))
+        trials.extend(evaluate(dict(project, regulator=part), exe, deadline, roots, stream))
     eligible = [row for row in trials if not row["failed"]]
     if not eligible:
         raise ti.Unverified("no_feasible_candidate")
@@ -86,7 +95,7 @@ def _search(project, exe, deadline, roots, report, stream):
     payload = json.dumps(candidate, indent=2, allow_nan=False)
     copy = json.loads(payload)
     validate(copy)
-    replay, = evaluate(copy, fine=True)
+    replay, = evaluate(copy, exe, deadline, roots, stream, fine=True)
     report["replay"] = replay
     if replay["failed"] or not _consistent(best, replay):
         raise ti.Unverified("replay_disagreement")
@@ -94,7 +103,15 @@ def _search(project, exe, deadline, roots, report, stream):
 
 
 def verify(project, output_dir, *, timeout=120, engine_version=None, models=None):
-    validate(project)
+    calibrated = project.get("kind") == "rail-sar-v2"
+    if calibrated:
+        from . import sar_calibration as calibration
+
+        calibration.validate(project)
+        search, brief = calibration.search, calibration.brief
+    else:
+        validate(project)
+        search, brief = _search, _brief
     target = _new_target(output_dir, timeout)
     deadline = time.monotonic()+timeout
     opamps = models or os.getenv("MULTISIM_MCP_TI_MODELS")
@@ -114,22 +131,26 @@ def verify(project, output_dir, *, timeout=120, engine_version=None, models=None
                            pin_pf=7, switch_ohm=1000, hold_pf=20, track_clocks=1.5, vref="rail"),
                   code_basis="aperture vs pre-step, not absolute or conversion accuracy", trials=[], columns=["time_us", *solver.COLUMNS[1:]],
                   trace_file="traces.jsonl.gz", search_step_ns=5, replay_step_ns=2.5)
+    if calibrated:
+        report.update(code_basis="12-bit nearest-code model, Q20 correction vs 4*Vin/3.3",
+                      clocks_per_frame=18, delay_per_frame=True, rounding="half_up")
+        result["scope"] = "27C_MCP3202_ideal_quantizer_Q20_tested_points_only"
     payload = None
     try:
         exe, version = ti.solver(deadline, engine_version)
         result["ngspice"] = version
         with gzip.open(target/report["trace_file"], "xt", compresslevel=1, encoding="ascii") as stream:
-            candidate = _search(project, exe, deadline, (power, opamps), report, stream)
+            candidate = search(project, exe, deadline, (power, opamps), report, stream)
         ti.remaining(deadline)
         payload = candidate
-        result.update(success=True, verdict="verified", selected=_brief(report["replay"]),
+        result.update(success=True, verdict="verified", selected=brief(report["replay"]),
                       project=str(target/"verified-project.json"))
     except ti.Unverified as exc:
         result["reason"] = str(exc)
         if str(exc) == "no_feasible_candidate":
             result["verdict"] = "rejected"
     if report["trials"]:
-        result.update(baseline=_brief(report["trials"][0]), evaluated=len(report["trials"]))
+        result.update(baseline=brief(report["trials"][0]), evaluated=len(report["trials"]))
     with (target/"evidence.json").open("x", encoding="utf8") as stream:
         json.dump(dict(report, result=result), stream, indent=2, allow_nan=False)
     if payload is not None:

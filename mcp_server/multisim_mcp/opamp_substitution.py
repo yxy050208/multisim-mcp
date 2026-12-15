@@ -233,7 +233,7 @@ def _new_target(output_dir, timeout):
 
 
 def verify(project, output_dir, *, timeout=120, engine_version=None, models=None):
-    if isinstance(project, dict) and project.get("kind") == "rail-sar-v1":
+    if isinstance(project, dict) and project.get("kind") in ("rail-sar-v1", "rail-sar-v2"):
         from .rail_sar import verify as verify_chain
 
         return verify_chain(project, output_dir, timeout=timeout, engine_version=engine_version, models=models)
@@ -277,14 +277,15 @@ def verify(project, output_dir, *, timeout=120, engine_version=None, models=None
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Verify a dual-opamp-v1/v2 or rail-sar-v1 project with local TI models")
+    parser = argparse.ArgumentParser(description="Verify a dual-opamp-v1/v2 or rail-sar-v1/v2 project with local TI models")
     parser.add_argument("project", type=Path)
     parser.add_argument("output_dir")
     parser.add_argument("--models", help="local TI ZIP or LIB directory")
+    parser.add_argument("--timeout", type=float, default=120, help="total simulation budget in seconds (1-300)")
     args = parser.parse_args(argv)
     try:
         project = json.loads(args.project.read_text(encoding="utf-8-sig"))
-        result = verify(project, args.output_dir, models=args.models)
+        result = verify(project, args.output_dir, models=args.models, timeout=args.timeout)
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
     print(json.dumps(result, ensure_ascii=True))

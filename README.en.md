@@ -7,7 +7,7 @@
 
 Multi-platform circuit design, simulation and board revision review. Generate editable Multisim circuits, verify KiCad boards or locate ERC findings in original EasyEDA Pro reports. The package and CLI use the established name `multisim-mcp`. [Platform capabilities](docs/EDA_INSTALL.md)
 
-The development checkout supports [offline BOM screening](docs/PART_SOURCING.md) with a [five-family example](examples/sourcing-v1.json). [Verify dual op-amp substitutions with TI models](docs/DUAL_OPAMP_VERIFICATION.md). [Check load steps, switching energy and ADC acquisition](docs/RAIL_SAR.md).
+The development checkout supports [offline BOM screening](docs/PART_SOURCING.md) with a [five-family example](examples/sourcing-v1.json). [Verify dual op-amp substitutions with TI models](docs/DUAL_OPAMP_VERIFICATION.md). [Check load steps, switching energy and ADC acquisition](docs/RAIL_SAR.md). [Calibrate ADC codes and select an RC network and clock](docs/SAR_CALIBRATION.md).
 
 [Capacitive load, step response, noise and thermal checks](docs/TI_MULTI_CONDITION.md) · [LDO, MOSFET and ADC example](examples/part-operating.json)
 
