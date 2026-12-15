@@ -1,0 +1,9 @@
+{
+  "output_names": [],
+  "active_filter": {
+    "order": 4,
+    "family": "matched",
+    "gain": -1,
+    "cutoff_hz": 1000
+  }
+}

@@ -1837,6 +1837,7 @@ def run_ac_sweep(
     series AC injection, 10 Hz to 10 MHz recommended. Optional adjust_component = isolation R.
     Or set loop_stability.compensation="auto" to tune an existing feedback C or series RC.
     Design with output_names=[] and active_filter={"topology":"sallen_key","cutoff_hz":1000,"q":0.707}.
+    For cascades use active_filter={"order":6,"family":"butterworth","cutoff_hz":1000,"gain":2}.
     For inverting mfb use negative gain. Omit output_dir for preview, supply a new one to build/test.
     """
     if active_filter is not None:
@@ -1849,6 +1850,10 @@ def run_ac_sweep(
                                                         candidate_values, corners, loop_stability))
                 or (sweep_type, num_points, start_frequency, stop_frequency, max_points) != (0, 10, 100., 1e6, 2000)):
             raise ValueError("有源低通自动绑定探针与扫频范围，请用空 output_names，勿混用其他模式。")
+        if "order" in active_filter:
+            from .native_cascade import design_cascade
+
+            return design_cascade(active_filter, output_dir, timeout, _create_schematic_impl)
         return design_filter(active_filter, output_dir, timeout, _create_schematic_impl)
     if any(v is not None for v in (project_path, output_dir, acceptance, adjust_component, candidate_values, corners, loop_stability)):
         from .native_gain_task import accept_gain

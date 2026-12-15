@@ -53,6 +53,24 @@ python -m multisim_mcp doctor --client grok-ui --config ./eda-multisim.json --la
 - 先排除会破坏任何原合格指标的候选，再按最差一项的误差与容差之比排序。只有全部达标或最差比值下降才交付副本。重新打开后核对引脚、元件值、全频轴、输入幅值、增益和相位。每次任务的 worker 调用共享约 90 秒预算，超时不自动重放。
 - `verdict` 可为 `pass`、`fail` 或 `unverified`。有副本仍可能未达标。查看 `baseline.failed`、`diagnosis`、`change` 和 `reopened`。未判定候选不参与排序。完整轨迹保存在输出目录的 `evidence.json`，`curve.phase_deg` 为展开相位。默认仅返回摘要。报告描述指定工况下的小信号频响，不能推断环路相位裕度、大信号稳定性、故障唯一性或实板表现。
 
+## 多级有源低通设计
+
+> 设计一个六阶巴特沃斯低通。整机增益 2，半功率点 1 kHz。比较接入下一级造成的变化，在 100 kΩ、1 kΩ、10 kΩ 负载下核对各级环路裕度。只返回摘要和工程路径。
+
+开发版按“多级”“四阶”“六阶”发现 `run_ac_sweep`。下列参数可直接用于离线预览。使用 Multisim 和 full 配置时，在参数顶层加上指向新目录的 `output_dir` 即可一次生成、保存重开和复核。不要传已有工程路径或自选探针。原二阶请求继续省略 `order`。
+
+```json
+{"output_names":[],"active_filter":{"order":6,"family":"butterworth","cutoff_hz":1000,"gain":2}}
+```
+
+- 整机取低频增益的 1/√2 为截止点，`cutoff_hz` 为 100 至 5000 Hz，`gain` 默认为 1，绝对值 1 至 8。按对数等分增益，低 Q 级在前。正增益采用 Sallen-Key，负增益时末级改为反相 MFB。预览列出各级 `pole_hz`、`cutoff_hz`、`q`、增益和阻容值（Ω、F）。例如[两级等 Q 反相](../examples/ac-feedback/cascade-matched4.json)各级目标截止约 1246.5 Hz，串接后为 1 kHz。
+- `order` 为 4 或 6。默认 `butterworth`，另支持 `bessel`、`chebyshev1` 和各级 Q 为 1/√2 的 `matched`。切比雪夫 I 型的 `ripple_db` 为原型纹波，默认 0.5，可设 0.1 至 1 dB。需要硬限制时另设正数 `max_ripple_db`。从低频到原型通带边缘取采样极差，网格间峰值可能更高。见[严格纹波反例](../examples/ac-feedback/cascade-chebyshev6.json)。
+- 同一 1 kHz、六阶、增益 1 的本地 Multisim 14.3 样例，0.5 dB 原型在三种负载下最坏采样纹波为 0.806 dB。[预留余量示例](../examples/ac-feedback/cascade-chebyshev6-guard.json)改用 0.1 dB 原型，最坏值为 0.311 dB，但原型通带边缘从 955.29 Hz 降至 913.55 Hz。按原通带统计仍有 1.039 dB。若指定了固定通带宽度，应额外复核该频段。
+- 按 [TI 有源滤波器拓扑](https://www.ti.com/lit/an/sloa049d/sloa049d.pdf)筛选 E24/E12 值。若某级在 100 pF 至 220 nF 内找不到 6 组误差 ≤5% 的不同标称响应，电容搜索扩展至 1 µF。每级至多保留 6 组，最多比较 216 个组合的增益、曲线、半功率点和分级误差。仅入选方案进入原生复核。对照组在相同拓扑上将每一级独立设计成整机截止频率的二阶巴特沃斯。两组均用 ±15 V 的 LM324AJ 模型，原生复测覆盖 0.01 至 10 倍目标频率，每十倍频程 100 点。按相邻复数通道比求分级响应，Q 的测法见下节。
+- 标称负载 100 kΩ，`loads_ohm` 另加最多三个 500 Ω 至 1 MΩ 的不同电阻，默认添加 1 kΩ 和 10 kΩ。副本上逐一将下级输入电阻升至 1 TΩ，比较同一节点至整机截止点的幅相变化。`max_loading_db` 限幅值变化，默认 0.25 dB。`tolerance_pct` 限整机与各级的增益和截止误差，以及各级 Q 误差，默认 5，最大 20。`max_shape_error_db` 限归一化幅频曲线至两倍截止处的最大偏差，默认 1 dB。
+- 每级使用独立[交流注入](https://www.analog.com/en/resources/analog-dialogue/articles/loop-response-measurement-options.html)工程，静默输入，负载留在输出端。10 Hz 至 10 MHz 扫描，以 −driver/sense 估计环路增益。`min_phase_deg` 和 `min_gain_db` 默认 45° 和 12 dB。依赖注入点阻抗条件，缺失或多重交越为未判定。结论限标称元件、小信号和指定阻性负载，未覆盖容差、温漂、瞬态、大信号与实板。
+- 任务共享 90 秒预算。布局、引脚、保存重开、所有负载的频响、级间影响和各级环路全部通过才交付 `cascade.ms14`。超差为 `fail`，证据不足为 `unverified`。详细设计和判据在 `evidence.json`，完整复数曲线在 `sweeps.csv`。正常扫频通道从 0 起依次为输入、级间节点、输出，环路工况依次为输入、sense、driver。摘要不回传波形。
+
 ## 二阶有源低通设计
 
 > 生成一份 1 kHz、增益 −1、Q 为 0.7071 的反相低通工程。检查电阻 ±1%、电容 ±2% 的全部端点组合，截止频率、增益和 Q 相对目标误差各不得超过 5%。只交付重开后仍达标的工程。

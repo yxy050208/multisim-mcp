@@ -187,6 +187,15 @@ If `run_transient` is unavailable in the current profile, the client should repo
 before starting a different experiment. Share only a reviewed `support_summary` and failure
 stage. Full diagnostics can contain local paths.
 
+For fourth- and sixth-order active low-pass filters, pass a [cascade request](examples/ac-feedback/cascade-butterworth6.json)
+to `run_ac_sweep`. Specify the overall half-power cutoff, signed gain and family
+(`butterworth`, `bessel`, `chebyshev1` or equal-Q `matched`). Preview stage gains,
+cutoffs, Q and parts offline. With the full profile, set `output_dir` to a new
+directory for native before/after sweeps, interstage loading and per-stage loop
+margin estimates. Only passing designs produce `cascade.ms14`. For Chebyshev I,
+`ripple_db` sets the prototype and `max_ripple_db` gates sampled passband ripple.
+This mode tests nominal parts with resistive loads. It does not sweep tolerances.
+
 The development build can design a second-order low-pass from a half-power cutoff,
 signed gain and Q. Call `run_ac_sweep` with `output_names=[]` and an `active_filter`
 request for [Sallen-Key](examples/ac-feedback/lowpass-sallen-key.json) or

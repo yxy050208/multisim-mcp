@@ -65,9 +65,9 @@ def _near(values, wanted):
     return values[max(0, i-1):i+2]
 
 
-def _seeds(goal):
+def _seeds(goal, *, max_cap="220n"):
     resistors = _preferred("E24", "1k", "100k")
-    capacitors = _preferred("E12", "100p", "220n")
+    capacitors = _preferred("E12", "100p", max_cap)
     t = _ratio(goal["q"])/(2*math.pi*goal["cutoff_hz"])
     target = goal["gain"]
     if goal["topology"] == "sallen_key":
