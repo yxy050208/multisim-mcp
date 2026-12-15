@@ -217,8 +217,7 @@ def _search(project, screens, root, exe, deadline, report):
     return payload
 
 
-def verify(project, output_dir, *, timeout=120, engine_version=None, models=None):
-    screens = _validate(project)
+def _new_target(output_dir, timeout):
     _numbers({"timeout": timeout}, {"timeout": (1, 300)})
     if not isinstance(output_dir, str) or not output_dir.strip():
         raise ValueError("请指定新的输出目录。")
@@ -230,6 +229,16 @@ def verify(project, output_dir, *, timeout=120, engine_version=None, models=None
     if approved and not target.is_relative_to(Path(approved).expanduser().resolve()):
         raise ValueError("输出目录超出允许的导出范围。")
     target.mkdir(parents=True, exist_ok=False)
+    return target
+
+
+def verify(project, output_dir, *, timeout=120, engine_version=None, models=None):
+    if isinstance(project, dict) and project.get("kind") == "rail-sar-v1":
+        from .rail_sar import verify as verify_chain
+
+        return verify_chain(project, output_dir, timeout=timeout, engine_version=engine_version, models=models)
+    screens = _validate(project)
+    target = _new_target(output_dir, timeout)
     root = models or os.getenv("MULTISIM_MCP_TI_MODELS")
     deadline = time.monotonic() + timeout
     report = dict(source=project, candidates=screens, section_pads=ti.PADS, scope="dc_ac_27C",
@@ -268,7 +277,7 @@ def verify(project, output_dir, *, timeout=120, engine_version=None, models=None
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Verify a dual-opamp-v1 project with local TI models")
+    parser = argparse.ArgumentParser(description="Verify a dual-opamp-v1/v2 or rail-sar-v1 project with local TI models")
     parser.add_argument("project", type=Path)
     parser.add_argument("output_dir")
     parser.add_argument("--models", help="local TI ZIP or LIB directory")

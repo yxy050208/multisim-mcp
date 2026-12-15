@@ -1,0 +1,23 @@
+{
+  "kind": "rail-sar-v1",
+  "regulator": "TLV75533PDBVR",
+  "alternatives": ["TLV73333PDBVR"],
+  "delay_us": 0,
+  "delay_options_us": [15],
+  "clock_khz": 500,
+  "input_v": 0.55,
+  "load_ohm": 33,
+  "cout_uf": 4.7,
+  "isolation_ohm": 200,
+  "load_pf": 470,
+  "limits": {
+    "max_droop_mv": 10,
+    "max_overshoot_mv": 10,
+    "max_recovery_us": 8,
+    "max_edge_energy_nj": 2,
+    "max_pin_kick_mv": 100,
+    "max_acquisition_lsb": 0.5,
+    "max_code_shift_lsb": 0.5,
+    "max_static_mv": 10
+  }
+}

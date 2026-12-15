@@ -7,7 +7,7 @@
 
 多平台电路设计、仿真与改版复核。可以用 Multisim 生成可编辑电路，用 KiCad 验证板卡，或从嘉立创 EDA 专业版的原生报告追查 ERC 告警。公开安装包和原有命令继续使用 `multisim-mcp`。[平台与能力](docs/EDA_INSTALL.md)
 
-本地开发版支持[按 BOM 核对替代料、引脚与采购预算](docs/PART_SOURCING.md)，可直接运行[五类器件示例](examples/sourcing-v1.json)。 [用 TI 模型验证双运放换料和反馈电阻](docs/DUAL_OPAMP_VERIFICATION.md)。
+本地开发版支持[按 BOM 核对替代料、引脚与采购预算](docs/PART_SOURCING.md)，可直接运行[五类器件示例](examples/sourcing-v1.json)。 [用 TI 模型验证双运放换料和反馈电阻](docs/DUAL_OPAMP_VERIFICATION.md)。 [联合复核电源阶跃、开关能量与 ADC 采样](docs/RAIL_SAR.md)。
 
 [多工况换料与温度预算](docs/TI_MULTI_CONDITION.md) · [稳压器、MOSFET 与 ADC 工况初筛](docs/PART_SOURCING.md#低压器件工况初筛)
 
