@@ -53,6 +53,24 @@ python -m multisim_mcp doctor --client grok-ui --config ./eda-multisim.json --la
 - 先排除会破坏任何原合格指标的候选，再按最差一项的误差与容差之比排序。只有全部达标或最差比值下降才交付副本。重新打开后核对引脚、元件值、全频轴、输入幅值、增益和相位。每次任务的 worker 调用共享约 90 秒预算，超时不自动重放。
 - `verdict` 可为 `pass`、`fail` 或 `unverified`。有副本仍可能未达标。查看 `baseline.failed`、`diagnosis`、`change` 和 `reopened`。未判定候选不参与排序。完整轨迹保存在输出目录的 `evidence.json`，`curve.phase_deg` 为展开相位。默认仅返回摘要。报告描述指定工况下的小信号频响，不能推断环路相位裕度、大信号稳定性、故障唯一性或实板表现。
 
+## 二阶有源低通设计
+
+> 生成一份 1 kHz、增益 −1、Q 为 0.7071 的反相低通工程。检查电阻 ±1%、电容 ±2% 的全部端点组合，截止频率、增益和 Q 相对目标误差各不得超过 5%。只交付重开后仍达标的工程。
+
+在开发版中按“二阶低通”“Sallen-Key”或“MFB”发现 `run_ac_sweep`。指定 `output_names=[]` 和 `active_filter` 即可。使用 `core` 或 `full` 省略 `output_dir`，可离线预览选件和理想计算，不启动 Multisim。用 `full` 和未创建的 `output_dir` 执行生成及原生仿真。保留普通扫频参数默认值，勿混用现有工程、其他验收模式或手动探针。复用本地 Multisim、隔离 worker、编解码器和 LM324AJ 模板。
+
+| 示例请求 | 增益 V/V | 截止频率 | Q | 元件容差 R / C | 验收误差 |
+|---|---:|---:|---:|---:|---:|
+| [Sallen-Key 跟随器](../examples/ac-feedback/lowpass-sallen-key.json) | 1 | 1 kHz | 1/√2 | 1% / 2% | 5% |
+| [反相多重反馈](../examples/ac-feedback/lowpass-mfb.json) | −1 | 1 kHz | 1/√2 | 1% / 2% | 5% |
+| [带增益 Sallen-Key](../examples/ac-feedback/lowpass-sallen-key-gain.json) | 2 | 2 kHz | 0.9 | 1% / 2% | 10% |
+| [电容容差反例](../examples/ac-feedback/lowpass-wide-tolerance.json) | 1 | 1 kHz | 1/√2 | 1% / 10% | 5% |
+
+- `cutoff_hz` 必填，100 至 10000 Hz。`topology` 默认为 `sallen_key`，`gain` 为 1 至 3，默认 1。`mfb` 为反相，`gain` 为 −3 至 −0.5，默认 −1。`q` 为 0.5 至 1.5，默认 1/√2。`tolerance_pct` 为三个指标各自的相对误差上限，默认 5，最大 20。`resistor_pct` 和 `capacitor_pct` 为元件双向偏差，范围 0 到 10，默认 0，仅核对标称与重开。
+- 按 [TI 二阶有源低通设计](https://www.ti.com/lit/an/sloa049d/sloa049d.pdf) 的拓扑计算。有限搜索 E24 电阻 1 kΩ 至 100 kΩ 和 E12 电容 100 pF 至 220 nF。按标称误差初筛，最多取 96 组比较理想容差端点，选最差相对误差较小的一组进入原生仿真。预览中的 `worst_ideal_pct` 是计算估计。不会穷举所有阻容组合，也不保证存在可行解。
+- 原生工程采用 ±15 V、理想电压输入、100 kΩ 固定负载。按 `U1A` 原生端口独立核对五个运放引脚、被动元件和电源接线。原生小信号 AC 扫描范围为目标截止频率的 0.01 至 10 倍，每十倍频程 100 点。以最低频点估计有符号通带增益，以幅值降至其 1/√2 的位置为截止频率。去除反相符号后，在相位滞后 90° 处取等效固有频率 `pole_hz`，该点幅值除以通带幅值为等效 Q。两种频率通常不同。此处不测直流增益或反馈环路裕度。
+- 先检查生成结果，再重开临时副本，逐个设置并读回独立容差端点。各受控元件都取正、负偏差的全部组合，最多 64 组。R9、运放模型和电源保持固定。端点不覆盖连续区间内部、温漂、寄生和制造分布。90 秒共享任务预算，超时不重放。仅全部达标交付 `filter.ms14`。原生超差为 `fail`，证据不足为 `unverified`。网表、完整响应和逐组值在 `filter.cir`、`sweeps.csv`、`evidence.json`。
+
 ## 环路裕度和振铃复核
 
 > 用 1、2.2 和 4.7 nF 检查放大器振铃。要求相位裕度至少 45°，增益裕度至少 12 dB，过冲不超过 15%，回摆不超过 3%，2% 建立时间不超过 10 µs，增益 3 的误差不超过 3%。只改副本的 R4，返回最小达标阻值。

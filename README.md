@@ -217,6 +217,8 @@ cd mcp_server
 `get_circuit_image` 导出原理图，`snapshot_open_circuit` 导出网表快照。若当前客户端未提供 `run_transient`，
 应明确告知无法直接运行当前电路的瞬态仿真。需要反馈时，只分享核对过的 `support_summary` 和错误阶段，完整状态可能包含本机路径。
 
+开发版可从截止频率、带符号的增益和 Q 值[设计二阶有源低通](docs/MULTI_CLIENT_INSTALL.md#二阶有源低通设计)。支持 Sallen-Key 和 MFB，离线预览 E24/E12 选件，或在 Multisim 中生成、重开并核对元件容差端点。见[反相低通示例](examples/ac-feedback/lowpass-mfb.json)。
+
 开发版可在单运放同相电路副本上做[环路裕度和振铃复核](docs/MULTI_CLIENT_INSTALL.md#环路裕度和振铃复核)。一次 `run_ac_sweep` 调用比较多种容性负载，结合双向阶跃和增益误差筛选输出隔离电阻。也支持[反馈电容与 RC 补偿](docs/MULTI_CLIENT_INSTALL.md#反馈电容与-rc-补偿)，可同时限制最慢边沿。保存后重新打开验证，原工程保持不变。见[隔离电阻示例](examples/ac-feedback/loop.json)和[反馈上臂示例](examples/ac-feedback/feedback-lead.json)。
 
 开发版支持[大信号和负载验证](docs/MULTI_CLIENT_INSTALL.md#大信号和负载验证)。用一次 `run_transient` 调用在双电源放大器副本上测量输入幅度范围、平顶迹象、负载电流和双向阶跃响应。完整四通道波形保留在本地。

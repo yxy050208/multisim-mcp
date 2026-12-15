@@ -1,0 +1,13 @@
+{
+  "active_filter": {
+    "topology": "sallen_key",
+    "cutoff_hz": 2000,
+    "resistor_pct": 1,
+    "capacitor_pct": 2,
+    "tolerance_pct": 10,
+    "gain": 2,
+    "q": 0.9
+  },
+  "output_names": [],
+  "output_dir": "D:/EDA/results/lowpass-sallen-key-gain"
+}

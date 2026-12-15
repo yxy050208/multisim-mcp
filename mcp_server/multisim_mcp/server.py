@@ -365,6 +365,7 @@ class MultisimMCPServer(MCPServer):
                     ac_args = {"run_ac_single_frequency": 4, "run_ac_sweep": 7}
                     gain_task = name in ac_args and (
                         len(args) > ac_args[name] or kwargs.get("project_path") is not None
+                        or kwargs.get("active_filter") is not None
                     )
                     if _PENDING_CALLS and (name == "run_transient" or gain_task):
                         raise ToolError("后台任务忙，未提交仿真。Worker busy. Simulation not queued.")
@@ -1822,6 +1823,7 @@ def run_ac_sweep(
     candidate_values: list[float] | None = None,
     corners: dict | None = None,
     loop_stability: dict | None = None,
+    active_filter: dict | None = None,
 ) -> dict:
     """AC rows, or test/tune a project_path copy in a new output_dir with [Vin,Vout].
     Log sweep (type 0). acceptance example: {"points":[{"hz":100,"gain":3,"tolerance_pct":2,
@@ -1834,7 +1836,20 @@ def run_ac_sweep(
     Alternatively loop_stability={"loads_f":[1e-9,4.7e-9],"gain":3} uses [sense,drive,in,out,fb],
     series AC injection, 10 Hz to 10 MHz recommended. Optional adjust_component = isolation R.
     Or set loop_stability.compensation="auto" to tune an existing feedback C or series RC.
+    Design with output_names=[] and active_filter={"topology":"sallen_key","cutoff_hz":1000,"q":0.707}.
+    For inverting mfb use negative gain. Omit output_dir for preview, supply a new one to build/test.
     """
+    if active_filter is not None:
+        from .native_filter import design_filter
+
+        _require_ac_access("run_ac_sweep")
+        if output_dir is not None and "create_schematic_from_netlist" not in _WINDOW.allowed:
+            raise ValueError("生成滤波器需要 full 配置，预览选件请省略 output_dir。")
+        if (output_names or any(v is not None for v in (project_path, acceptance, adjust_component,
+                                                        candidate_values, corners, loop_stability))
+                or (sweep_type, num_points, start_frequency, stop_frequency, max_points) != (0, 10, 100., 1e6, 2000)):
+            raise ValueError("有源低通自动绑定探针与扫频范围，请用空 output_names，勿混用其他模式。")
+        return design_filter(active_filter, output_dir, timeout, _create_schematic_impl)
     if any(v is not None for v in (project_path, output_dir, acceptance, adjust_component, candidate_values, corners, loop_stability)):
         from .native_gain_task import accept_gain
         from .sweep_acceptance import SweepGoal

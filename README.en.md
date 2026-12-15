@@ -187,6 +187,13 @@ If `run_transient` is unavailable in the current profile, the client should repo
 before starting a different experiment. Share only a reviewed `support_summary` and failure
 stage. Full diagnostics can contain local paths.
 
+The development build can design a second-order low-pass from a half-power cutoff,
+signed gain and Q. Call `run_ac_sweep` with `output_names=[]` and an `active_filter`
+request for [Sallen-Key](examples/ac-feedback/lowpass-sallen-key.json) or
+[inverting MFB](examples/ac-feedback/lowpass-mfb.json). Omit `output_dir` for an
+offline parts preview. With the full profile, a fresh directory triggers native
+LM324AJ generation, reopen and AC verification of all requested R/C endpoints.
+
 For single non-inverting amplifiers in the development build, use the
 [series injection circuit](examples/ac-feedback/loop.cir) with voltage probes in
 `sense, drive, in, out, fb` order and the [run_ac_sweep request](examples/ac-feedback/loop.json).
