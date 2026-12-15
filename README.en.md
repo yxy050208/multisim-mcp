@@ -7,7 +7,7 @@
 
 Multi-platform circuit design, simulation and board revision review. Generate editable Multisim circuits, verify KiCad boards or locate ERC findings in original EasyEDA Pro reports. The package and CLI use the established name `multisim-mcp`. [Platform capabilities](docs/EDA_INSTALL.md)
 
-The development checkout supports [offline BOM screening](docs/PART_SOURCING.md) with a [five-family example](examples/sourcing-v1.json).
+The development checkout supports [offline BOM screening](docs/PART_SOURCING.md) with a [five-family example](examples/sourcing-v1.json). [Verify dual op-amp substitutions with TI models](docs/DUAL_OPAMP_VERIFICATION.md).
 
 [Connect Qwen Code, Claude Code, Grok, WorkBuddy, Hunyuan and CC Switch](docs/MULTI_CLIENT_INSTALL.md)
 

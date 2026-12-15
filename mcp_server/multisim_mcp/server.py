@@ -2536,6 +2536,7 @@ def run_spice_netlist(
 ) -> dict:
     """Simulate SPICE or a CircuitDesign on Multisim/ngspice, or a structured linear design on GNUCAP (op) or LTspice (op, dc, ac).
 
+    For a dual-opamp-v1 project, use ngspice and commands="verify_substitution" in a new output_dir.
     The default path rejects scripting, shell escapes, file commands, and
     arbitrary command sourcing. Unrestricted engine commands require both the
     ``unsafe_commands`` argument and an explicit server-side environment flag.
@@ -2543,6 +2544,12 @@ def run_spice_netlist(
     backend_id = backend.strip().casefold()
     if _PLATFORM and backend_id != _PLATFORM_ID:
         raise ValueError(f"This connection uses {_PLATFORM_ID}.")
+    if commands == "verify_substitution":
+        if backend_id != "ngspice" or unsafe_commands or overwrite:
+            raise ValueError("替代料复核仅支持 ngspice 安全模式和新目录。")
+        from .opamp_substitution import verify
+
+        return verify(netlist, output_dir, timeout=timeout, engine_version=engine_version)
     if isinstance(netlist, dict):
         design = CircuitDesign.from_dict(netlist)
         netlist = circuit_design_to_spice(design)

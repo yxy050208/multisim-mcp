@@ -161,6 +161,52 @@
       "datasheet": "https://assets.nexperia.com/documents/data-sheet/2N7002.pdf",
       "revision": "7",
       "review": "VDS limit at Tj 25 to 150 C. Check SOA, derating and actual gate drive."
+    },
+    "TLV9002IDR": {
+      "manufacturer": "Texas Instruments",
+      "family": "opamp",
+      "package": "TI D SOIC-8",
+      "pins": {
+        "1": "1OUT",
+        "2": "1IN-",
+        "3": "1IN+",
+        "4": "GND",
+        "5": "2IN+",
+        "6": "2IN-",
+        "7": "2OUT",
+        "8": "VCC+"
+      },
+      "ratings": {
+        "vdd_min_v": 1.8,
+        "vdd_max_v": 5.5,
+        "channels": 2
+      },
+      "datasheet": "https://www.ti.com/lit/ds/symlink/tlv9002.pdf",
+      "revision": "R",
+      "review": "Check input common mode, output headroom and stability with the actual load."
+    },
+    "TLV9062IDR": {
+      "manufacturer": "Texas Instruments",
+      "family": "opamp",
+      "package": "TI D SOIC-8",
+      "pins": {
+        "1": "1OUT",
+        "2": "1IN-",
+        "3": "1IN+",
+        "4": "GND",
+        "5": "2IN+",
+        "6": "2IN-",
+        "7": "2OUT",
+        "8": "VCC+"
+      },
+      "ratings": {
+        "vdd_min_v": 1.8,
+        "vdd_max_v": 5.5,
+        "channels": 2
+      },
+      "datasheet": "https://www.ti.com/lit/ds/symlink/tlv9062.pdf",
+      "revision": "N",
+      "review": "Check input common mode, output headroom and stability with the actual load."
     }
   },
   "examples": {

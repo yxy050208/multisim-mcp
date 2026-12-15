@@ -25,6 +25,7 @@ _HINTS = {
                                             "slew", "clipping", "large signal")},
     "瞬态": ("run_transient", "enum_outputs"), "波形": ("run_transient", "get_output_data"),
     "选型": ("run_ac_sweep", "lookup_component_mapping"),
+    "换料验证": ("run_spice_netlist",),
     **{term: ("lookup_component_mapping",) for term in ("替代料", "采购", "sourcing")},
     "元件": ("schematic_component_catalog", "component_adapter_catalog", "lookup_component_mapping"),
     "原理图": ("create_schematic_from_netlist", "export_kicad_schematic"),

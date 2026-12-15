@@ -1,0 +1,66 @@
+{
+  "kind": "dual-opamp-v1",
+  "circuit": {
+    "vdd_v": 5,
+    "vin_min_v": 0.1,
+    "vin_max_v": 1,
+    "rg_ohm": 10000,
+    "rf_ohm": 30000,
+    "load_ohm": 2000
+  },
+  "targets": {
+    "gain": 4,
+    "max_gain_error_pct": 1,
+    "min_bandwidth_hz": 600000,
+    "max_dc_error_mv": 10
+  },
+  "rf_options_ohm": [
+    27000
+  ],
+  "sourcing": {
+    "boards": 10,
+    "as_of": "2026-12-15",
+    "budget": "10.00",
+    "require_stock": true,
+    "items": [
+      {
+        "ref": "U1",
+        "mpn": "TLV9002IDR",
+        "alternates": [
+          "TLV9062IDR"
+        ],
+        "limits": {
+          "channels": {
+            "min": 2
+          }
+        }
+      }
+    ],
+    "quotes": {
+      "TLV9002IDR": {
+        "source": "synthetic-example",
+        "dated": "2026-12-15",
+        "currency": "USD",
+        "stock": 20,
+        "tiers": [
+          [
+            1,
+            "0.40"
+          ]
+        ]
+      },
+      "TLV9062IDR": {
+        "source": "synthetic-example",
+        "dated": "2026-12-15",
+        "currency": "USD",
+        "stock": 20,
+        "tiers": [
+          [
+            1,
+            "0.80"
+          ]
+        ]
+      }
+    }
+  }
+}

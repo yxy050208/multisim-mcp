@@ -8,6 +8,8 @@ multisim-mcp capabilities --sourcing examples/sourcing-v1.json --json
 
 MCP 连接已提供 `lookup_component_mapping` 时，把[同一份 JSON](../examples/sourcing-v1.json) 作为唯一参数 `sourcing` 的值。原有 `part_number`、`backend`、`target_version` 调用保持独立。按需模式下可搜“采购”或“替代料”。只需摘要时保持默认，追查淘汰原因时加 `"detail": true`。
 
+如需对 TI 双运放换料方案运行真实模型仿真，请使用[双运放换料验证](DUAL_OPAMP_VERIFICATION.md)。该入口单独检查原厂模型、执行直流与交流扫描并复测副本。
+
 ## 如何理解结果
 
 示例用 10 块板、每板 5 个位号和 45 美元元件预算。U1 要求 3.3 V、至少 150 mA。U2 要求至少 12 位、每秒 2000 次转换。四种组合中，选用 TLV73333PDBVR 和 ADS1015IDGSR 的组合为 43.76 美元。保留原稳压器要 45.69 美元。ADS1115IDGSR 虽有 16 位，其最高转换速率 860 SPS 低于要求。见 [TI ADS1015](https://www.ti.com/lit/ds/symlink/ads1015.pdf) 与 [TI ADS1115](https://www.ti.com/lit/ds/symlink/ads1115.pdf)。
