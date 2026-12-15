@@ -23,6 +23,7 @@ BOUNDS = dict(source_ohm=(.01, 1), ramp_us=(20, 1000), ambient_c=(-20, 100),
 def validate(project):
     base = dict(project)
     cfg = base.pop("power", None)
+    base.pop("thermal", None)
     if base.get("kind") != "rail-sar-v3" or base.get("regulator") != "TLV73333PDBVR":
         raise ValueError("电源复核仅支持 TLV73333PDBVR。")
     cal.validate(dict(base, kind="rail-sar-v2"))
@@ -47,6 +48,10 @@ def validate(project):
             raise ValueError("候选参数重复。")
     if (1+len(cfg["ramp_options_us"]))*(1+len(cfg["cout_options_uf"])) > 6:
         raise ValueError("最多六种上电组合。")
+    if "thermal" in project:
+        from . import thermal_design
+
+        thermal_design.validate(project)
 
 
 def describe(report):

@@ -135,6 +135,7 @@ def _transient(exe, deadline, net, columns, step_us, stop_us):
     step = f"{step_us*1000:g}n"
     driver = f"""Rail/SAR
 .control
+set num_threads=1
 set ngbehavior=psa
 source fixture.cir
 set filetype=ascii
@@ -150,7 +151,7 @@ quit
         (root/"driver.cir").write_text(driver, encoding="ascii")
         try:
             proc = ti._process([str(exe), "-n", "-b", "-o", "run.log", "driver.cir"], root,
-                               min(40, ti.remaining(deadline)))
+                               min(40, ti.remaining(deadline)), single_thread=True)
             log = (root/"run.log").read_text(encoding="utf8", errors="replace").lower()
             if (proc.returncode or any(x in log for x in ("error", "fatal", "aborted", "warning:", "timestep too small"))
                     or "analysis at temp = 27.000000" not in log):

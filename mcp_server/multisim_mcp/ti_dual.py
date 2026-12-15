@@ -64,8 +64,12 @@ def remaining(deadline):
     return left
 
 
-def _process(argv, cwd, timeout):
-    return subprocess.run(argv, cwd=cwd, timeout=timeout, check=False, shell=False,
+def _process(argv, cwd, timeout, *, single_thread=False):
+    # Some distributions set eight threads in spinit. Keep tiny transient
+    # fixtures from spinning up a worker pool, without touching the host.
+    env = (dict(os.environ, OMP_THREAD_LIMIT="1", OMP_NUM_THREADS="1",
+                OMP_WAIT_POLICY="PASSIVE", KMP_BLOCKTIME="0") if single_thread else None)
+    return subprocess.run(argv, cwd=cwd, timeout=timeout, check=False, shell=False, env=env,
                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           text=True, encoding="utf8", errors="replace",
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

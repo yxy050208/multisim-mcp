@@ -64,7 +64,8 @@ def trace_runner(config, exe, deadline, roots, stream, *, fine=False):
         record = dict(regulator=part, delay_us=candidate["delay_us"] if preload else None,
                       preload=preload, fine=fine, rows=rows)
         if config["kind"] == "rail-sar-v3":
-            record.update(phase="load", source_v=config["source_v"], cout_uf=config["cout_uf"])
+            record.update(phase="load", source_v=config["source_v"], cout_uf=config["cout_uf"],
+                          load_ohm=config["load_ohm"])
         if config["kind"] in ("rail-sar-v2", "rail-sar-v3"):
             record.update({k: candidate[k] for k in ("input_v", "isolation_ohm", "load_pf", "clock_khz")})
         json.dump(record, stream, allow_nan=False, separators=(",", ":"))
@@ -119,7 +120,12 @@ def verify(project, output_dir, *, timeout=120, engine_version=None, models=None
         from . import power_reliability as reliability
 
         reliability.validate(project)
-        search, brief = reliability.search, reliability.brief
+        if "thermal" in project:
+            from . import thermal_design
+
+            search, brief = thermal_design.search, thermal_design.brief
+        else:
+            search, brief = reliability.search, reliability.brief
     elif calibrated:
         from . import sar_calibration as calibration
 
@@ -154,6 +160,8 @@ def verify(project, output_dir, *, timeout=120, engine_version=None, models=None
     if powered:
         reliability.describe(report)
         result["scope"] = "27C_TLV73333P_startup_load_Q20_thermal_estimate"
+        if "thermal" in project:
+            result["scope"] = "DBV_sustained_estimate_27C_SPICE_endpoints_only"
     payload = None
     try:
         exe, version = ti.solver(deadline, engine_version)

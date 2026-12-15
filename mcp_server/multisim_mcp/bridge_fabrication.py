@@ -55,18 +55,28 @@ def inspect_fabrication(path, parts, ic_pins=IC_PINS):
         angle = math.radians(float(transform.get("rotation", 0))) if transform is not None else 0.
         if transform is not None and transform.get("mirror", "false") != "false":
             raise ValueError(f"{ref}: package is mirrored")
-        rows, pitch, length, width = PACKAGE_LANDS[part.footprint]
+        # CSD13380F3 (SLPS593A 7.2), copper extends 50 um past each mask opening.
+        asymmetric = part.footprint == "F3"
+        if asymmetric:
+            lands = [(-.175, .175, .35, .25), (-.175, -.175, .35, .25), (.225, 0., .25, .60)]
+            if pin_count != len(lands) or functions != ("G", "S", "D"):
+                raise ValueError(f"{ref}: wrong F3 terminal order")
+        else:
+            rows, pitch, length, width = PACKAGE_LANDS[part.footprint]
         half = pin_count // 2
         for number, pin in pkg_pins.items():
-            left_count = (pin_count + 1) // 2
-            left = number <= left_count
-            count = left_count if left else half
-            # Three-terminal SOT-23 omits the middle pad on the left row.
-            spacing = 2*pitch if pin_count == 3 and left else pitch
-            x = (-1 if left else 1) * rows / 2
-            y = ((count-1)/2 - (number-1 if left else pin_count-number)) * spacing
-            if pin_count == 5 and not left:
-                y *= 2
+            if asymmetric:
+                x, y, length, width = lands[number-1]
+            else:
+                left_count = (pin_count + 1) // 2
+                left = number <= left_count
+                count = left_count if left else half
+                # Three-terminal SOT-23 omits the middle pad on the left row.
+                spacing = 2*pitch if pin_count == 3 and left else pitch
+                x = (-1 if left else 1) * rows / 2
+                y = ((count-1)/2 - (number-1 if left else pin_count-number)) * spacing
+                if pin_count == 5 and not left:
+                    y *= 2
             land = pads[ref, number][1]
             for item, expected in ((pin, (x, y)), (land, (float(origin.get("x")) + x*math.cos(angle)-y*math.sin(angle),
                                                          float(origin.get("y")) + x*math.sin(angle)+y*math.cos(angle)))):
@@ -82,6 +92,10 @@ def inspect_fabrication(path, parts, ic_pins=IC_PINS):
                     raise ValueError(f"{ref}.{number}: wrong TI copper corner radius")
             if pin.get("type") != "SURFACE":
                 raise ValueError(f"{ref}.{number}: expected a surface-mount pad")
+        if asymmetric:
+            profiles[ref] = dict(part=part.value, package=part.footprint, pin_count=pin_count,
+                                 xy_width_height_mm=lands)
+            continue
         profiles[ref] = {"part": part.value, "package": part.footprint, "pin_count": pin_count,
                          "pitch_mm": pitch, "row_centers_mm": rows, "land_mm": [length, width]}
     if "JP1" in parts:

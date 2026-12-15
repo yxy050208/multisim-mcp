@@ -51,3 +51,45 @@ python -m multisim_mcp.opamp_substitution examples/rail-sar-v3.json D:\results\p
 ## English summary
 
 Use the CLI above or the existing ngspice substitution tool with a locked v2 calibration. V3 searches supply ramp and effective output capacitance. It separates the idle startup model from two loaded supply corners and replays the selected JSON copy at finer steps. The LDO screen assumes sustained on-state current. MOSFET power assumes one pulse per frame. Electrical simulation remains at 27°C. Thermal estimates require PCB and hardware validation.
+
+
+## 后台资源
+
+rail-sar 系列在 ngspice 子进程中限制 OpenMP 线程数为 1，避免小型瞬态任务因线程竞争耗尽等待时间。父进程环境、全局 spinit 和桌面程序均不改动。单次求解仍受 40 秒和整次调用剩余时间的双重约束。
+
+## 固定器件下的供电与散热余量
+
+[电热示例](../examples/rail-sar-thermal.json)沿用已校准的 TLV73333PDBVR、TLV9062IDR、CSD13380F3 与 MCP3202 输入等效电路。用“电热优化”发现原有工具，仍调用一次 `run_spice_netlist`。不传 `thermal` 时保留原 v3 行为。加上该字段后要先锁定上升时间和输出电容。
+
+- 原电源固定在 4.75–5.25 V 时，把 `supply_options_v` 设为空数组。只有允许换外部电源才填写备选区间，最多三组。程序不会调整供电设备。示例另允许 4.0–4.2 V。
+- `max_ambient_c` 为最高环境温度，`min_margin_c` 是相对项目结温上限的最低余量，`theta_scale` 只允许大于等于 1。额外持续负载 `extra_load_ma` 只进入解析预算。
+- `load_tolerance_pct` 对常载和开关电阻取低限来计算发热。瞬态加测只改变开关电阻，取 `cout_tolerance_pct` 所定义的有效电容两端值。输入区间仅测两个端点。
+
+按 [TI TLV733P 数据表](https://www.ti.com/lit/ds/symlink/tlv733p.pdf) 中 DBV 的 228.4 °C/W 与 270 mV 压差预算估算。3.3 V 上下各叠加 1.4%、25 mV 负载调整量和项目预留的 2 mV 线性调整量。用输出高限计算最大持续电流 I，再以输出低限计算耗散 P。
+
+```text
+I = Vout_hi × (1/330 + 1/Rload) / (1 - tol) + Iextra
+P = (Vin_hi - Vout_lo) × I + Vin_hi × 0.0001
+Tj = Ta_max + P × 228.4 × theta_scale
+```
+
+报告列出保持指定余量所允许的最高环境温度和最大等效热阻。超出工作温度范围的估值只用于淘汰。示例中的 65 °C、1.2 倍热阻、5 mA 附加负载、1% 电阻容差是筛选假设。5 V 方案约 130.90 °C，已超出规格。较低输入方案约 96.74 °C，距 110 °C 限值约 13.26 °C。此时 33 Ω 负载的持续功耗预算为 0.348 W，应按实际器件和板温降额。
+
+### 如果系统电源必须保持 5 V
+
+以同一份数据表对比另一个封装。DQN 用 218.6 °C/W 和 16 mV 负载调整量，其他假设不变。表中均为纸面筛选值，保留 10 °C 余量后的设计目标是 100 °C。
+
+|封装|供电上限|持续耗散|估算结温|允许的最大等效热阻|
+|---|---:|---:|---:|---:|
+|DBV，5 引脚|5.25 V|240.4 mW|130.90 °C|145.6 °C/W|
+|DQN，4 引脚|5.25 V|238.7 mW|127.63 °C|146.6 °C/W|
+|DBV，5 引脚|4.20 V|115.8 mW|96.74 °C|302.2 °C/W|
+|DQN，4 引脚|4.20 V|114.5 mW|95.02 °C|305.8 °C/W|
+
+固定 5 V 时，单改封装仍超过目标。若保留 DBV 和此处的热阻假设，持续总电流预算仅约 62.9 mA，而本例需要 118.6 mA。应评估前级降压、降低持续负载或实测更低的等效热阻。负载和电源拓扑变化都需要重新验证。DQN 需要重新设计封装与接线，未接入自动替换、仿真或本板。
+
+### 复算与证据
+
+按热余量从高到低复核。名义电容先跑原有上电、带载、校准与细步长回放。每个电源端点各自找出最接近原码跳变的激励，叠加低阻及高低电容再复测启动与采样。误差或电气指标不满足可换下一组，求解超时、证据异常或回放矛盾则停止，不交付副本。`min_code_boundary_lsb` 表示距最近量化边界的距离，和校正后残差是两个指标。小距离意味着少量漂移就可能改变原码。
+
+仿真温度固定为 27 °C。未做连续电压扫描、热场求解、高温器件仿真、全容差组合或实板验证。未覆盖 ADC 的 INL、DNL、失调、数字时序实现和噪声。校准系数不可直接用于实板量产。参见[四层板、引脚和验收命令](../examples/thermal-sar/README.md)。
