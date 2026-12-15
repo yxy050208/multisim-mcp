@@ -15,7 +15,8 @@
         "vin_min_v": 1.45,
         "vin_max_v": 5.5,
         "vout_v": 3.3,
-        "iout_max_ma": 500
+        "iout_max_ma": 500,
+        "dropout_at_rated_ma_max_mv_to_85c": 215
       },
       "datasheet": "https://www.ti.com/lit/ds/symlink/tlv755p.pdf",
       "revision": "D",
@@ -36,7 +37,8 @@
         "vin_min_v": 1.4,
         "vin_max_v": 5.5,
         "vout_v": 3.3,
-        "iout_max_ma": 300
+        "iout_max_ma": 300,
+        "dropout_at_rated_ma_max_mv_to_85c": 220
       },
       "datasheet": "https://www.ti.com/lit/ds/symlink/tlv733p.pdf",
       "revision": "C",
@@ -156,7 +158,8 @@
       "ratings": {
         "vds_abs_max_v": 60,
         "id_max_10v_tsp25_ma": 300,
-        "rds_max_10v_500ma_tj25_ohm": 5
+        "rds_max_10v_500ma_tj25_ohm": 5,
+        "vgs_abs_max_v": 30
       },
       "datasheet": "https://assets.nexperia.com/documents/data-sheet/2N7002.pdf",
       "revision": "7",

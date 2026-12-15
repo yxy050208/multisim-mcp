@@ -146,11 +146,16 @@ def _screen(item, part, catalog, models, require_model):
             failed.append(model)
         elif model != "header_checked":
             unknown.append(model)
-    return dict(mpn=part, failed=failed, unknown=unknown, model=model)
+    result = dict(mpn=part, failed=failed, unknown=unknown, model=model)
+    if "operating" in item and base and candidate and base["family"] == candidate["family"]:
+        from .part_operating import check
+
+        result["operating"] = check(candidate, item["operating"], failed, unknown)
+    return result
 
 
 def _validate_item(item):
-    _fields(item, "ref mpn alternates limits pins", "items")
+    _fields(item, "ref mpn alternates limits pins operating", "items")
     _check(isinstance(item.get("ref"), str) and re.fullmatch(r"[A-Z][A-Z0-9_]{0,31}", item["ref"]),
            "位号须为大写字母开头的短标识。")
     alts = item.get("alternates", [])
@@ -158,6 +163,8 @@ def _validate_item(item):
     parts = [item.get("mpn"), *alts]
     _check(all(isinstance(v, str) and re.fullmatch(r"[A-Z0-9,._/-]{1,48}", v) for v in parts)
            and len(set(parts)) == len(parts), "请核对原厂完整料号，避免重复。")
+    if "operating" in item:
+        _check(isinstance(item["operating"], dict), "operating 应为工况对象。")
     pins = item.get("pins", {})
     _check(isinstance(pins, dict) and len(pins) <= 64
            and all(isinstance(v, str) and v for v in pins.values()), "请提供焊盘号到功能的映射。")
@@ -248,6 +255,8 @@ def review_bom(request: dict) -> dict:
     else:
         case = examples[result["status"]]
         result.update(failed=case["failed"], unknown=case["unknown"])
+    if any("operating" in item for item in items):
+        result["operating_scope"] = "rating_screen_only"
     if request.get("detail"):
         result.update(candidates=screens, quotes=sources, examples=examples,
                       catalog={part: catalog[part] for part in parts if part in catalog})

@@ -22,10 +22,39 @@ def _numbers(obj, bounds):
             raise ValueError(f"{key} 超出允许范围。")
 
 
+def _qualification(cfg, candidates):
+    if not isinstance(cfg, dict):
+        raise ValueError("qualification 需要对象。")
+    arrays = {"temperatures_c": (-40, 125, 2, 5), "load_pf": (0, 5000, 1, 4),
+              "isolation_options_ohm": (0, 1000, 0, 3)}
+    for key, (lo, hi, least, most) in arrays.items():
+        seq = cfg.get(key)
+        if not isinstance(seq, list) or not least <= len(seq) <= most:
+            raise ValueError(f"请核对 {key} 的数量。")
+        for value in seq:
+            _numbers({key: value}, {key: (lo, hi)})
+        if len(set(seq)) != len(seq):
+            raise ValueError(f"{key} 有重复值。")
+    _numbers({k: v for k, v in cfg.items() if k not in arrays}, dict(
+        rf_ppm_c=(-500, 500), rg_ppm_c=(-500, 500), isolation_ohm=(0, 1000),
+        offset_allowance_uv_c=(0, 100), max_drift_mv=(0, 500),
+        max_peaking_db=(0, 40), max_noise_uv=(0, 10000),
+        max_overshoot_pct=(0, 100), max_settling_us=(0, 17)))
+    if 25 not in cfg["temperatures_c"]:
+        raise ValueError("温扫须包含 25 °C 对照点。")
+    points = len(cfg["temperatures_c"])*len(cfg["load_pf"])
+    if points*(1+len(cfg["isolation_options_ohm"]))*candidates > 48:
+        raise ValueError("候选和工况的乘积不能超过 48。")
+
+
 def _validate(project):
-    if (not isinstance(project, dict) or project.get("kind") != "dual-opamp-v1"
-            or project.keys() != {"kind", "circuit", "targets", "sourcing", "rf_options_ohm"}):
-        raise ValueError("需要 dual-opamp-v1 工程。")
+    if not isinstance(project, dict) or project.get("kind") not in ("dual-opamp-v1", "dual-opamp-v2"):
+        raise ValueError("需要 dual-opamp-v1 或 dual-opamp-v2 工程。")
+    fields = {"kind", "circuit", "targets", "sourcing", "rf_options_ohm"}
+    if project["kind"] == "dual-opamp-v2":
+        fields.add("qualification")
+    if project.keys() != fields:
+        raise ValueError("工程字段不完整或有未知字段。")
     c = project["circuit"]
     _numbers(c, dict(vdd_v=(1.8, 5.5), vin_min_v=(0, 5.5), vin_max_v=(0, 5.5),
                      rg_ohm=(100, 1e6), rf_ohm=(100, 1e6), load_ohm=(100, 1e6)))
@@ -46,6 +75,8 @@ def _validate(project):
         raise ValueError("只支持一个双运放封装 U1。")
     if any(row["mpn"] not in ti.MODELS for row in screens["candidates"]["U1"]):
         raise ValueError("当前仅支持 TLV9002IDR 与 TLV9062IDR。")
+    if "qualification" in project:
+        _qualification(project["qualification"], len(screens["candidates"]["U1"])*(1+len(options)))
     return screens["candidates"]["U1"]
 
 
@@ -100,20 +131,41 @@ def _evaluate(project, root, exe, deadline):
     row = dict(mpn=mpn, rf_ohm=project["circuit"]["rf_ohm"], price=_price(project))
     try:
         model = ti.load_model(mpn, root)
+        if "qualification" in project:
+            from .ti_corner_metrics import evaluate
+
+            evaluate(project, exe, deadline, model, row, assess)
+            return row
         dc, ac, recovered = ti.measure(exe, deadline, mpn, model, project["circuit"])
         row.update(assess(dc, ac, project["targets"]), dc=dc, ac=ac, recovered=recovered)
     except ti.Unverified as exc:
-        row.update(unresolved=[str(exc)], failed=[])
+        row.setdefault("unresolved", []).append(str(exc))
+        row.setdefault("failed", [])
     return row
 
 
 def _brief(row):
     return {k: (round(v, 8) if isinstance(v, float) else v)
-            for k, v in row.items() if k not in ("dc", "ac", "price")}
+            for k, v in row.items() if k not in ("dc", "ac", "price", "corners")}
 
 
 def _eligible(row):
     return not row["failed"] and not row["unresolved"] and row["price"]["status"] == "screened"
+
+
+def _variants(project, mpn):
+    c = project["circuit"]
+    cfg = project.get("qualification")
+    for rf in dict.fromkeys([c["rf_ohm"], *project["rf_options_ohm"]]):
+        if not cfg:
+            yield _copy(project, mpn, rf), False
+            continue
+        resistors = dict.fromkeys([cfg["isolation_ohm"], *cfg["isolation_options_ohm"]])
+        for value in resistors:
+            candidate = _copy(project, mpn, rf)
+            candidate["qualification"].update(isolation_ohm=value,
+                                              isolation_options_ohm=[v for v in resistors if v != value])
+            yield candidate, value != cfg["isolation_ohm"]
 
 
 def _search(project, screens, root, exe, deadline, report):
@@ -127,15 +179,17 @@ def _search(project, screens, root, exe, deadline, report):
             if mpn == original:
                 raise ti.Unverified("source_pin_or_rating_check")
             continue
-        for rf in dict.fromkeys([c["rf_ohm"], *project["rf_options_ohm"]]):
+        for candidate, isolation_change in _variants(project, mpn):
             ti.remaining(deadline)
-            candidate = _copy(project, mpn, rf)
             row = _evaluate(candidate, root, exe, deadline)
             rows.append(row)
-            if len(rows) == 1 and "dc" not in row:
+            if "timeout" in row["unresolved"]:
+                raise ti.Unverified("timeout")
+            if len(rows) == 1 and "dc" not in row and "operating_points" not in row:
                 raise ti.Unverified(row["unresolved"][0])
             if _eligible(row):
-                rank = (Decimal(row["price"]["total"]), mpn != original, rf != c["rf_ohm"], row["gain_error_pct"])
+                rank = (Decimal(row["price"]["total"]), mpn != original,
+                        row["rf_ohm"] != c["rf_ohm"], isolation_change, row["gain_error_pct"])
                 if best is None or rank < best[0]:
                     best = rank, row, candidate
     if not best:
@@ -149,6 +203,11 @@ def _search(project, screens, root, exe, deadline, report):
     replay = report["replay"] = _evaluate(restored, root, exe, deadline)
     if not _eligible(replay) or replay["price"] != selected["price"]:
         raise ti.Unverified("replay_failed")
+    if "qualification" in project:
+        from .ti_corner_metrics import compare
+
+        compare(selected, replay)
+        return payload
     for key in ("dc", "ac"):
         if len(selected[key]) != len(replay[key]) or any(
             a[0] != b[0] or not math.isclose(a[1], b[1], rel_tol=1e-4, abs_tol=1e-6)
@@ -176,6 +235,9 @@ def verify(project, output_dir, *, timeout=120, engine_version=None, models=None
     report = dict(source=project, candidates=screens, section_pads=ti.PADS, scope="dc_ac_27C",
                   models={mpn: dict(name=name, sha256=digest, url="https://www.ti.com/lit/zip/"+doc)
                           for mpn, (name, doc, digest) in ti.MODELS.items()})
+    if "qualification" in project:
+        report.update(scope="model_corners_dc_ac_step_noise", noise_band_hz=[10, 100000],
+                      step_window_us=[2, 20.05, 40], offset_drift_verified=False)
     result = dict(success=False, verdict="unverified", output_dir=str(target), purchase_approved=False)
     payload = None
     try:
@@ -190,6 +252,8 @@ def verify(project, output_dir, *, timeout=120, engine_version=None, models=None
         result.update(reason=str(exc))
         if str(exc) == "no_feasible_candidate":
             result["verdict"] = "rejected"
+    if "qualification" in project:
+        result["offset_drift_verified"] = False
     result["scope"] = report["scope"]
     if report.get("trials"):
         result["incomplete_trials"] = sum(bool(row["unresolved"] or row["price"]["status"] == "unresolved")

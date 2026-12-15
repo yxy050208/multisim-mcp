@@ -53,6 +53,14 @@ MCP 连接已提供 `lookup_component_mapping` 时，把[同一份 JSON](../exam
 4. `models[料号]` 接受 `source`（name、uri、sha256、license）、`text`（原始 UTF-8 模型文本）和 `terminals`（按端口顺序排列的焊盘号字符串）。只支持单个、单行、端口名与目录完全对应的 .SUBCKT 声明，最多 65536 字符。例如端口 D G S 对应 ["3","1","2"]。启用 `require_model` 可要求每个选中料号通过此检查。校验内容摘要、声明来源、许可标签和端口顺序，不读取 URI、执行模型或审核许可证。只在有权传输模型的本地环境使用此项。
 5. 新目录不会自动扩大 `run_ac_sweep` 的原生运放白名单。原生模型可用性、仿真、ERC/DRC、替代批准及采购放行仍需分别核验。
 
+## 低压器件工况初筛
+
+运行 `multisim-mcp capabilities --sourcing examples/part-operating.json --json`，或向原 MCP 入口传入[工况示例](../examples/part-operating.json)。原有 `limits` 保留，`operating` 只增加检查，设置 `detail=true` 查看每个料号的判断。三个示例位号是独立的额定条件检查，不能推断它们在同一电源轨上。当前没有运行这三类器件的原厂动态模型，始终返回 `simulation_verified=false`。
+
+- **LDO**　[TLV73333PDBVR](https://www.ti.com/lit/ds/symlink/tlv733p.pdf) 与 [TLV75533PDBVR](https://www.ti.com/lit/ds/symlink/tlv755p.pdf) 分别采用 300 mA、500 mA 额定负载下 −40 至 85 °C 的 220 mV、215 mV 最大压差作保守筛选。按最低输入减标称输出核算余量。按最高输入与标称输出的差乘负载电流估算负载耗散，不含地电流。输入的结温与耗散上限是外部条件，本工具没有解热平衡、纹波或稳定性。
+- **N 沟道 MOSFET**　[2N7002,215](https://assets.nexperia.com/documents/data-sheet/2N7002.pdf) 要求漏源峰值有正余量，漏源电压适用结温为 25–150 °C。仅在 10 V 栅驱和 25 °C 焊点温度下判断 300 mA 电流限值。3.3 V 驱动或其他焊点温度列为未判定。这里不把另一测试电流下的导通电阻代入损耗计算，不核准安全工作区。
+- **ADC**　[ADS1015](https://www.ti.com/lit/ds/symlink/ads1015.pdf) 与 [ADS1115](https://www.ti.com/lit/ds/symlink/ads1115.pdf) 核对单端输入、电源、可选 PGA 正满量程、通道数和合计转换率。单端输入范围须保持在 GND 与 VDD 之间并低于正满量程。LSB 按双极性编码计算。请将下冲和过冲计入信号边界。多路复用的合计转换率没有扣除切换和总线开销，不代表同步采样或已验证有效吞吐量。
+
 ## English quick reference
 
 Pass the [example request](../examples/sourcing-v1.json) as the sole `sourcing` argument of `lookup_component_mapping` or use the CLI above. Set `detail` to inspect pins, rejected candidates and sources. Bounds apply to published ratings. The solver aggregates repeated MPNs, rounds orders for MOQ and multiples, and ranks feasible combinations by total cost then substitution count. `screened` covers only declared limits. `rejected` means every combination conflicts with at least one known requirement. `unresolved` means evidence is incomplete and no combination passed.

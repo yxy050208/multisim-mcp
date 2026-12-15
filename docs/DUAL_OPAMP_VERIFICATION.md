@@ -2,6 +2,8 @@
 
 本地开发版在同一份 [dual-opamp-v1 示例工程](../examples/dual-opamp-v1.json) 上比较器件和反馈电阻。使用 Python 与 ngspice 即可。当前已验证 ngspice 47。原工程保持只读，输出到新目录。
 
+需要比较容性负载、阶跃、噪声和温度工况时，请使用 [v2 工程与多工况验证](TI_MULTI_CONDITION.md)。
+
 ## 准备模型
 
 按 TI 的使用条件获取以下两个 PSpice 模型，原样放入同一目录。可直接放入 ZIP，或仅放解包后的指定 LIB 文件。程序不联网获取模型，也不向 MCP 返回模型文本。
