@@ -1,0 +1,35 @@
+{
+  "active_filter": {
+    "order": 4,
+    "gain": -1,
+    "cutoff_hz": 1000,
+    "selection": {
+      "parts": [
+        {
+          "model": "LM324AJ",
+          "unit_cost": 1.0,
+          "package_iq_ma": 1.0,
+          "opamp_nv_sqrt_hz": 40.0,
+          "opamp_pa_sqrt_hz": 0.05
+        },
+        {
+          "model": "LF356BN",
+          "unit_cost": 3.0,
+          "package_iq_ma": 5.5,
+          "opamp_nv_sqrt_hz": 12.0,
+          "opamp_pa_sqrt_hz": 0.01
+        }
+      ],
+      "samples": 128,
+      "seed": 1337,
+      "max_cost": 7.0,
+      "max_idle_mw": 350.0,
+      "prefer": "cost"
+    },
+    "robustness": {
+      "resistor_pct": 2,
+      "capacitor_pct": 4
+    }
+  },
+  "output_names": []
+}

@@ -187,6 +187,13 @@ If `run_transient` is unavailable in the current profile, the client should repo
 before starting a different experiment. Share only a reviewed `support_summary` and failure
 stage. Full diagnostics can contain local paths.
 
+Use [`active_filter.selection`](examples/ac-feedback/selection-cost4.json) to screen
+LM324AJ and LF356BN with paired passive Monte Carlo draws, a Wilson lower
+bound and per-package cost and idle-current budgets. The [noise-first example](examples/ac-feedback/selection-noise4.json)
+uses illustrative input assumptions. Native mode spot-checks eligible choices
+and fully qualifies the winner. The licensed LF356BN sample uses an LF256 macro.
+The simulated pass fraction does not predict factory yield without measured distributions.
+
 Set [`active_filter.robustness`](examples/ac-feedback/robust-butterworth6.json) to
 compare nominal and robust parts under passive tolerances, R/C temperature
 coefficients and load changes. Native checks include stage headroom, bipolar

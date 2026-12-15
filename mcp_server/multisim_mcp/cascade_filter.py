@@ -186,7 +186,8 @@ def design(goal):
 
 
 def circuit(plan, key="selected", injection=None):
-    lines = ["* LM324AJ cascaded low pass", "VCC vcc 0 DC 15", "VSS vss 0 DC -15",
+    model = plan.get("model", "LM324AJ")
+    lines = [f"* {model} cascaded low pass", "VCC vcc 0 DC 15", "VSS vss 0 DC -15",
              "V1 in 0 DC 0 AC "+("1" if injection is None else "0")+" SIN(0 0.01 1000)"]
     nodes = ["in"]
     values = {}
@@ -219,7 +220,7 @@ def circuit(plan, key="selected", injection=None):
             part("C1", fb, out)
             part("C2", mid, "0")
         driver = "driver" if injection == i else out
-        lines.append(f"XU{i+1} {pos} {fb} vcc vss {driver} LM324AJ")
+        lines.append(f"XU{i+1} {pos} {fb} vcc vss {driver} {model}")
         if injection == i:
             lines.append(f"V2 {out} driver DC 0 AC 1")
         nodes.append(out)

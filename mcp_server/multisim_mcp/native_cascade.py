@@ -28,8 +28,10 @@ def verify(source, pins, expected, values):
     for line in source.splitlines()[1:-1]:
         ref, a, b, *tail = line.split()
         if ref.startswith("XU"):
-            ref = ref[1:]+"A"
-            match = pins.get(ref) == {"1IN+": a, "1IN-": b, "VS+": tail[0], "VS-": tail[1], "1OUT": tail[2]}
+            ref = ref[1:]+("A" if tail[-1] == "LM324AJ" else "")
+            prefix = "1" if tail[-1] == "LM324AJ" else ""
+            match = pins.get(ref) == {prefix+"IN+": a, prefix+"IN-": b, "VS+": tail[0],
+                                       "VS-": tail[1], prefix+"OUT": tail[2]}
         elif ref.startswith("V"):
             match = pins.get(ref) == ({2: a, 1: b} if ref == "V2" else {1: a, 2: b})
         else:
@@ -117,7 +119,8 @@ def _loops(build, tmp, folder, plan, goal, deadline, timeout, writer, evidence):
                 _assign(client, path, {k: v for k, v in target.items() if current[k] != v})
                 current = target
                 suffix = case.get("name", f"{load:g}")
-                f, (x, sense, drive) = _ac(client, path, names, 10., 1e7, timeout, writer, f"{label}-{suffix}")
+                stop = 1e8 if plan.get("model") == "LF356BN" else 1e7
+                f, (x, sense, drive) = _ac(client, path, names, 10., stop, timeout, writer, f"{label}-{suffix}")
                 if (max(map(abs, x)) > 1e-7 or min(map(abs, sense)) < 1e-9
                         or max(abs(a-b-1) for a, b in zip(sense, drive)) > 1e-5):
                     raise GainEvidenceError("injection", "环路注入幅相或静默输入不符。", section=i+1)
@@ -199,9 +202,12 @@ def verdict(goal, rows, loops):
 
 
 def design_cascade(options, output_dir, timeout, build):
-    goal = request(options)
     if not 0 < timeout <= 60:
         raise ValueError("每次分析超时须为 0 到 60 秒之间的正数。")
+    if isinstance(options, dict) and "selection" in options:
+        from .native_selection import select
+        return select(options, output_dir, timeout, build)
+    goal = request(options)
     try:
         plan = design(goal)
     except GainEvidenceError as exc:
@@ -209,6 +215,10 @@ def design_cascade(options, output_dir, timeout, build):
     if output_dir is None:
         return dict(verdict="preview", native_verified=False, goal=goal, targets=plan["targets"],
                     values=[s["values"] for s in plan["selected"]])
+    return _qualify(goal, plan, output_dir, timeout, build)
+
+
+def _qualify(goal, plan, output_dir, timeout, build):
     if not output_dir.strip():
         raise ValueError("请指定新输出目录。")
     folder = Path(output_dir).expanduser().resolve()

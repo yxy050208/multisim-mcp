@@ -109,7 +109,7 @@ def _timer(stage: Path) -> str:
 def extend(root: Path, samples: Path, codec) -> dict:
     """Publish only complete missing families. Keep user overrides intact."""
     records = {}
-    for kind in ("DFF8", "TIMER8", "SWB", "CD4017"):
+    for kind in ("DFF8", "TIMER8", "SWB", "CD4017", "LF356BN"):
         names = component_template_files(COMPONENT_DEFINITIONS[kind])
         owned = names[:1] if kind == "SWB" else names
         if all((root / name).is_file() for name in names):
@@ -117,7 +117,21 @@ def extend(root: Path, samples: Path, codec) -> dict:
         try:
             with tempfile.TemporaryDirectory(dir=root, prefix=".extension-") as temp:
                 stage = Path(temp)
-                if kind == "DFF8":
+                if kind == "LF356BN":
+                    copy = stage / "sample.ms14"
+                    shutil.copyfile(samples / "Analog/PhaseControlledRectifier.ms14", copy)
+                    xml = Path(codec.decode(str(copy))["xml"])
+                    xml.write_bytes(xml.read_bytes().replace(b"\0", b""))
+                    extract_templates(xml, "U1", kind, stage)
+                    element = _Local(stage).clone("lf356bn_element.xml")
+                    values = [x.get("Value", "") for x in element.iter("Item")]
+                    pins = [_Local(stage).clone(name).find("CiPort").get("LocalName")
+                            for name in COMPONENT_DEFINITIONS[kind].port_templates]
+                    if ("&ASCLF356BN" not in values or not any(".SUBCKT LF256 " in x.upper() for x in values)
+                            or pins != ["&ASC"+k for k in ("IN+", "IN-", "VS+", "VS-", "OUT", "BAL1", "BAL2")]):
+                        raise ValueError("Expected LF356BN / LF256 and its two unconnected balance pins")
+                    model = "LF256"
+                elif kind == "DFF8":
                     sample = samples / "QuizShowProject/QuizShowVariants.ms14"
                     copy = stage / "sample.ms14"
                     shutil.copyfile(sample, copy)

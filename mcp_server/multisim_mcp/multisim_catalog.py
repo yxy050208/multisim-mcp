@@ -4,13 +4,13 @@ from dataclasses import dataclass
 from typing import Final
 
 
-NATIVE_OPAMP_MODELS = {"LM324AJ": "LM158_4"}
+NATIVE_OPAMP_MODELS = {"LM324AJ": "LM158_4", "LF356BN": "LF256"}
 
 # Native carriers whose SPICE template ends in the model placeholder `%m`.
 # Each one needs its CiModel object embedded in the generated .ms14, otherwise
 # Multisim exports an empty `%m` (see the model handling in build_schematic).
 NATIVE_MODEL_CARRIERS = frozenset(
-    {"TIMER8", "CD4017", "DFF8", "OPAMP5", "LM324AJ", "XFG3", "OSC6"}
+    {"TIMER8", "CD4017", "DFF8", "OPAMP5", *NATIVE_OPAMP_MODELS, "XFG3", "OSC6"}
 )
 
 
@@ -333,6 +333,10 @@ COMPONENT_DEFINITIONS: dict[str, ComponentDefinition] = {
         "LM324AJ", "lm324aj_element.xml", "sym_lm324aj.xml",
         ("lm324aj_port1.xml", "lm324aj_port2.xml", "lm324aj_port4.xml",
          "lm324aj_port5.xml", "lm324aj_port3.xml"), 432, 657, 180,
+    ),
+    "LF356BN": ComponentDefinition(
+        "LF356BN", "lf356bn_element.xml", "sym_lf356bn.xml",
+        tuple(f"lf356bn_port{i}.xml" for i in (3, 4, 6, 7, 5, 1, 2)), 432, 657, 180,
     ),
     # Verified native LM555CN carrier. The files are intentionally supplied
     # by the user-local component pack, not bundled with this open-source
