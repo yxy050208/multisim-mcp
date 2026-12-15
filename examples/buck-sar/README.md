@@ -2,6 +2,8 @@
 
 主机电源固定为 5 V ±5%。保留 A1 的 0.2 Ω 源阻抗、100 µs 爬升、300 mA 输入峰值预算、500 µs 就绪门限、3.3 V 参考、采样时序和 Q20 系数。外部主机的 3.3 V 数字逻辑及 J1/J2 针脚定义沿用 [A1](../thermal-sar/README.md)，**J1.1 在 B0 改为 5 V 输入**。两块板不可混用电源。
 
+需要原厂降压闭环、冷启动、地回路及采样复算时，见[可选 v5 流程](CLOSED_LOOP.md)。以下 v4 流程仍可单独使用 ngspice。
+
 ## 本地运行
 
 按[电源模型说明](../../docs/POWER_RELIABILITY.md)准备 ngspice 47、SBVM471、SLPM241A、SBOMAG1E，另为 TLV75533PDBVR 提供 `sbvm831.zip`。模型保留在本机。用已配置的 Python 环境从源码根目录运行。每次指定全新且有写入权限的目录。若设置了 `MULTISIM_MCP_ARTIFACT_EXPORT_DIR`，所有仿真输出应在其下。

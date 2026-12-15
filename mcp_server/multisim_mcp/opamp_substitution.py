@@ -233,6 +233,10 @@ def _new_target(output_dir, timeout, *, maximum=300):
 
 
 def verify(project, output_dir, *, timeout=120, engine_version=None, models=None):
+    if isinstance(project, dict) and project.get("kind") == "rail-sar-v5":
+        from .closed_buck import verify as verify_closed
+
+        return verify_closed(project, output_dir, timeout=timeout, engine_version=engine_version, models=models)
     if isinstance(project, dict) and project.get("kind") == "rail-sar-v4":
         from .buck_design import verify as verify_buck
 
@@ -281,7 +285,7 @@ def verify(project, output_dir, *, timeout=120, engine_version=None, models=None
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Verify a dual-opamp-v1/v2 or rail-sar-v1/v2/v3/v4 project with local TI models")
+    parser = argparse.ArgumentParser(description="Verify a dual-opamp-v1/v2 or rail-sar-v1/v2/v3/v4/v5 project with local models (v5 also requires LTspice)")
     parser.add_argument("project", type=Path)
     parser.add_argument("output_dir")
     parser.add_argument("--models", help="local TI ZIP or LIB directory")
