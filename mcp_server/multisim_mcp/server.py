@@ -2536,7 +2536,7 @@ def run_spice_netlist(
 ) -> dict:
     """Simulate SPICE or a CircuitDesign on Multisim/ngspice, or a structured linear design on GNUCAP (op) or LTspice (op, dc, ac).
 
-    For dual-opamp-v1/v2 or rail-sar-v1/v2, use ngspice and commands="verify_substitution" in a new output_dir.
+    For dual-opamp-v1/v2 or rail-sar-v1/v2/v3, use ngspice and commands="verify_substitution" in a new output_dir.
     The default path rejects scripting, shell escapes, file commands, and
     arbitrary command sourcing. Unrestricted engine commands require both the
     ``unsafe_commands`` argument and an explicit server-side environment flag.

@@ -9,6 +9,8 @@ Multi-platform circuit design, simulation and board revision review. Generate ed
 
 The development checkout supports [offline BOM screening](docs/PART_SOURCING.md) with a [five-family example](examples/sourcing-v1.json). [Verify dual op-amp substitutions with TI models](docs/DUAL_OPAMP_VERIFICATION.md). [Check load steps, switching energy and ADC acquisition](docs/RAIL_SAR.md). [Calibrate ADC codes and select an RC network and clock](docs/SAR_CALIBRATION.md).
 
+[Check startup inrush, supply headroom and power dissipation](docs/POWER_RELIABILITY.md).
+
 [Capacitive load, step response, noise and thermal checks](docs/TI_MULTI_CONDITION.md) · [LDO, MOSFET and ADC example](examples/part-operating.json)
 
 [Connect Qwen Code, Claude Code, Grok, WorkBuddy, Hunyuan and CC Switch](docs/MULTI_CLIENT_INSTALL.md)

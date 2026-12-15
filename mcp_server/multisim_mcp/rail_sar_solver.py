@@ -62,13 +62,29 @@ def acquisition(project):
     return start, start + 1500/project["clock_khz"]
 
 
+POWER_COLUMNS = [*COLUMNS, "v(vin)", "i(vsen)", "i(vs)"]
+START_COLUMNS = ["time", "v(vin)", "v(rail)", "i(vsen)", "i(vs)"]
+
+
+def supply(project, *, startup=False):
+    if "power" not in project:
+        return f"Vin vin 0 5\nXld {REGULATORS[project['regulator']]}"
+    power = project["power"]
+    volts = project["source_v"]
+    drive = f"PWL(0 0 1u 0 {1+power['ramp_us']}u {volts})" if startup else str(volts)
+    return f"""Vs src 0 {drive}
+Rsrc src vin {power['source_ohm']}
+Cin vin 0 1u
+Xld vin vin out 0 TLV73333P_TRANS
+Vsen out rail 0"""
+
+
 def fixture(project, preload):
     start, end = acquisition(project)
     track = ("0" if preload is None else
              f"PULSE(0 1 {start-.0005}u 1n 1n {end-start-.001}u 80u)")
     pre = "rail" if preload == "high" else "0"
-    return f"""Vin vin 0 5
-Xld {REGULATORS[project['regulator']]}
+    return f"""{supply(project)}
 Cout rail 0 {project['cout_uf']}u
 Rbase rail 0 330
 Vcmd cmd 0 PULSE(0 3.3 2u 20n 20n 8u 100u)
@@ -97,17 +113,33 @@ Ch h 0 20p
 """
 
 
+def startup(exe, deadline, project, model, *, fine=False):
+    # 300 ohms represents the 330-ohm base plus a 1 mA load at 3.3 V.
+    net = f"""{supply(project, startup=True)}
+Cout rail 0 {project['cout_uf']}u
+Ridle rail 0 300
+.temp 27
+.options reltol=1e-3
+{model}"""
+    return _transient(exe, deadline, net, START_COLUMNS, .125 if fine else .25, 2000)
+
+
 def simulate(exe, deadline, project, models, preload, *, fine=False):
     net = fixture(project, preload) + "\n".join(models)
+    columns = POWER_COLUMNS if "power" in project else COLUMNS
+    return _transient(exe, deadline, net, columns, .0025 if fine else .005, 30)
+
+
+def _transient(exe, deadline, net, columns, step_us, stop_us):
     validate_spice_netlist(net)
-    step = "2.5n" if fine else "5n"
+    step = f"{step_us*1000:g}n"
     driver = f"""Rail/SAR
 .control
 set ngbehavior=psa
 source fixture.cir
 set filetype=ascii
-tran {step} 30u 0 {step}
-write result.raw v(rail) v(pin) v(h) v(drain) i(vd) v(g) i(vg)
+tran {step} {stop_us}u 0 {step}
+write result.raw {" ".join(columns[1:])}
 quit
 .endc
 .end
@@ -131,20 +163,20 @@ quit
             raise ti.Unverified("timeout") from exc
         except (ValueError, OSError, OverflowError) as exc:
             raise ti.Unverified("rail_trace_unreadable") from exc
-    if raw["columns"] != COLUMNS or raw["value_representation"] != "real":
+    if raw["columns"] != columns or raw["value_representation"] != "real":
         raise ti.Unverified("wrong_trace")
     rows = raw["rows"]
     for row in rows:
         row[0] *= 1e6
-    validate_trace(rows, .0025 if fine else .005)
+    validate_trace(rows, step_us, columns, stop_us)
     ti.remaining(deadline)
     return rows
 
 
-def validate_trace(rows, step):
-    if (not rows or any(len(row) != len(COLUMNS) or not all(map(math.isfinite, row)) for row in rows)
-            or rows[0][0] != 0 or abs(rows[-1][0]-30) > 1e-7
+def validate_trace(rows, step, columns=COLUMNS, stop_us=30):
+    if (not rows or any(len(row) != len(columns) or not all(map(math.isfinite, row)) for row in rows)
+            or rows[0][0] != 0 or abs(rows[-1][0]-stop_us) > 1e-7
             or any(not 0 < b[0]-a[0] <= step*1.001 for a, b in zip(rows, rows[1:]))):
         raise ti.Unverified("rail_trace_axis_or_value")
-    if any(not 2.7 <= row[1] <= 3.6 for row in rows):
+    if columns != START_COLUMNS and any(not 2.7 <= row[1] <= 3.6 for row in rows):
         raise ti.Unverified("rail_outside_fixture_range")

@@ -63,7 +63,9 @@ def trace_runner(config, exe, deadline, roots, stream, *, fine=False):
         rows = solver.simulate(exe, deadline, candidate, models, preload, fine=fine)
         record = dict(regulator=part, delay_us=candidate["delay_us"] if preload else None,
                       preload=preload, fine=fine, rows=rows)
-        if config["kind"] == "rail-sar-v2":
+        if config["kind"] == "rail-sar-v3":
+            record.update(phase="load", source_v=config["source_v"], cout_uf=config["cout_uf"])
+        if config["kind"] in ("rail-sar-v2", "rail-sar-v3"):
             record.update({k: candidate[k] for k in ("input_v", "isolation_ohm", "load_pf", "clock_khz")})
         json.dump(record, stream, allow_nan=False, separators=(",", ":"))
         stream.write("\n")
@@ -78,7 +80,15 @@ def evaluate(config, exe, deadline, roots, stream, *, fine=False):
     control = run(config, None)
     for delay in [config["delay_us"], *config["delay_options_us"]]:
         trial = dict(config, delay_us=delay)
-        runs = {pre: measure(trial, control, run(trial, pre), pre) for pre in ("low", "high")}
+        runs = {}
+        for pre in ("low", "high"):
+            wave = run(trial, pre)
+            sample = measure(trial, control, wave, pre)
+            if trial["kind"] == "rail-sar-v3":
+                from .power_reliability import stress
+
+                sample["power"] = stress(trial, wave)
+            runs[pre] = sample
         yield assess(trial, runs)
 
 
@@ -104,7 +114,13 @@ def _search(project, exe, deadline, roots, report, stream):
 
 def verify(project, output_dir, *, timeout=120, engine_version=None, models=None):
     calibrated = project.get("kind") == "rail-sar-v2"
-    if calibrated:
+    powered = project.get("kind") == "rail-sar-v3"
+    if powered:
+        from . import power_reliability as reliability
+
+        reliability.validate(project)
+        search, brief = reliability.search, reliability.brief
+    elif calibrated:
         from . import sar_calibration as calibration
 
         calibration.validate(project)
@@ -112,7 +128,7 @@ def verify(project, output_dir, *, timeout=120, engine_version=None, models=None
     else:
         validate(project)
         search, brief = _search, _brief
-    target = _new_target(output_dir, timeout)
+    target = _new_target(output_dir, timeout, maximum=600 if powered else 300)
     deadline = time.monotonic()+timeout
     opamps = models or os.getenv("MULTISIM_MCP_TI_MODELS")
     power = models or os.getenv("MULTISIM_MCP_POWER_MODELS") or opamps
@@ -131,10 +147,13 @@ def verify(project, output_dir, *, timeout=120, engine_version=None, models=None
                            pin_pf=7, switch_ohm=1000, hold_pf=20, track_clocks=1.5, vref="rail"),
                   code_basis="aperture vs pre-step, not absolute or conversion accuracy", trials=[], columns=["time_us", *solver.COLUMNS[1:]],
                   trace_file="traces.jsonl.gz", search_step_ns=5, replay_step_ns=2.5)
-    if calibrated:
+    if calibrated or powered:
         report.update(code_basis="12-bit nearest-code model, Q20 correction vs 4*Vin/3.3",
                       clocks_per_frame=18, delay_per_frame=True, rounding="half_up")
         result["scope"] = "27C_MCP3202_ideal_quantizer_Q20_tested_points_only"
+    if powered:
+        reliability.describe(report)
+        result["scope"] = "27C_TLV73333P_startup_load_Q20_thermal_estimate"
     payload = None
     try:
         exe, version = ti.solver(deadline, engine_version)

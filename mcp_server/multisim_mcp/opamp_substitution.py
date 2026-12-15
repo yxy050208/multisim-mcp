@@ -217,8 +217,8 @@ def _search(project, screens, root, exe, deadline, report):
     return payload
 
 
-def _new_target(output_dir, timeout):
-    _numbers({"timeout": timeout}, {"timeout": (1, 300)})
+def _new_target(output_dir, timeout, *, maximum=300):
+    _numbers({"timeout": timeout}, {"timeout": (1, maximum)})
     if not isinstance(output_dir, str) or not output_dir.strip():
         raise ValueError("请指定新的输出目录。")
     target = Path(output_dir).expanduser()
@@ -233,7 +233,7 @@ def _new_target(output_dir, timeout):
 
 
 def verify(project, output_dir, *, timeout=120, engine_version=None, models=None):
-    if isinstance(project, dict) and project.get("kind") in ("rail-sar-v1", "rail-sar-v2"):
+    if isinstance(project, dict) and project.get("kind") in ("rail-sar-v1", "rail-sar-v2", "rail-sar-v3"):
         from .rail_sar import verify as verify_chain
 
         return verify_chain(project, output_dir, timeout=timeout, engine_version=engine_version, models=models)
@@ -277,11 +277,11 @@ def verify(project, output_dir, *, timeout=120, engine_version=None, models=None
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Verify a dual-opamp-v1/v2 or rail-sar-v1/v2 project with local TI models")
+    parser = argparse.ArgumentParser(description="Verify a dual-opamp-v1/v2 or rail-sar-v1/v2/v3 project with local TI models")
     parser.add_argument("project", type=Path)
     parser.add_argument("output_dir")
     parser.add_argument("--models", help="local TI ZIP or LIB directory")
-    parser.add_argument("--timeout", type=float, default=120, help="total simulation budget in seconds (1-300)")
+    parser.add_argument("--timeout", type=float, default=120, help="simulation budget in seconds (1-300, up to 600 for rail-sar-v3)")
     args = parser.parse_args(argv)
     try:
         project = json.loads(args.project.read_text(encoding="utf-8-sig"))

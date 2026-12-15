@@ -9,6 +9,8 @@
 
 本地开发版支持[按 BOM 核对替代料、引脚与采购预算](docs/PART_SOURCING.md)，可直接运行[五类器件示例](examples/sourcing-v1.json)。 [用 TI 模型验证双运放换料和反馈电阻](docs/DUAL_OPAMP_VERIFICATION.md)。 [联合复核电源阶跃、开关能量与 ADC 采样](docs/RAIL_SAR.md)。 [自动校准 ADC 增益与偏置，联合选择 RC 和时钟](docs/SAR_CALIBRATION.md)。
 
+[复核上电浪涌、供电裕量和热负荷](docs/POWER_RELIABILITY.md)。
+
 [多工况换料与温度预算](docs/TI_MULTI_CONDITION.md) · [稳压器、MOSFET 与 ADC 工况初筛](docs/PART_SOURCING.md#低压器件工况初筛)
 
 [Qwen Code、Claude Code、Grok、WorkBuddy、混元与 CC Switch 接入指南](docs/MULTI_CLIENT_INSTALL.md)
