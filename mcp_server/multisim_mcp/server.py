@@ -1548,9 +1548,15 @@ def retry_experiment_job(job_id: str) -> JobSubmission:
     return _job_manager().retry(job_id)
 
 
-@mcp.tool()
-def lookup_component_mapping(part_number: str, backend: str, target_version: str) -> dict:
-    """Look up exact parts, functional substitutes or behavioral references for one EDA version."""
+@mcp.tool(com_serialized=False)
+def lookup_component_mapping(part_number: str = "", backend: str = "", target_version: str = "",
+                             sourcing: dict[str, Any] | None = None) -> dict:
+    """Look up a versioned part or screen a sourcing BOM (items with ref, mpn, limits and alternates)."""
+    if sourcing is not None:
+        if part_number or backend or target_version:
+            raise ValueError("请单独使用 sourcing。")
+        from .part_sourcing import review_bom
+        return review_bom(sourcing)
     if _PLATFORM and backend.strip().casefold() != _PLATFORM_ID:
         raise ValueError(f"This connection uses {_PLATFORM_ID}.")
     return _lookup_component_mapping(part_number, backend, target_version)

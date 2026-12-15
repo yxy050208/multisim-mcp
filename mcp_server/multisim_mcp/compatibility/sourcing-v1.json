@@ -1,0 +1,273 @@
+{
+  "parts": {
+    "TLV75533PDBVR": {
+      "manufacturer": "Texas Instruments",
+      "family": "ldo",
+      "package": "TI DBV SOT-23-5",
+      "pins": {
+        "1": "IN",
+        "2": "GND",
+        "3": "EN",
+        "4": "NC",
+        "5": "OUT"
+      },
+      "ratings": {
+        "vin_min_v": 1.45,
+        "vin_max_v": 5.5,
+        "vout_v": 3.3,
+        "iout_max_ma": 500
+      },
+      "datasheet": "https://www.ti.com/lit/ds/symlink/tlv755p.pdf",
+      "revision": "D",
+      "review": "Check dropout at load, junction temperature, output capacitance and ESR."
+    },
+    "TLV73333PDBVR": {
+      "manufacturer": "Texas Instruments",
+      "family": "ldo",
+      "package": "TI DBV SOT-23-5",
+      "pins": {
+        "1": "IN",
+        "2": "GND",
+        "3": "EN",
+        "4": "NC",
+        "5": "OUT"
+      },
+      "ratings": {
+        "vin_min_v": 1.4,
+        "vin_max_v": 5.5,
+        "vout_v": 3.3,
+        "iout_max_ma": 300
+      },
+      "datasheet": "https://www.ti.com/lit/ds/symlink/tlv733p.pdf",
+      "revision": "C",
+      "review": "Check dropout at load, junction temperature, output capacitance and ESR."
+    },
+    "ADS1115IDGSR": {
+      "manufacturer": "Texas Instruments",
+      "family": "adc",
+      "package": "TI DGS VSSOP-10",
+      "pins": {
+        "1": "ADDR",
+        "2": "ALERT/RDY",
+        "3": "GND",
+        "4": "AIN0",
+        "5": "AIN1",
+        "6": "AIN2",
+        "7": "AIN3",
+        "8": "VDD",
+        "9": "SDA",
+        "10": "SCL"
+      },
+      "ratings": {
+        "vdd_min_v": 2,
+        "vdd_max_v": 5.5,
+        "bits": 16,
+        "max_sps": 860,
+        "single_ended_channels": 4
+      },
+      "datasheet": "https://www.ti.com/lit/ds/symlink/ads1115.pdf",
+      "revision": "E",
+      "review": "Multiplexed channels. Review input range, data alignment, rate register and firmware."
+    },
+    "ADS1015IDGSR": {
+      "manufacturer": "Texas Instruments",
+      "family": "adc",
+      "package": "TI DGS VSSOP-10",
+      "pins": {
+        "1": "ADDR",
+        "2": "ALERT/RDY",
+        "3": "GND",
+        "4": "AIN0",
+        "5": "AIN1",
+        "6": "AIN2",
+        "7": "AIN3",
+        "8": "VDD",
+        "9": "SDA",
+        "10": "SCL"
+      },
+      "ratings": {
+        "vdd_min_v": 2,
+        "vdd_max_v": 5.5,
+        "bits": 12,
+        "max_sps": 3300,
+        "single_ended_channels": 4
+      },
+      "datasheet": "https://www.ti.com/lit/ds/symlink/ads1015.pdf",
+      "revision": "F",
+      "review": "Multiplexed channels. Review input range, data alignment, rate register and firmware."
+    },
+    "TPS62162DSGR": {
+      "manufacturer": "Texas Instruments",
+      "family": "buck",
+      "package": "TI DSG WSON-8",
+      "pins": {
+        "1": "PGND",
+        "2": "VIN",
+        "3": "EN",
+        "4": "AGND",
+        "5": "FB",
+        "6": "VOS",
+        "7": "SW",
+        "8": "PG",
+        "EP": "AGND_PAD"
+      },
+      "ratings": {
+        "vin_min_v": 3,
+        "vin_max_v": 17,
+        "vout_v": 3.3,
+        "iout_max_ma": 1000
+      },
+      "datasheet": "https://www.ti.com/lit/ds/symlink/tps62162.pdf",
+      "revision": "E",
+      "review": "Solder EP to AGND. Review fixed-output FB, inductor, ripple, losses and layout."
+    },
+    "LMV358IDR": {
+      "manufacturer": "Texas Instruments",
+      "family": "opamp",
+      "package": "TI D SOIC-8",
+      "pins": {
+        "1": "1OUT",
+        "2": "1IN-",
+        "3": "1IN+",
+        "4": "GND",
+        "5": "2IN+",
+        "6": "2IN-",
+        "7": "2OUT",
+        "8": "VCC+"
+      },
+      "ratings": {
+        "vdd_min_v": 2.7,
+        "vdd_max_v": 5.5,
+        "channels": 2
+      },
+      "datasheet": "https://www.ti.com/lit/ds/symlink/lmv358.pdf",
+      "revision": "Y",
+      "review": "Check input common mode, output headroom and stability with the actual load."
+    },
+    "2N7002,215": {
+      "manufacturer": "Nexperia",
+      "family": "nmos",
+      "package": "Nexperia SOT23",
+      "pins": {
+        "1": "G",
+        "2": "S",
+        "3": "D"
+      },
+      "ratings": {
+        "vds_abs_max_v": 60,
+        "id_max_10v_tsp25_ma": 300,
+        "rds_max_10v_500ma_tj25_ohm": 5
+      },
+      "datasheet": "https://assets.nexperia.com/documents/data-sheet/2N7002.pdf",
+      "revision": "7",
+      "review": "VDS limit at Tj 25 to 150 C. Check SOA, derating and actual gate drive."
+    }
+  },
+  "examples": {
+    "TLV75533PDBVR": {
+      "source": "https://www.digikey.com/en/products/detail/texas-instruments/TLV75533PDBVR/9356541",
+      "dated": "2026-12-15",
+      "currency": "USD",
+      "tiers": [
+        [
+          1,
+          "0.45000"
+        ],
+        [
+          10,
+          "0.31100"
+        ]
+      ]
+    },
+    "TLV73333PDBVR": {
+      "source": "https://www.digikey.com/en/products/detail/texas-instruments/TLV73333PDBVR/5022378",
+      "dated": "2026-12-15",
+      "currency": "USD",
+      "tiers": [
+        [
+          1,
+          "0.17000"
+        ],
+        [
+          10,
+          "0.11800"
+        ]
+      ]
+    },
+    "ADS1015IDGSR": {
+      "source": "https://www.digikey.com/en/products/detail/texas-instruments/ADS1015IDGSR/2231559",
+      "dated": "2026-12-15",
+      "currency": "USD",
+      "tiers": [
+        [
+          1,
+          "3.27000"
+        ],
+        [
+          10,
+          "2.44900"
+        ]
+      ]
+    },
+    "TPS62162DSGR": {
+      "source": "https://www.digikey.com/en/products/detail/texas-instruments/TPS62162DSGR/2833447",
+      "dated": "2026-12-15",
+      "currency": "USD",
+      "tiers": [
+        [
+          1,
+          "1.86000"
+        ],
+        [
+          10,
+          "1.36500"
+        ]
+      ]
+    },
+    "2N7002,215": {
+      "source": "https://www.digikey.com/en/products/detail/nexperia-usa-inc/2N7002-215/763366",
+      "dated": "2026-12-15",
+      "currency": "USD",
+      "tiers": [
+        [
+          1,
+          "0.18000"
+        ],
+        [
+          10,
+          "0.11200"
+        ]
+      ]
+    },
+    "ADS1115IDGSR": {
+      "source": "https://www.digikey.com/en/products/detail/texas-instruments/ADS1115IDGSR/2231567",
+      "dated": "2026-12-15",
+      "currency": "USD",
+      "tiers": [
+        [
+          1,
+          "5.28000"
+        ],
+        [
+          10,
+          "4.02300"
+        ]
+      ]
+    },
+    "LMV358IDR": {
+      "source": "https://www.digikey.com/en/products/detail/texas-instruments/LMV358IDR/381251",
+      "dated": "2026-12-15",
+      "currency": "USD",
+      "tiers": [
+        [
+          1,
+          "0.47000"
+        ],
+        [
+          10,
+          "0.33200"
+        ]
+      ]
+    }
+  }
+}

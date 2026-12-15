@@ -7,6 +7,8 @@
 
 多平台电路设计、仿真与改版复核。可以用 Multisim 生成可编辑电路，用 KiCad 验证板卡，或从嘉立创 EDA 专业版的原生报告追查 ERC 告警。公开安装包和原有命令继续使用 `multisim-mcp`。[平台与能力](docs/EDA_INSTALL.md)
 
+本地开发版支持[按 BOM 核对替代料、引脚与采购预算](docs/PART_SOURCING.md)，可直接运行[五类器件示例](examples/sourcing-v1.json)。
+
 [Qwen Code、Claude Code、Grok、WorkBuddy、混元与 CC Switch 接入指南](docs/MULTI_CLIENT_INSTALL.md)
 
 ## 按 EDA 平台安装
