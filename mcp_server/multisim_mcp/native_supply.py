@@ -53,7 +53,7 @@ def configure_rails(tree, targets):
 def variants(path: Path, rails, deadline):
     if not rails:
         return [(path, {})]
-    remaining = deadline - time.monotonic()
+    remaining = min(90.0, deadline - time.monotonic())
     if remaining <= 0:
         raise TimeoutError()
     worker = MultisimWorkerProcess(startup_timeout=min(15, remaining))

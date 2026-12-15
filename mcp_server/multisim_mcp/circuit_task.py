@@ -20,10 +20,13 @@ class _Budget:
 
     def __init__(self, worker: MultisimWorkerProcess, seconds: float):
         self.worker = worker
-        self.deadline = time.monotonic() + seconds
+        # Subtract timestamps first. Adding the budget across a binary exponent
+        # boundary can otherwise exceed a strict RPC limit on the very same tick.
+        self.started = time.monotonic()
+        self.seconds = seconds
 
     def call(self, *args, rpc_timeout=None, **kwargs):
-        remaining = self.deadline - time.monotonic()
+        remaining = self.seconds - (time.monotonic() - self.started)
         if remaining <= 0:
             raise TimeoutError("Circuit task deadline exceeded")
         limit = min(remaining, rpc_timeout) if rpc_timeout is not None else remaining

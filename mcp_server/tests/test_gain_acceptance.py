@@ -142,6 +142,10 @@ class GainTaskTest(unittest.TestCase):
         self.assertFalse(list(output.glob("trial-*")))
         return result
 
+    def test_same_tick_reopen_does_not_exceed_90_seconds(self):
+        with patch("time.monotonic", return_value=1960.001):
+            self.assertTrue(self.execute()["success"])
+
     def test_independent_reopen_and_best_value(self):
         result = self.execute()
         self.assertEqual(result["verdict"], "pass")

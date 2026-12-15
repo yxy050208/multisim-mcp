@@ -39,7 +39,7 @@ _HINT = {
 
 @contextmanager
 def _session(path: Path, deadline: float):
-    remaining = deadline - time.monotonic()
+    remaining = min(90.0, deadline - time.monotonic())
     if remaining <= 0:
         raise TimeoutError("Task deadline")
     worker = MultisimWorkerProcess(startup_timeout=min(15, remaining))

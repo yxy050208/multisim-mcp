@@ -196,6 +196,11 @@ class CircuitTaskTest(unittest.TestCase):
         self.assertNotIn("run_transient", self.worker.actions)
         self.assertEqual(self.worker.closed, 1)
 
+    def test_same_tick_rpc_budget_near_power_of_two(self):
+        # The rounded sum crosses 2048.0 while the Windows timer hasn't advanced.
+        with patch("time.monotonic", return_value=1960.001):
+            self.assertTrue(self.run_copy()["success"])
+
     def test_expired_budget_and_concurrent_output_claim(self):
         expired = _Budget(self.worker, -1)
         with self.assertRaises(TimeoutError):
