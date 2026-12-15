@@ -63,7 +63,24 @@ python -m multisim_mcp doctor --client grok-ui --config ./eda-multisim.json --la
 - 采用[串联电压注入法](https://ez.analog.com/adiacademy/university-program/a/studentzone-articles/SA1026/adalm2000-measuring-loop-gain)。V1 直流和交流置零，V2 直流置零、交流 1 V。在低输出阻抗驱动高输入阻抗的注入点，用 `T ≈ −V(drive)/V(sense)` 估计环路增益。对连续展开的相位和 dB 值按对数频率插值。0 dB 处的相位加 180° 得相位裕度，−180° 处的增益取负得增益裕度。用 0 型对数扫描，建议 10 Hz 到 10 MHz，每十倍频程 100 点，最少 60 点。交越缺失、多个交越、相切或探针校验失败时返回 `unverified`。有限扫频和阻抗比限制了估计精度，不适用于任意多环系统的稳定性证明。
 - `loop_stability` 可覆盖 `source=V1`、`injection=V2`、`load_cap=C1`。始终含标称电容，`loads_f` 可再给至多五个不同正值。瞬态下 V2 短接，V1 按负、正、负三个 40 µs 平台驱动，`step_peak_v` 默认 0.01，最高 0.05。以实测高低平台差消除偏置，分别计算两次跳变的过冲、过冲后反向回摆和最后一次进入 ±2% 误差带的时间，取较差方向。末段平台不稳时不判达标。默认门限与上例一致，字段依次为 `min_phase_deg`、`min_gain_db`、`max_overshoot_pct`、`max_rebound_pct`、`max_settling_us`、`gain` 和 `gain_error_pct`。
 - 同时省略 `adjust_component` 与 `candidate_values` 仅验收。只指定隔离电阻时按 100、150、220、270 Ω 升序试到首次通过。显式给出至多八个正阻值时按所给范围比较。基线已达标时不改。全程含重开最多 24 组，共用约 90 秒 worker 预算，超时不重放。仅在全负载达标、保存后标称电容和引脚不变、重新仿真一致时交付 `candidate.ms14`。负载容差、热效应、寄生参数和器件分散性需要另测。
-- 只返回摘要。按需查看本地 `evidence.json` 的逐工况结果、直流电压、文件哈希，以及同名标签的环路和阶跃 CSV。各项最差值可能来自不同负载。补偿仅调整已有的串联隔离电阻，不自动增删支路。
+- 只返回摘要。按需查看本地 `evidence.json` 的逐工况结果、直流电压、文件哈希，以及同名标签的环路和阶跃 CSV。各项最差值可能来自不同负载。默认的隔离电阻优化与反馈补偿分开执行，均不自动增删支路。
+
+### 反馈电容与 RC 补偿
+
+> 保持隔离电阻不变，自动调整反馈上臂的 RC。三种负载都须通过，两个方向的 10% 至 90% 跳变时间均不得超过 2.25 µs。仅交付保存重开后仍达标的副本。
+
+复用上述五个探针和注入电路。按下表选一个网表和配套请求。每份示例独立生成工程，使用自己的新输出目录。三组电路的初始元件及验收门限有差别，不能据此对不同补偿拓扑做性能排名。
+
+| 接法 | 网表 | run_ac_sweep 参数 | 初始补偿支路 | R4 |
+|---|---|---|---|---|
+| 上臂并联电容 | [反馈电容](../examples/ac-feedback/feedback-cf.cir) | [请求](../examples/ac-feedback/feedback-cf.json) | C2 为 1 pF | 100 Ω |
+| 上臂并联串联 RC | [超前网络](../examples/ac-feedback/feedback-lead.cir) | [请求](../examples/ac-feedback/feedback-lead.json) | 1 kΩ 与 1 pF 串联 | 100 Ω |
+| 下臂并联串联 RC | [滞后网络](../examples/ac-feedback/feedback-lag.cir) | [请求](../examples/ac-feedback/feedback-lag.json) | 1 kΩ 与 47 pF 串联 | 220 Ω |
+
+- 仅复核时省略 `adjust_component`、`candidate_values` 和 `compensation`。需要自动优化时仅设 `loop_stability.compensation="auto"`。也可以给定 1 到 4 个完整组合，如 `"compensation":[{"R5":1500,"C2":4.7e-11}]`。位号从原生引脚识别，单位为 Ω 和 F。基线通过时不改动，否则按顺序试至首个全部达标的组合。禁止在同一次任务里同时调整输出隔离电阻。
+- `loop_stability.max_transition_us` 可选，范围为大于 0 且不超过 35。按实测高低平台插值，分别测上升沿 10% 到 90%、下降沿 90% 到 10%，取较慢方向。该项与 ±2% 建立时间分开判定。省略时只记录跳变时间。
+- 自动模式按基线的最低单位增益交越和上臂电阻确定 E12 电容范围。串联电阻也使用 E12，范围为上臂电阻的 1/20 至 5 倍。根据实测反馈分压估计输入负载，用候选分压预测相位、增益裕度。对反馈系数倒数的理想阶跃尾差做预筛，保留最多两个组合。预估不能证明通过，未入选也不等于原生仿真失败。
+- `feedback`、`reopened_feedback` 的零极点是忽略输入负载的反馈系数计算值。逐工况实测值见本地 `evidence.json`。反馈探针复数分压相对理想网络偏离超过 5%、串联中点另有抽头、支路歧义时不做推断。仅验收当前宏模型及指定负载，尤其小电容要另行检查寄生、容差与实板响应。
 
 ## 大信号和负载验证
 

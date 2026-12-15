@@ -1833,6 +1833,7 @@ def run_ac_sweep(
     arguments to tune, or neither for verification only. No global temperature control.
     Alternatively loop_stability={"loads_f":[1e-9,4.7e-9],"gain":3} uses [sense,drive,in,out,fb],
     series AC injection, 10 Hz to 10 MHz recommended. Optional adjust_component = isolation R.
+    Or set loop_stability.compensation="auto" to tune an existing feedback C or series RC.
     """
     if any(v is not None for v in (project_path, output_dir, acceptance, adjust_component, candidate_values, corners, loop_stability)):
         from .native_gain_task import accept_gain

@@ -1,0 +1,22 @@
+{
+  "project_path": "D:/EDA/feedback-cf.ms14",
+  "output_dir": "D:/EDA/results/cf-01",
+  "loop_stability": {
+    "loads_f": [
+      1e-09,
+      4.7e-09
+    ],
+    "compensation": "auto",
+    "max_transition_us": 3.0
+  },
+  "output_names": [
+    "V(OutProbe)",
+    "V(OutProbe1)",
+    "V(OutProbe2)",
+    "V(OutProbe3)",
+    "V(OutProbe4)"
+  ],
+  "start_frequency": 10,
+  "stop_frequency": 10000000.0,
+  "num_points": 100
+}

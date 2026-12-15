@@ -96,6 +96,21 @@ def pulse(peak):
     return [i*DT for i in indices], [peak if POINTS <= i < 2*POINTS else -peak for i in indices]
 
 
+def _edge_time(axis, out, start, end, initial, step):
+    """First interpolated 10% to 90% transition in either direction."""
+    t10 = None
+    for i, t in enumerate(axis):
+        if not i or t < start-DT or t > end:
+            continue
+        lo, hi = (out[i-1]-initial)/step, (out[i]-initial)/step
+        if t10 is None and lo < .1 <= hi:
+            t10 = axis[i-1]+(t-axis[i-1])*(.1-lo)/(hi-lo)
+        if lo < .9 <= hi and t10 is not None:
+            t90 = axis[i-1]+(t-axis[i-1])*(.9-lo)/(hi-lo)
+            return (t90-t10)*1e6
+    raise GainEvidenceError("transition", "未捕获完整的 10% 至 90% 跳变。")
+
+
 def step_response(axis, traces, peak):
     sense, drive, vin, out, _ = traces
     if (len(axis) < 3 or abs(axis[0]) > 1e-12 or abs(axis[-1]-3*PERIOD) > 1e-12 or
@@ -122,7 +137,8 @@ def step_response(axis, traces, peak):
         last = max((j for j, (_, v) in enumerate(samples) if abs(v) > .02), default=-1)
         over = max(0., samples[top][1])
         rebound = max(0., -min(v for _, v in samples[top:])) if over else 0.
-        metrics[name] = {"overshoot_pct": 100*over, "rebound_pct": 100*rebound,
+        transition = _edge_time(axis, out, start, (i+1)*PERIOD-DT, levels[i-1], step)
+        metrics[name] = {"transition_us": transition, "overshoot_pct": 100*over, "rebound_pct": 100*rebound,
                          "settling_us": samples[last+1][0]}
     for k in metrics["rise"]:
         metrics[k] = max(metrics[edge][k] for edge in ("rise", "fall"))
@@ -139,12 +155,16 @@ def assess(row, spec):
         ("settling_us", "max_settling_us", "建立过慢"),
         ("gain_error_pct", "gain_error_pct", "闭环增益偏差超限"),
     )
+    if spec.get("max_transition_us") is not None:
+        checks += (("transition_us", "max_transition_us", "边沿过慢"),)
     row["issues"] = [msg for key, limit, msg in checks
                      if (row[key] < spec[limit] if limit.startswith("min") else row[key] > spec[limit])]
 
 
 def summary(rows):
     worst = {}
+    if "transition_us" in rows[0]:
+        worst["transition_us"] = round(max(row["transition_us"] for row in rows), 4)
     for k in ("phase_margin_deg", "gain_margin_db", "overshoot_pct", "rebound_pct",
               "settling_us", "gain_error_pct"):
         pick = min if "margin" in k else max

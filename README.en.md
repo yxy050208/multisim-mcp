@@ -194,6 +194,10 @@ The optional `loop_stability` mode estimates gain and phase margins, checks both
 edges and gain error under capacitive loading, then reopens the selected isolation
 resistor variant to repeat the tests. Missing or ambiguous crossovers yield
 `unverified`. The verdict covers the supplied model and loads only.
+With [an existing feedback branch](examples/ac-feedback/feedback-lead.cir), set
+`loop_stability.compensation` to `"auto"` instead of choosing an isolation resistor.
+The [example](examples/ac-feedback/feedback-lead.json) also limits both 10–90% edge
+times. E12 estimates only shortlist parts. Native measurements decide acceptance.
 
 For [large-signal checks](docs/MULTI_CLIENT_INSTALL.md#大信号和负载验证), the development build
 accepts a [bounded sine and pulse test](examples/ac-feedback/large-signal.json) in
