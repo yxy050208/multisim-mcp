@@ -56,8 +56,15 @@ def inspect_fabrication(path, parts, ic_pins=IC_PINS):
         if transform is not None and transform.get("mirror", "false") != "false":
             raise ValueError(f"{ref}: package is mirrored")
         # CSD13380F3 (SLPS593A 7.2), copper extends 50 um past each mask opening.
-        asymmetric = part.footprint == "F3"
-        if asymmetric:
+        asymmetric = part.footprint in {"F3", "DRV0006D"}
+        if part.footprint == "DRV0006D":
+            # TPS62290, DRV0006D top view. The origin is on the middle pad row.
+            lands = [(-.975, .65, .45, .3), (-.975, 0., .45, .3), (-.975, -.65, .45, .3),
+                     (.975, -.65, .45, .3), (.975, 0., .45, .3), (.975, .65, .45, .3),
+                     (0., 0., 1., 1.6)]
+            if functions != ("SW", "MODE", "FB", "EN", "VIN", "GND", "EP") or part.nets[6] != "0":
+                raise ValueError(f"{ref}: wrong buck functions or thermal pad")
+        elif asymmetric:
             lands = [(-.175, .175, .35, .25), (-.175, -.175, .35, .25), (.225, 0., .25, .60)]
             if pin_count != len(lands) or functions != ("G", "S", "D"):
                 raise ValueError(f"{ref}: wrong F3 terminal order")

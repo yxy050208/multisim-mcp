@@ -25,7 +25,7 @@ _HINTS = {
                                             "slew", "clipping", "large signal")},
     "瞬态": ("run_transient", "enum_outputs"), "波形": ("run_transient", "get_output_data"),
     "选型": ("run_ac_sweep", "lookup_component_mapping"),
-    **{term: ("run_spice_netlist",) for term in ("换料验证", "双运放", "多工况换料", "电源采样", "rail-sar", "采样校准", "ADC校准", "电源可靠性", "启动浪涌", "电热优化", "热降额")},
+    **{term: ("run_spice_netlist",) for term in ("换料验证", "双运放", "多工况换料", "电源采样", "rail-sar", "采样校准", "ADC校准", "电源可靠性", "启动浪涌", "电热优化", "热降额", "降压前级", "电源架构")},
     **{term: ("lookup_component_mapping",) for term in ("替代料", "采购", "sourcing")},
     "元件": ("schematic_component_catalog", "component_adapter_catalog", "lookup_component_mapping"),
     "原理图": ("create_schematic_from_netlist", "export_kicad_schematic"),

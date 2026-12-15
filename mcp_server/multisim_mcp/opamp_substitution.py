@@ -233,6 +233,10 @@ def _new_target(output_dir, timeout, *, maximum=300):
 
 
 def verify(project, output_dir, *, timeout=120, engine_version=None, models=None):
+    if isinstance(project, dict) and project.get("kind") == "rail-sar-v4":
+        from .buck_design import verify as verify_buck
+
+        return verify_buck(project, output_dir, timeout=timeout, engine_version=engine_version, models=models)
     if isinstance(project, dict) and project.get("kind") in ("rail-sar-v1", "rail-sar-v2", "rail-sar-v3"):
         from .rail_sar import verify as verify_chain
 
@@ -277,11 +281,11 @@ def verify(project, output_dir, *, timeout=120, engine_version=None, models=None
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Verify a dual-opamp-v1/v2 or rail-sar-v1/v2/v3 project with local TI models")
+    parser = argparse.ArgumentParser(description="Verify a dual-opamp-v1/v2 or rail-sar-v1/v2/v3/v4 project with local TI models")
     parser.add_argument("project", type=Path)
     parser.add_argument("output_dir")
     parser.add_argument("--models", help="local TI ZIP or LIB directory")
-    parser.add_argument("--timeout", type=float, default=120, help="simulation budget in seconds (1-300, up to 600 for rail-sar-v3)")
+    parser.add_argument("--timeout", type=float, default=120, help="simulation budget in seconds (1-300, up to 600 for rail-sar-v3/v4)")
     args = parser.parse_args(argv)
     try:
         project = json.loads(args.project.read_text(encoding="utf-8-sig"))
