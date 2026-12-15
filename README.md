@@ -217,6 +217,8 @@ cd mcp_server
 `get_circuit_image` 导出原理图，`snapshot_open_circuit` 导出网表快照。若当前客户端未提供 `run_transient`，
 应明确告知无法直接运行当前电路的瞬态仿真。需要反馈时，只分享核对过的 `support_summary` 和错误阶段，完整状态可能包含本机路径。
 
+开发版新增[多工况鲁棒性验收](docs/MULTI_CLIENT_INSTALL.md#多级低通鲁棒性验收)。在原有 `active_filter` 内加入 `"robustness": {}`，即可对照标称设计和联合选件方案，复核阻容偏差、被动元件温漂、双向阶跃、过载、带限扰动与估算噪声。见[六阶示例](examples/ac-feedback/robust-butterworth6.json)。
+
 开发版支持[四阶和六阶有源低通](docs/MULTI_CLIENT_INSTALL.md#多级有源低通设计)。给出整机截止频率、增益和响应类型，即可预览逐级增益、截止频率、Q 和阻容值。用同一个 `run_ac_sweep` 调用还可生成工程、比较级间负载、测各级环路裕度。见[六阶巴特沃斯示例](examples/ac-feedback/cascade-butterworth6.json)。
 
 开发版可从截止频率、带符号的增益和 Q 值[设计二阶有源低通](docs/MULTI_CLIENT_INSTALL.md#二阶有源低通设计)。支持 Sallen-Key 和 MFB，离线预览 E24/E12 选件，或在 Multisim 中生成、重开并核对元件容差端点。见[反相低通示例](examples/ac-feedback/lowpass-mfb.json)。

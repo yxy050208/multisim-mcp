@@ -1,0 +1,9 @@
+{
+  "output_names": [],
+  "active_filter": {
+    "order": 4,
+    "cutoff_hz": 1000,
+    "gain": -1,
+    "robustness": {}
+  }
+}

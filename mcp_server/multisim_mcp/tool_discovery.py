@@ -14,7 +14,7 @@ _HINTS = {
     "打开": ("open_circuit",), "保存": ("save_circuit",),
     "增益": ("run_ac_single_frequency",), "gain": ("run_ac_single_frequency",),
     "工程验收": ("run_ac_single_frequency", "run_ac_sweep"),
-    **{term: ("run_ac_sweep",) for term in ("级联", "多级", "四阶", "六阶", "cascade", "butterworth", "bessel", "chebyshev", "二阶", "低通", "sallen", "mfb", "biquad", "反馈电容", "超前", "滞后", "compensation", "环路", "裕度", "振铃", "补偿", "容性负载", "margin", "loop", "ringing",
+    **{term: ("run_ac_sweep",) for term in ("鲁棒", "robustness", "噪声", "饱和", "级联", "多级", "四阶", "六阶", "cascade", "butterworth", "bessel", "chebyshev", "二阶", "低通", "sallen", "mfb", "biquad", "反馈电容", "超前", "滞后", "compensation", "环路", "裕度", "振铃", "补偿", "容性负载", "margin", "loop", "ringing",
                                             "容差", "温漂", "工况", "tolerance", "多频", "扫频", "带宽", "截止", "相位", "反馈", "运放",
                                             "滤波", "bandwidth", "phase", "cutoff", "feedback")},
     "工程验证": ("run_transient",), "verify circuit": ("run_transient",),

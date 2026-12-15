@@ -1838,6 +1838,7 @@ def run_ac_sweep(
     Or set loop_stability.compensation="auto" to tune an existing feedback C or series RC.
     Design with output_names=[] and active_filter={"topology":"sallen_key","cutoff_hz":1000,"q":0.707}.
     For cascades use active_filter={"order":6,"family":"butterworth","cutoff_hz":1000,"gain":2}.
+    Optional active_filter.robustness={} compares passive corners, estimated noise, steps and saturation.
     For inverting mfb use negative gain. Omit output_dir for preview, supply a new one to build/test.
     """
     if active_filter is not None:

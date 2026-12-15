@@ -97,20 +97,33 @@ def _ac(client, path, names, lo, hi, timeout, writer, label):
 
 def _loops(build, tmp, folder, plan, goal, deadline, timeout, writer, evidence):
     results = evidence["loops"] = []
+    conditions = [dict(load_ohm=load) for load in goal["loads_ohm"]]
+    if "robustness" in goal:
+        from .cascade_robust import cases, parts as flatten, shifted
+        conditions.extend(case for case in cases(goal) if case["sign"])
+        evidence["corner_loops"] = []
     for i in range(len(plan["targets"])):
         src, parts, nodes = circuit(plan, injection=i)
         label = f"loop{i+1}"
         path = tmp/(label+".ms14")
         (folder/(label+".cir")).write_text(src, encoding="utf8")
         with _fixture(build, path, src, parts, ["in", nodes[i+1], "driver"], deadline, folder) as (client, names):
-            for load in goal["loads_ohm"]:
-                _assign(client, path, {"R9": load})
-                f, (x, sense, drive) = _ac(client, path, names, 10., 1e7, timeout, writer, f"{label}-{load:g}")
+            current = parts
+            for case in conditions:
+                load = case["load_ohm"]
+                target = {**parts, "R9": load}
+                if "name" in case:
+                    target = flatten(shifted(plan, "selected", case, goal["robustness"]), load)
+                _assign(client, path, {k: v for k, v in target.items() if current[k] != v})
+                current = target
+                suffix = case.get("name", f"{load:g}")
+                f, (x, sense, drive) = _ac(client, path, names, 10., 1e7, timeout, writer, f"{label}-{suffix}")
                 if (max(map(abs, x)) > 1e-7 or min(map(abs, sense)) < 1e-9
                         or max(abs(a-b-1) for a, b in zip(sense, drive)) > 1e-5):
                     raise GainEvidenceError("injection", "环路注入幅相或静默输入不符。", section=i+1)
                 metrics, _, _ = margins(f, [-b/a for a, b in zip(sense, drive)])
-                results.append(dict(stage=i+1, load_ohm=load, **metrics))
+                dest = evidence["corner_loops"] if "name" in case else results
+                dest.append(dict(stage=i+1, **case, **metrics))
 
 
 def _replay(path, folder, goal, plan, deadline, timeout, writer, evidence):
@@ -207,7 +220,8 @@ def design_cascade(options, output_dir, timeout, build):
     (folder/"cascade.cir").write_text(src, encoding="utf8")
     (folder/"reference.cir").write_text(circuit(plan, key="reference")[0], encoding="utf8")
     stage = "build"
-    deadline = time.monotonic()+90
+    robust = "robustness" in goal
+    deadline = time.monotonic()+(210 if robust else 90)
     try:
         with tempfile.TemporaryDirectory(dir=folder, prefix="task-") as scratch:
             tmp = Path(scratch)
@@ -215,7 +229,11 @@ def design_cascade(options, output_dir, timeout, build):
             with (folder/"sweeps.csv").open("x", encoding="utf8", newline="") as stream:
                 writer = csv.writer(stream)
                 writer.writerow(["case", "channel", "hz", "real", "imag"])
-                with _fixture(build, path, src, parts, nodes, deadline, folder) as (client, names):
+                probes = nodes+["vcc", "vss"] if robust else nodes
+                with _fixture(build, path, src, parts, probes, deadline, folder) as (client, names):
+                    if robust:
+                        evidence["rails"] = names[-2:]
+                        names = names[:-2]
                     evidence.update(probes=names, nodes=nodes)
                     _, initial = _ac(client, path, names, goal["cutoff_hz"]*.01,
                                      goal["cutoff_hz"]*10, timeout, writer, "generated")
@@ -226,10 +244,16 @@ def design_cascade(options, output_dir, timeout, build):
                     raise ValueError("Copy failed")
                 evidence["initial"] = initial
                 _replay(replay, folder, goal, plan, deadline, timeout, writer, evidence)
+                if robust:
+                    from .native_robust import evaluate, summarize
+                    stage = "robustness"
+                    evaluate(path, tmp, folder, goal, plan, deadline, timeout, writer, evidence)
                 stage = "loop"
                 _loops(build, tmp, folder, plan, goal, deadline, timeout, writer, evidence)
             stage = "integrity"
             status = verdict(goal, evidence["loads"], evidence["loops"])
+            if robust:
+                summarize(goal, evidence, status)
             if _digest(path) != digest:
                 raise ValueError("Project changed")
             if status["success"]:

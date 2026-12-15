@@ -20,6 +20,10 @@ def request(options):
     goal = dict(order=4, family="butterworth", cutoff_hz=None, gain=1., tolerance_pct=5.,
                 loads_ohm=[1000., 10000.], max_loading_db=.25, max_shape_error_db=1.,
                 min_phase_deg=45., min_gain_db=12., ripple_db=None, max_ripple_db=None)
+    robust = isinstance(options, dict) and "robustness" in options
+    if robust:
+        options = options.copy()
+        params = options.pop("robustness")
     if not isinstance(options, dict) or options.keys()-goal.keys():
         raise ValueError("请核对四阶或六阶 active_filter 参数。")
     goal.update(options)
@@ -47,6 +51,9 @@ def request(options):
             any(not _finite(v) or not 500 <= v <= 1e6 for v in loads) or len(set(loads)) != len(loads)):
         raise ValueError("最多附加三个不同的 500 Ω 至 1 MΩ 末级负载。")
     goal["loads_ohm"] = [100000., *sorted(set(loads)-{100000.})]
+    if robust:
+        from .cascade_robust import settings
+        goal["robustness"] = settings(params, goal["cutoff_hz"])
     return goal
 
 
@@ -171,7 +178,11 @@ def design(goal):
     for stage in stages:
         ref = dict(stage, cutoff_hz=fc, pole_hz=fc, q=1/math.sqrt(2))
         naive.append(_choices(ref)[0])
-    return dict(targets=stages, selected=list(best[1]), reference=naive, combinations=combinations)
+    plan = dict(targets=stages, selected=list(best[1]), reference=naive, combinations=combinations)
+    if "robustness" in goal:
+        from .cascade_robust import optimize
+        return optimize(goal, plan)
+    return plan
 
 
 def circuit(plan, key="selected", injection=None):

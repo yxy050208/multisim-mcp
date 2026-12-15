@@ -187,6 +187,12 @@ If `run_transient` is unavailable in the current profile, the client should repo
 before starting a different experiment. Share only a reviewed `support_summary` and failure
 stage. Full diagnostics can contain local paths.
 
+Set [`active_filter.robustness`](examples/ac-feedback/robust-butterworth6.json) to
+compare nominal and robust parts under passive tolerances, R/C temperature
+coefficients and load changes. Native checks include stage headroom, bipolar
+steps, injected multitone response and loop margins. The white-noise budget
+uses an analytical model. No global device temperature sweep is implied.
+
 For fourth- and sixth-order active low-pass filters, pass a [cascade request](examples/ac-feedback/cascade-butterworth6.json)
 to `run_ac_sweep`. Specify the overall half-power cutoff, signed gain and family
 (`butterworth`, `bessel`, `chebyshev1` or equal-Q `matched`). Preview stage gains,
