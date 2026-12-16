@@ -87,6 +87,11 @@ def port_metrics(rows):
             or any(not 0 < y[0]-x[0] <= .0101 for x, y in zip(rows, rows[1:]))
             or any(abs(x[6]-3.3) > 1e-5 for x in rows)):
         raise Unverified("port_trace_mismatch")
+    return load_metrics(rows)
+
+
+def load_metrics(rows):
+    """Shared load checks after the caller validates time and rail topology."""
     rows[-1][0] = 14.
     tr = Trace(rows)
     flat = list(tr.window(2, 8))

@@ -40,6 +40,7 @@ def packaged_references(examples):
     yield "plane_reference/c8.json", examples / "plane-sar/c8/mesh.json"
     yield "plane_reference/c9.json", examples / "plane-sar/c9/mesh.json"
     yield "plane_reference/c10.json", examples / "plane-sar/c10/mesh.json"
+    yield "plane_reference/c11.json", examples / "plane-sar/c11/mesh.json"
     yield "plane_reference/c4.json", examples / "plane-sar/c4/mesh.json"
     yield "plane_reference/c3.json", examples / "plane-sar/c3.json"
     for bundle, folder, files in (("dual_reference", "dual-acquisition", DUAL_FILES),

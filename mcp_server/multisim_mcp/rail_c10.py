@@ -129,16 +129,20 @@ def assess(job, rows):
 
 
 def summarize(jobs, cases):
-    if not jobs or len(jobs) != len(cases) or (len(jobs) > 1 and jobs not in (PDN, SUPPLY, STRESS)):
-        raise Unverified("c10_incomplete")
+    return summarize_cases(jobs, cases, PDN, SUPPLY, STRESS, "c10")
+
+
+def summarize_cases(jobs, cases, pdn, supply, stress, revision):
+    if not jobs or len(jobs) != len(cases) or (len(jobs) > 1 and jobs not in (pdn, supply, stress)):
+        raise Unverified(revision+"_incomplete")
     for job, x in zip(jobs, cases):
         (v, t, s), pitch, step, loss, mode = job
-        if (job not in PDN+STRESS+SUPPLY or (t, s, loss, mode) != (
+        if (job not in pdn+stress+supply or (t, s, loss, mode) != (
                 x["temperature_c"], x["skew"], x["loss"], x["mode"])
                 or x["step_ns"] != (5 if mode == "active" else step)
                 or (mode != "active" and x["volts"] != v)
                 or (mode != "supply" and x["pitch_mm"] != pitch)):
-            raise Unverified("c10_case_mismatch")
+            raise Unverified(revision+"_case_mismatch")
     result = dict(failed=sorted({k for x in cases for k in x["failed"]}))
     powered = [x for x in cases if x["mode"] != "active"]
     if powered:

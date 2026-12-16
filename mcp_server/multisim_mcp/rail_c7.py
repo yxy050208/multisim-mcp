@@ -176,8 +176,12 @@ def verify_board(board, project, output_dir, timeout, engine_version, models):
         raise ValueError(f"请使用 {revision} 固定复验输入。")
     if check == "supply":
         jobs = board.SUPPLY
+    elif check == "pdn":
+        jobs = board.PDN
+    elif check == "stress":
+        jobs = board.STRESS
     else:
-        jobs = board.PDN if check == "pdn" else board.STRESS if check == "stress" else (board.PDN[2],)
+        jobs = (board.ADC_JOB if hasattr(board, "ADC_JOB") else board.PDN[2],)
     fixed = dict(board.FIXED, check=check)
     if "index" in project and check in ("pdn", "stress", "supply"):
         i = project["index"]
@@ -196,7 +200,7 @@ def verify_board(board, project, output_dir, timeout, engine_version, models):
     try:
         model = None if check == "supply" else u.load()
         meshes = board.geometry()
-        libs = c.plane.libraries(models=models)
+        libs = getattr(board, "libraries", c.plane.libraries)(models=models)
         if check == "impedance":
             metrics = probe(libs, model, report, deadline)
         else:
@@ -207,6 +211,8 @@ def verify_board(board, project, output_dir, timeout, engine_version, models):
                 rows = c.plane.solve(libs, net, deadline, buck=job[-1] in ("chain", "supply"),
                                      limit_s=budget-20, **options)
                 case = board.assess(job, rows)
+                if hasattr(board, "net_evidence"):
+                    case.update(board.net_evidence(job, net, libs))
                 case["trace"] = c.drive.store_wave(target, f"{check}-{i}.json.gz", rows)
                 report["cases"].append(case)
                 if check == "adc":
@@ -219,7 +225,7 @@ def verify_board(board, project, output_dir, timeout, engine_version, models):
                 amp = ti.load_model("TLV9062IDR", os.getenv("MULTISIM_MCP_TI_MODELS") or models)
                 report["model_sha256"]["TLV9062"] = ti.MODELS["TLV9062IDR"][2]
                 data = report["samples"] = []
-                for t, ppm in sampler.adc.base.CONDITIONS:
+                for t, ppm in getattr(board, "ADC_CONDITIONS", sampler.adc.base.CONDITIONS):
                     data.append(board.run_adc(exe, deadline, amp, t, ppm))
                 extra, report["timings"] = sampler.evaluate(data, report["references"])
                 extra["failed"] = sorted(set(extra["failed"]+metrics["failed"]))
