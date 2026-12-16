@@ -11,9 +11,9 @@ Multi-platform MCP server for circuit design, simulation and board revision revi
 非官方 Multisim 自动化 MCP：从受限 SPICE 网表生成可编辑电路图，调用本机
 Multisim 执行实验，并导出 `.ms14`、原理图、raw、CSV、SVG 和 Markdown 报告。
 
-This distribution carries EDA-mcp 1.3.3 (local candidate). The registry examples below target the published 1.3.2 release. Its existing `multisim-mcp` command and installed client configuration support in-place upgrades. The universal connection and each platform can be selected independently.
+This distribution carries EDA-mcp 1.3.3. Its existing `multisim-mcp` command and installed client configuration support in-place upgrades. The universal connection and each platform can be selected independently.
 
-MCP Core 1.3.2 is available on PyPI and the official MCP Registry. The package provides the Python server, CLI and optional loopback APIs for local clients. Native Multisim operations require a licensed local installation and a 32-bit COM worker. The MCP frontend supports 32-bit or 64-bit Python. [PyPI](https://pypi.org/project/multisim-mcp/1.3.2/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.2) · [Documentation](https://github.com/yxy050208/multisim-mcp/tree/main/docs)
+Upgrade the frontend and worker together. Regenerate the licensed Multisim template pack in a new directory and keep the old pack for rollback. The package provides the Python server, CLI and optional loopback APIs for local clients. Native Multisim operations require a licensed local installation and a 32-bit COM worker. The MCP frontend supports 32-bit or 64-bit Python. [PyPI](https://pypi.org/project/multisim-mcp/1.3.3/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.3) · [Documentation](https://github.com/yxy050208/multisim-mcp/tree/main/docs)
 
 Linux hosts with ngspice can run SPICE simulation, complete experiments,
 verification and optimization/correction services. The source tree also supports
@@ -461,9 +461,9 @@ Source-tree maintainers can run `python tools/check_deepseek_harness_compat.py
 The independently installable Harness bundle lives in
 [`integrations/deepseek-harness`](../integrations/deepseek-harness) and is
 published as
-[`multisim-mcp-dsh-plugin@1.3.2`](https://www.npmjs.com/package/multisim-mcp-dsh-plugin).
+[`multisim-mcp-dsh-plugin@1.3.3`](https://www.npmjs.com/package/multisim-mcp-dsh-plugin).
 Install it with
-`dsh plugin --profile web add multisim-mcp-dsh-plugin@1.3.2`.
+`dsh plugin --profile web add multisim-mcp-dsh-plugin@1.3.3`.
 The separate `configure` command prepares model-provider settings for compatible
 clients. It never copies credential values into its versioned JSON file or the
 MCP child process, and it performs network I/O only with explicit `--probe`.

@@ -21,11 +21,9 @@
 
 ## 开源发布状态
 
-[1.3.3 本地候选版](docs/RELEASE_NOTES_v1.3.3.md)包含会话隔离和工程副本验收。C11 仅供实验。以下按包名安装的命令仍指向已发布版本。
+EDA-mcp 1.3.3 增加 Multisim 会话隔离、工程绑定、失败诊断和工程副本验收。原有客户端配置可以沿用。升级前端和 32 位 worker 后，请在新目录重新生成本地模板，保留原目录供回退。C11 仅供实验。[中英文发布说明](docs/RELEASE_NOTES_v1.3.3.md)
 
-EDA-mcp 1.3.2 增加嘉立创专业版改版复核、四层板内层连通路径和旧版 Multisim worker 诊断。已有用户可以沿用原配置。[中英文发布说明](docs/RELEASE_NOTES_v1.3.2.md)
-
-安装 Python 核心用 `python -m pip install --upgrade "multisim-mcp==1.3.2"`。GitHub Release 提供 wheel、源码包、DSH 插件和 SHA-256 清单。[GitHub Release](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.2) · [PyPI](https://pypi.org/project/multisim-mcp/1.3.2/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.2)
+安装 Python 核心用 `python -m pip install --upgrade "multisim-mcp==1.3.3"`。GitHub Release 提供 wheel、源码包、DSH 插件和 SHA-256 清单。[GitHub Release](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.3) · [PyPI](https://pypi.org/project/multisim-mcp/1.3.3/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.3)
 
 主干已验证 Multisim 14.3 的原生保存重开、分层电路的 ngspice 仿真，以及 KiCad 9.0.9 和 10.0.8 的可编辑原理图。两款移位寄存器另有整板 DRC 与时序样例。其他 Multisim 版本按操作分别记录支持范围。[文档导航](docs/README.md) · [兼容矩阵](docs/EDA_COMPATIBILITY.md) · [整板样例](examples/kicad/shift-register-board/README.md) · [开发路线图](docs/ROADMAP_TO_2.0.md)
 
@@ -185,7 +183,7 @@ Qwen、ChatGPT、DeepSeek 或其他支持 MCP 的 Agent 配置后重启客户端
 最简单的兼容部署仍是直接安装到 32 位 Python：
 
 ```powershell
-C:\path\to\python32\python.exe -m pip install "multisim-mcp==1.3.2"
+C:\path\to\python32\python.exe -m pip install "multisim-mcp==1.3.3"
 C:\path\to\python32\Scripts\multisim-mcp.exe
 ```
 
@@ -324,9 +322,9 @@ OpenAI-compatible 服务；默认只预览，`--apply` 才原子写入，`--prob
 仓库维护者可用 `python tools/check_deepseek_harness_compat.py --json` 验证固定的
 Harness 本地契约；版本与上游检查细节见适配说明。
 DSH 插件沿用 npm 包名 `multisim-mcp-dsh-plugin`。固定版本安装命令是
-`dsh plugin --profile web add multisim-mcp-dsh-plugin@1.3.2`。也可下载同版
-`.tgz`，核对 SHA-256，再运行 `dsh plugin --profile web add ./multisim-mcp-dsh-plugin-1.3.2.tgz`。
-安装后重启 web profile。[插件下载](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.2) · [发布手册](docs/DEEPSEEK_HARNESS_NPM_RELEASE.md)
+`dsh plugin --profile web add multisim-mcp-dsh-plugin@1.3.3`。也可下载同版
+`.tgz`，核对 SHA-256，再运行 `dsh plugin --profile web add ./multisim-mcp-dsh-plugin-1.3.3.tgz`。
+安装后重启 web profile。[插件下载](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.3) · [发布手册](docs/DEEPSEEK_HARNESS_NPM_RELEASE.md)
 
 手工 MCP 客户端配置：
 

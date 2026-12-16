@@ -19,9 +19,7 @@ The development checkout supports [offline BOM screening](docs/PART_SOURCING.md)
 
 From a source checkout, run `python install.py` for the universal connection. Use `python install.py lceda-pro` for EasyEDA Pro, or select `kicad`, `multisim`, `ngspice`, `gnucap` or `ltspice`. To set up two connections, run `python install.py kicad ngspice --client codex` and add the printed snippets to your MCP client. Each connection uses your existing EDA installation. [Platform setup](docs/EDA_INSTALL.md) · [First run with a 1 kHz Multisim circuit or an EasyEDA Pro board revision](examples/first-use/README.md)
 
-The [local 1.3.3 candidate](docs/RELEASE_NOTES_v1.3.3.md#english) adds session isolation and acceptance on project copies. C11 is experimental. Registry commands below use the published release.
-
-EDA-mcp **1.3.2** adds EasyEDA Pro revision review, four-layer copper-path analysis and Multisim worker version diagnostics. Existing client configurations carry forward. Install the Python core with `python -m pip install --upgrade "multisim-mcp==1.3.2"`. The GitHub release includes the DSH bundle and checksums. [Release](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.2) · [PyPI](https://pypi.org/project/multisim-mcp/1.3.2/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.2) · [Release notes](docs/RELEASE_NOTES_v1.3.2.md#english)
+EDA-mcp **1.3.3** adds Multisim session isolation, design binding, diagnostics and acceptance on project copies. After upgrading the frontend and 32-bit worker, regenerate the licensed template pack in a separate directory and keep the old pack for rollback. C11 is experimental. Existing client configurations carry forward. Install the Python core with `python -m pip install --upgrade "multisim-mcp==1.3.3"`. The GitHub release includes the DSH bundle and checksums. [Release](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.3) · [PyPI](https://pypi.org/project/multisim-mcp/1.3.3/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.3) · [Release notes](docs/RELEASE_NOTES_v1.3.3.md#english)
 
 The current source supports native Multisim 14.3 schematic round trips, hierarchical ngspice simulation, and editable schematics in KiCad 9.0.9 and 10.0.8. The SN74HC595/165 example includes a routed board, native DRC and digital timing checks. The full MCP profile exposes 128 tools. Generate and verify an editable bridge, dual-channel SAR acquisition or shift-register PCB with `multisim-mcp board design`, or review board BOM and pin-net changes across six file formats with `multisim-mcp board compare`. [Board workflows](docs/FUNCTIONAL_BOARDS.md). All five platform connections can add an instrumentation amplifier to a bridge and calculate gain, headroom and the DC error budget. [Amplified bridge](examples/sensor-bridge/README.md#三运放前置放大器) · [Documentation index](docs/README.md) · [Compatibility by operation](docs/EDA_COMPATIBILITY.md) · [Board and timing example](examples/kicad/shift-register-board/README.md) · [Development roadmap](docs/ROADMAP_TO_2.0.md)
 
@@ -159,7 +157,7 @@ See the [publishing guide](docs/PUBLISHING.md) and
 The simplest compatible deployment still installs into 32-bit Python:
 
 ```powershell
-C:\path\to\python32\python.exe -m pip install "multisim-mcp==1.3.2"
+C:\path\to\python32\python.exe -m pip install "multisim-mcp==1.3.3"
 C:\path\to\python32\Scripts\multisim-mcp.exe
 ```
 
@@ -339,10 +337,10 @@ or safely parsed SPICE; it cannot simulate or mutate a design. See the
 Repository maintainers can validate the pinned local Harness contract with
 `python tools/check_deepseek_harness_compat.py --json`.
 The DSH bundle keeps the npm name `multisim-mcp-dsh-plugin`. Install the pinned
-version with `dsh plugin --profile web add multisim-mcp-dsh-plugin@1.3.2`.
+version with `dsh plugin --profile web add multisim-mcp-dsh-plugin@1.3.3`.
 You can also download the release tarball, verify its SHA-256, and run
-`dsh plugin --profile web add ./multisim-mcp-dsh-plugin-1.3.2.tgz`.
-Restart the web profile after installation. [Download](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.2) · [Publishing guide](docs/DEEPSEEK_HARNESS_NPM_RELEASE.md)
+`dsh plugin --profile web add ./multisim-mcp-dsh-plugin-1.3.3.tgz`.
+Restart the web profile after installation. [Download](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.3) · [Publishing guide](docs/DEEPSEEK_HARNESS_NPM_RELEASE.md)
 
 Manual MCP client configuration:
 

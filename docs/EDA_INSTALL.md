@@ -30,9 +30,9 @@ python install.py kicad ngspice --client codex
 
 安装前设置的上述后端路径会写入对应的客户端片段，供从桌面启动的客户端使用。在客户端调用 `runtime_status` 可以查看连接选择的平台和 `native_runtime.available`。原生电路验证使用同一份分层电阻链。[各平台的验收命令](EDA_LADDER_CONFORMANCE.md)
 
-PyPI 稳定版可用 `python -m pip install "multisim-mcp==1.3.2"` 安装。运行 `multisim-mcp serve --platform lceda-pro` 或将平台名换为 `multisim` 即可复用已有宿主。从源码运行上表的平台安装器可额外生成客户端配置片段。两个首次使用实例分别给出 Multisim 波形和嘉立创焊盘的复核方法。[复现实例](../examples/first-use/README.md)
+PyPI 稳定版可用 `python -m pip install "multisim-mcp==1.3.3"` 安装。运行 `multisim-mcp serve --platform lceda-pro` 或将平台名换为 `multisim` 即可复用已有宿主。从源码运行上表的平台安装器可额外生成客户端配置片段。两个首次使用实例分别给出 Multisim 波形和嘉立创焊盘的复核方法。[复现实例](../examples/first-use/README.md)
 
-DSH web profile 使用 `dsh plugin --profile web add "multisim-mcp-dsh-plugin@1.3.2"`。将 `MULTISIM_MCP_PYTHON` 指向安装了同版 Python 核心的解释器，重启 profile 后调用 `mcp__multisim__runtime_status`。默认工具配置为 `experiment`。[插件安装说明](../integrations/deepseek-harness/README.md)
+DSH web profile 使用 `dsh plugin --profile web add "multisim-mcp-dsh-plugin@1.3.3"`。将 `MULTISIM_MCP_PYTHON` 指向安装了同版 Python 核心的解释器，重启 profile 后调用 `mcp__multisim__runtime_status`。默认工具配置为 `experiment`。[插件安装说明](../integrations/deepseek-harness/README.md)
 
 ## 单平台改版复核
 

@@ -1,6 +1,6 @@
 # 用一套 EDA 完成第一次验证
 
-选择与本机软件对应的实例。脚本需要 Python 3.10 或更高版本，每次使用一个新的输出目录，以便保存本次原件和计时。从仓库根目录执行下列命令，Python 包使用公开稳定版 1.3.2。
+选择与本机软件对应的实例。脚本需要 Python 3.10 或更高版本，每次使用一个新的输出目录，以便保存本次原件和计时。从仓库根目录执行下列命令，Python 包使用公开稳定版 1.3.3。
 
 ## Multisim 14.3 的 1 kHz RC 低通
 
@@ -11,7 +11,7 @@
 ```powershell
 py -3.12-32 -m venv .venv-multisim
 $py = (Resolve-Path .venv-multisim\Scripts\python.exe).Path
-& $py -m pip install "multisim-mcp==1.3.2"
+& $py -m pip install "multisim-mcp==1.3.3"
 $env:MULTISIM_MCP_WORKER_PYTHON = $py
 $env:MULTISIM_MCP_TEMPLATE_DIR = "D:\path\to\your\licensed-component-pack"
 & $py -I examples\first-use\multisim_rc.py .\results\rc-first
@@ -23,12 +23,12 @@ $env:MULTISIM_MCP_TEMPLATE_DIR = "D:\path\to\your\licensed-component-pack"
 
 ## 嘉立创 EDA 专业版 4.1.105 的真实焊盘改版
 
-选用 Mars 公开的 Facemo Luna Rev. A、Rev. B。两份 .epro2 都有多个设计对象，目标 PCB 文档 UUID 为 `da3e49e068f8c8da`。本例复核两版原生工程文件，使用嘉立创专用 MCP 连接。Python 核心即可读取这些文件。使用其他项目的制板铜层功能时，可安装 64 位的 `multisim-mcp[pcb-geometry]==1.3.2`。[作者的固定提交与许可](https://github.com/maoawa/facemo-tracker/tree/5b2642744c6ba6d946692fe04550c43c32934b5e)
+选用 Mars 公开的 Facemo Luna Rev. A、Rev. B。两份 .epro2 都有多个设计对象，目标 PCB 文档 UUID 为 `da3e49e068f8c8da`。本例复核两版原生工程文件，使用嘉立创专用 MCP 连接。Python 核心即可读取这些文件。使用其他项目的制板铜层功能时，可安装 64 位的 `multisim-mcp[pcb-geometry]==1.3.3`。[作者的固定提交与许可](https://github.com/maoawa/facemo-tracker/tree/5b2642744c6ba6d946692fe04550c43c32934b5e)
 
 ```powershell
 py -3.13 -m venv .venv-lceda
 $py = (Resolve-Path .venv-lceda\Scripts\python.exe).Path
-& $py -m pip install "multisim-mcp==1.3.2"
+& $py -m pip install "multisim-mcp==1.3.3"
 $source = "https://api.github.com/repos/maoawa/facemo-tracker/contents/luna"
 $commit = "5b2642744c6ba6d946692fe04550c43c32934b5e"
 $headers = @{Accept="application/vnd.github.raw+json"}

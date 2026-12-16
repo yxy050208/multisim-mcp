@@ -9,7 +9,7 @@
 
 ## 当前兼容基线
 
-1.3.2 插件对 DSH 和 MCP Client 声明的版本范围为 `>=0.2.1-rc.2 <0.3.0`。仓库持续测试固定基线 `0.2.1-rc.2`，另在 `0.2.2-rc.5` 上从 npm 安装并验证过运行时调用。每次升级宿主后，可按下文复查实际注册结果。[插件清单](../integrations/deepseek-harness/package.json)
+1.3.3 插件对 DSH 和 MCP Client 声明的版本范围为 `>=0.2.1-rc.2 <0.3.0`。仓库持续测试固定基线 `0.2.1-rc.2`，另在 `0.2.2-rc.5` 上从本地 tgz 实装、回退并验证运行时调用。每次升级宿主后，可按下文复查实际注册结果。[插件清单](../integrations/deepseek-harness/package.json)
 
 已确认的 MCP Client 行为：
 
@@ -217,12 +217,12 @@ Workflow seam 更适合由模型生成编排脚本和子代理的动态任务，
 
 ## 独立 Harness Bundle
 
-`multisim-mcp-dsh-plugin@1.3.2` 已在 npm 发布。把解释器路径换成本机已准备好的 32 位 Python 环境，然后在同一窗口运行以下命令。
+`multisim-mcp-dsh-plugin@1.3.3` 使用以下命令安装。请将解释器路径替换为本机已准备好的 32 位 Python 路径。
 
 ```powershell
 $env:MULTISIM_MCP_PYTHON = "C:\path\to\python32\python.exe"
-& $env:MULTISIM_MCP_PYTHON -m pip install "multisim-mcp==1.3.2"
-dsh plugin --profile web add "multisim-mcp-dsh-plugin@1.3.2"
+& $env:MULTISIM_MCP_PYTHON -m pip install "multisim-mcp==1.3.3"
+dsh plugin --profile web add "multisim-mcp-dsh-plugin@1.3.3"
 dsh web --dump-config
 dsh web
 ```
