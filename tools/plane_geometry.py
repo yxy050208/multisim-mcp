@@ -1,4 +1,4 @@
-"""Read C2/C3 traces and two inner planes from checked KiCad IPC-2581."""
+"""Read C2/C3/C4 traces and two inner planes from checked KiCad IPC-2581."""
 from __future__ import annotations
 
 import math
@@ -81,7 +81,7 @@ def read(path, version, pitch=8):
     for x in root.iter():
         x.tag = x.tag.split("}")[-1]
     units = root.find(".//DictionaryStandard")
-    if (version not in ("C2", "C3") or pitch not in (6, 8)
+    if (version not in ("C2", "C3", "C4") or pitch not in (6, 8)
             or units is None or units.get("units") != "MILLIMETER"):
         raise ValueError("Unexpected distributed fixture")
     stack = [(x.get("layerOrGroupRef"), float(x.attrib["thickness"])) for x in root.findall(".//StackupLayer")]
@@ -93,9 +93,11 @@ def read(path, version, pitch=8):
     pins, taps, stubs = {}, {}, []
     for net, walk, names in [
         ("v3v3", power, ["U3.5", "C2.2", "U1.8", "C3.2", "U2.8", "C4.2", "R7.1", "R6.1"]
-         + (["C12.2"] if version == "C3" else [])),
+         + (["C12.2"] if version != "C2" else [])
+         + (["C13.1", "R21.1"] if version == "C4" else [])),
         ("0", gnd, ["U3.2", "C2.1", "U1.4", "C3.1", "U2.4", "C4.1", "Q1.2", "R6.2"]
-         + (["C12.1"] if version == "C3" else [])),
+         + (["C12.1"] if version != "C2" else [])
+         + (["C13.2", "C14.2"] if version == "C4" else [])),
     ]:
         vertices = {}
         prefix = "g" if net == "0" else "p"
@@ -115,8 +117,27 @@ def read(path, version, pitch=8):
     host = metrics(graph(root, "v5")("J1.1", "U5.1"), gnd("U5.11", "J1.2"), 300)
     drain = _series([_leg(*x) for x in graph(root, "drain")("R7.2", "Q1.3")])
     supply = None
-    if version == "C3":
+    if version != "C2":
         supply = metrics(graph(root, "bus")("U5.9", "R9.2")+graph(root, "vin")("R9.1", "U3.1"),
                          gnd("U3.2", "U5.11"), 120)
-    return dict(revision=version, pins=pins, stubs=stubs, host=host, supply=supply, drain=drain,
+    result = dict(revision=version, pins=pins, stubs=stubs, host=host, supply=supply, drain=drain,
                 pulse=metrics(feed, back, 100), mesh=_mesh(root, pitch, pins))
+
+    if version == "C4":
+        # Drop the common tail when two pads use the same plane tap.
+        def branch(walk, first, last):
+            a, b = walk(first, None), walk(last, None)
+            if a[-1] != b[-1]:
+                return walk(first, last)
+            while a and b and a[-1] == b[-1]:
+                a.pop()
+                b.pop()
+            return a+[(v, u, w) for u, v, w in reversed(b)]
+
+        middle = graph(root, "damp")("R21.2", "C14.1")
+        result.update(bank=metrics(branch(power, "C13.1", "R7.1"), branch(gnd, "Q1.2", "C13.2"), 100),
+                      damping=metrics(branch(power, "U3.5", "R21.1")+middle,
+                                      branch(gnd, "C14.2", "U3.2"), 100),
+                      damper_link=_series([_leg(*x) for x in middle]),
+                      gate=_series([_leg(*x) for x in graph(root, "gate")("R5.1", "Q1.1")]))
+    return result

@@ -130,7 +130,9 @@ def simulate(exe, deadline, project, models, preload, *, fine=False):
     return _transient(exe, deadline, net, columns, .0025 if fine else .005, 30)
 
 
-def _transient(exe, deadline, net, columns, step_us, stop_us):
+def _transient(exe, deadline, net, columns, step_us, stop_us, *, temperature=27):
+    if temperature not in (-40, 0, 27, 65, 85):
+        raise ValueError("Unsupported ADC temperature")
     validate_spice_netlist(net)
     step = f"{step_us*1000:g}n"
     driver = f"""Rail/SAR
@@ -154,7 +156,7 @@ quit
                                min(40, ti.remaining(deadline)), single_thread=True)
             log = (root/"run.log").read_text(encoding="utf8", errors="replace").lower()
             if (proc.returncode or any(x in log for x in ("error", "fatal", "aborted", "warning:", "timestep too small"))
-                    or "analysis at temp = 27.000000" not in log):
+                    or f"analysis at temp = {temperature:.6f}" not in log):
                 raise ti.Unverified("rail_solver_error")
             path = root/"result.raw"
             if path.stat().st_size > 8_000_000:

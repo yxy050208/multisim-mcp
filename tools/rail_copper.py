@@ -94,6 +94,10 @@ def graph(root, net):
             connect(u, v, w)
 
     def walk(first, last):
+        for pad in (first, last):
+            if pad is not None and pad not in pins:
+                raise ValueError("Missing routed pad "+pad)
+
         def terminal(name):
             start = pins[name]
             stack, seen = [(0., start, [])], set()

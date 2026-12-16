@@ -1,6 +1,6 @@
 # C4 · 动态负载、采样校准与电源选型
 
-[固定输入](../rail-sar-drive.json) · [C3 工程基线](README.md)
+[固定输入](../rail-sar-drive.json) · [C3 工程基线](README.md) · [C4 布板后复验与超限项](BOARD.md)
 
 ## 复现
 
