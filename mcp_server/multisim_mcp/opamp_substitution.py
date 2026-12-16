@@ -238,6 +238,11 @@ def verify(project, output_dir, *, timeout=120, engine_version=None, models=None
 
         return verify_c7(project, output_dir, timeout=timeout, engine_version=engine_version, models=models)
 
+    if isinstance(project, dict) and project.get("kind") == "rail-sar-v15":
+        from .rail_c9 import verify as verify_c9
+
+        return verify_c9(project, output_dir, timeout=timeout, engine_version=engine_version, models=models)
+
     if isinstance(project, dict) and project.get("kind") == "rail-sar-v14":
         from .rail_c8 import verify as verify_c8
 
@@ -323,11 +328,11 @@ def verify(project, output_dir, *, timeout=120, engine_version=None, models=None
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Verify a dual-opamp-v1/v2 or rail-sar-v1/v2/v3/v4/v5/v6/v7/v8/v9/v10/v11/v12/v13/v14 project with local models (v5/v6/v7/v8/v9/v10/v11/v12/v13/v14 also require LTspice)")
+    parser = argparse.ArgumentParser(description="Verify a dual-opamp-v1/v2 or rail-sar-v1/v2/v3/v4/v5/v6/v7/v8/v9/v10/v11/v12/v13/v14/v15 project with local models (v5/v6/v7/v8/v9/v10/v11/v12/v13/v14/v15 also require LTspice)")
     parser.add_argument("project", type=Path)
     parser.add_argument("output_dir")
     parser.add_argument("--models", help="local TI ZIP or LIB directory")
-    parser.add_argument("--timeout", type=float, default=120, help="simulation budget in seconds (1-300, up to 600 for rail-sar-v3/v4/v5/v6/v7/v8/v9/v10/v11/v12/v13/v14)")
+    parser.add_argument("--timeout", type=float, default=120, help="simulation budget in seconds (1-300, up to 600 for rail-sar-v3/v4/v5/v6/v7/v8/v9/v10/v11/v12/v13/v14/v15)")
     args = parser.parse_args(argv)
     try:
         project = json.loads(args.project.read_text(encoding="utf-8-sig"))
