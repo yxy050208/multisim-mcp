@@ -2,7 +2,13 @@
 
 本项目遵循语义化版本的预发布形式。中文为主要说明，英文摘要紧随其后。
 
-## 1.3.2（候选 / Unreleased）
+## 1.3.3（候选 / Unreleased）
+
+Multisim 会话隔离、当前工程绑定与故障诊断，按需发现工具，工程副本自动验收。C11 为实验工程。
+
+Isolated Multisim sessions, explicit project binding, diagnostics, opt-in tool discovery and acceptance on copies. C11 remains experimental. [Release notes / 发布说明](docs/RELEASE_NOTES_v1.3.3.md)
+
+## [1.3.2] - 2026-12-07
 
 嘉立创专业版改版复核可追溯到原始图页、PCB 坐标和同工况波形。安装检查会提示旧版 Multisim worker。
 

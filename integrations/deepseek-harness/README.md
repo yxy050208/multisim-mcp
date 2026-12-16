@@ -2,6 +2,15 @@
 
 DSH 通过 stdio 调用 Python 核心，默认以 `experiment` 配置注册 `mcp__multisim__*` 工具。
 
+## 1.3.3 本地候选包
+
+仅在隔离配置中用同版 wheel 和 tgz 演练。先核对 SHA256SUMS.txt，设置 MULTISIM_MCP_PYTHON 指向独立的 32 位解释器。重启测试 profile 后核对 runtime_status 中前端和 worker 的版本均为 1.3.3。
+
+```powershell
+& $env:MULTISIM_MCP_PYTHON -m pip install ./multisim_mcp-1.3.3-py3-none-any.whl
+dsh plugin --profile web add (Resolve-Path ./multisim-mcp-dsh-plugin-1.3.3.tgz).Path
+```
+
 ## 从 PyPI 和 npm 安装 1.3.2
 
 在已装 Multisim 的 Windows 主机上，下例使用已准备好的 32 位 Python 环境。把解释器路径替换为本机路径，在同一个 PowerShell 窗口启动或重启 web profile。

@@ -21,6 +21,8 @@
 
 ## 开源发布状态
 
+[1.3.3 本地候选版](docs/RELEASE_NOTES_v1.3.3.md)包含会话隔离和工程副本验收。C11 仅供实验。以下按包名安装的命令仍指向已发布版本。
+
 EDA-mcp 1.3.2 增加嘉立创专业版改版复核、四层板内层连通路径和旧版 Multisim worker 诊断。已有用户可以沿用原配置。[中英文发布说明](docs/RELEASE_NOTES_v1.3.2.md)
 
 安装 Python 核心用 `python -m pip install --upgrade "multisim-mcp==1.3.2"`。GitHub Release 提供 wheel、源码包、DSH 插件和 SHA-256 清单。[GitHub Release](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.2) · [PyPI](https://pypi.org/project/multisim-mcp/1.3.2/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.2)

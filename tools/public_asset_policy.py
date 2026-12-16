@@ -29,6 +29,9 @@ def forbidden_public_asset_reason(path: str) -> str | None:
         return "local-research"
     if re.search(r"\.ms\d+(?:\.xml)?$", normalized):
         return "native-design"
+    # External model libraries need an explicit provenance review before packaging.
+    if normalized.endswith((".lib", ".sub", ".ibs", ".olb", ".mod", ".asy", ".bxl")):
+        return "external-model"
     if normalized.endswith((".chm", ".dll", ".tlb", ".whl")):
         return "local-binary"
     if "templates" in item.parts[:-1] and normalized.endswith(".xml"):

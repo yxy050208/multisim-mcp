@@ -16,8 +16,8 @@ import venv
 import zipfile
 
 
-PUBLISHED_VERSION = "1.3.1"
-PUBLISHED_WHEEL_SHA256 = "a8aff8c185d7bddfcfb8349eeba8677b44e906b8e2480ffb9645a43b712535e0"
+PUBLISHED_VERSION = "1.3.2"
+PUBLISHED_WHEEL_SHA256 = "0335a8d1cd96a96e09c0d8caabec9ce60e3a99825a618ee5c5fa710a3fa5eef0"
 CHECK = Path(__file__).with_name("check_installed_upgrade.py").resolve()
 
 
@@ -118,11 +118,15 @@ def main() -> None:
             summary["restored_distributions"] = len(baseline)
         run(python, "-m", "pip", "check")
         run(cli, "config", "--client", "generic", "--output", root / "existing-client.json", "--force")
-        if stage == "candidate":
-            for platform, filename in (("all", "eda.json"), ("lceda-pro", "eda-lceda-pro.json")):
-                run(cli, "config", "--client", "generic", "--platform", platform, "--tool-profile", "full",
-                    "--output", root / filename)
-        flags = [] if stage == "candidate" else ["--published"]
+        for platform, filename in (("all", "eda.json"), ("lceda-pro", "eda-lceda-pro.json")):
+            generated = root / ("current-" + filename)
+            run(cli, "config", "--client", "generic", "--platform", platform, "--tool-profile", "full",
+                "--output", generated, "--force")
+            if stage == "baseline":
+                (root / filename).write_bytes(generated.read_bytes())
+                summary[filename + "_sha256"] = digest(generated)
+            assert digest(root / filename) == summary[filename + "_sha256"]
+        flags = []
         if args.worker:
             flags.append("--worker")
         run(python, CHECK, root, expected, *flags, "--report", evidence / (stage + ".json"))

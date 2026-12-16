@@ -19,7 +19,7 @@
 
 ```powershell
 python tools/check_dsh_plugin_release.py `
-  --expected-version 1.3.2 `
+  --expected-version 1.3.3 `
   --check-registry `
   --json
 npm pack .\integrations\deepseek-harness --dry-run --json --ignore-scripts
