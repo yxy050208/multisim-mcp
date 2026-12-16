@@ -19,7 +19,7 @@ def create(output, majors):
     return prepare_buffer_board(output, majors, "c6", PARTS)
 
 
-def prepare_buffer_board(output, majors, revision, parts):
+def prepare_buffer_board(output, majors, revision, parts, ic=IC):
     src = EXAMPLES/"plane-sar"/revision
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         target = Path(temp)/revision
@@ -32,10 +32,10 @@ def prepare_buffer_board(output, majors, revision, parts):
             if path.suffix == ".kicad_mod":
                 shutil.copyfile(path, mods/path.name)
             elif path.suffix == ".kicad_sym":
-                shutil.copyfile(path, target/path.name)
+                shutil.copyfile(src/path.name if (src/path.name).exists() else path, target/path.name)
         for name in ("rail.kicad_sch", "rail.kicad_pcb"):
             shutil.copyfile(src/name, target/name)
-        return prepare(output, majors, target, parts=parts, ic=IC, local_loop=False)
+        return prepare(output, majors, target, parts=parts, ic=ic, local_loop=False)
 
 
 def review(output, majors):

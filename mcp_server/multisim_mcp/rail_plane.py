@@ -110,7 +110,7 @@ def libraries(baseline=False, models=None):
     return exe, limiter, bjt, fet, ldo, model
 
 
-def solve(libs, net, deadline, baseline=False, *, buck=False, limit_s=140):
+def solve(libs, net, deadline, baseline=False, *, buck=False, limit_s=140, reference=None):
     exe, limiter, _, _, _, model = libs
     try:
         with tempfile.TemporaryDirectory(prefix="plane-") as work:
@@ -120,6 +120,8 @@ def solve(libs, net, deadline, baseline=False, *, buck=False, limit_s=140):
                 (root/"LTC3601.sub").write_bytes(m.closed.library(exe))
             if not baseline:
                 (root/"ADP121.sub").write_bytes(model)
+            if reference is not None:
+                (root/"ADR4533.sub").write_bytes(reference)
             path = root/"plane.cir"
             path.write_text(net, encoding="ascii")
             version, trace = m.c1.lt.run_native(exe, path, min(limit_s, m.ti.remaining(deadline)))

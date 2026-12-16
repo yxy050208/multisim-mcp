@@ -10,6 +10,7 @@ import time
 
 from . import logic_ibis as u
 from . import rail_c6 as c
+from . import sar_reference_replay as replay
 
 Unverified = c.Unverified
 GEOMETRY = "47adce2b8db31f7c77d9a7c1c46824006fe2e3cf9e64944714b6e083a8387d62"
@@ -163,60 +164,79 @@ def metadata(check):
 
 
 def verify(project, output_dir, *, timeout=600, engine_version=None, models=None):
+    from . import rail_c7
+
+    return verify_board(rail_c7, project, output_dir, timeout, engine_version, models)
+
+
+def verify_board(board, project, output_dir, timeout, engine_version, models):
+    revision = board.FIXED["revision"]
     check = project.get("check") if isinstance(project, dict) else None
-    if not isinstance(check, str) or check not in WARNINGS:
-        raise ValueError("请使用 C7 固定复验输入。")
-    jobs = PDN if check == "pdn" else STRESS if check == "stress" else (PDN[2],)
-    fixed = dict(FIXED, check=check)
-    if "index" in project and check in ("pdn", "stress"):
+    if not isinstance(check, str) or check not in board.WARNINGS:
+        raise ValueError(f"请使用 {revision} 固定复验输入。")
+    if check == "supply":
+        jobs = board.SUPPLY
+    else:
+        jobs = board.PDN if check == "pdn" else board.STRESS if check == "stress" else (board.PDN[2],)
+    fixed = dict(board.FIXED, check=check)
+    if "index" in project and check in ("pdn", "stress", "supply"):
         i = project["index"]
         if type(i) is not int or not 0 <= i < len(jobs):
-            raise ValueError("C7 工况序号超出范围。")
+            raise ValueError(f"{revision} 工况序号超出范围。")
         jobs, fixed["index"] = (jobs[i],), i
     if project != fixed:
-        raise ValueError("C7 不接受自定义网表或测量门限。")
+        raise ValueError(f"{revision} 不接受自定义网表或测量门限。")
     target = c.board.m._new_target(output_dir, timeout, maximum=600)
     deadline = time.monotonic()+timeout
     result = dict(check=check, verdict="unverified", success=False, purchase_approved=False,
-                  output_dir=str(target), warning=WARNINGS[check])
-    report = metadata(check)
+                  output_dir=str(target), warning=board.WARNINGS[check])
+    report = board.metadata(check)
     report.update(source=fixed, result=result)
     try:
-        model = u.load()
-        meshes = geometry()
+        model = None if check == "supply" else u.load()
+        meshes = board.geometry()
         libs = c.plane.libraries(models=models)
         if check == "impedance":
             metrics = probe(libs, model, report, deadline)
         else:
+            options = board.solve_options(libs)
+            sampler = board.replay
             for i, job in enumerate(jobs):
-                net = job_net(meshes, libs, model, job)
-                rows = c.plane.solve(libs, net, deadline, buck=job[-1] == "chain", limit_s=580)
-                case = assess(job, rows)
+                net = board.job_net(meshes, libs, model, job)
+                rows = c.plane.solve(libs, net, deadline, buck=job[-1] in ("chain", "supply"),
+                                     limit_s=580, **options)
+                case = board.assess(job, rows)
                 case["trace"] = c.drive.store_wave(target, f"{check}-{i}.json.gz", rows)
                 report["cases"].append(case)
                 if check == "adc":
-                    from . import sar_reference_replay as replay
-                    report["references"] = replay.sequence(rows)
+                    report["references"] = sampler.sequence(rows)
                 del rows
-            metrics = summarize(jobs, report["cases"])
+            metrics = board.summarize(jobs, report["cases"])
             if check == "adc":
                 ti = c.board.m.ti
                 exe, report["ngspice"] = ti.solver(deadline, engine_version)
                 amp = ti.load_model("TLV9062IDR", os.getenv("MULTISIM_MCP_TI_MODELS") or models)
                 report["model_sha256"]["TLV9062"] = ti.MODELS["TLV9062IDR"][2]
                 data = report["samples"] = []
-                for t, ppm in replay.adc.base.CONDITIONS:
-                    data.append(replay.adc.run(exe, deadline, amp, t, ppm))
-                extra, report["timings"] = replay.evaluate(data, report["references"])
+                for t, ppm in sampler.adc.base.CONDITIONS:
+                    data.append(board.run_adc(exe, deadline, amp, t, ppm))
+                extra, report["timings"] = sampler.evaluate(data, report["references"])
                 extra["failed"] = sorted(set(extra["failed"]+metrics["failed"]))
                 metrics.update(extra)
         c.board.m.ti.remaining(deadline)
         result.update(metrics, verdict="rejected" if metrics["failed"] else "partial")
     except (Unverified, OSError, ValueError, subprocess.TimeoutExpired) as exc:
-        reason = str(exc) if isinstance(exc, Unverified) else "c7_solver_or_data_error"
+        reason = str(exc) if isinstance(exc, Unverified) else f"{revision.lower()}_solver_or_data_error"
         result.update(reason=reason, completed=len(report["cases"]))
         failed = sorted({k for case in report["cases"] for k in case.get("failed", ())})
         if failed:
             result.update(verdict="rejected", failed=failed, incomplete=True)
     (target/"evidence.json").write_text(json.dumps(report, allow_nan=False, ensure_ascii=False), encoding="utf8")
     return result
+
+
+def solve_options(libs):
+    return {}
+
+
+run_adc = replay.adc.run
