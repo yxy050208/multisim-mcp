@@ -1,6 +1,6 @@
 # C4 布板复验与电源候选
 
-[布板前假设](DRIVE.md) · [负载与寄生](../rail-sar-board-pdn.json) · [分段校准](../rail-sar-board-adc.json) · [电源对比](../rail-sar-board-supply.json)
+[C5 同步降压改版](C5.md) · [布板前假设](DRIVE.md) · [负载与寄生](../rail-sar-board-pdn.json) · [分段校准](../rail-sar-board-adc.json) · [电源对比](../rail-sar-board-supply.json)
 
 ## 复现
 

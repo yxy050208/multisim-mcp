@@ -110,7 +110,7 @@ def libraries(baseline=False, models=None):
     return exe, limiter, bjt, fet, ldo, model
 
 
-def solve(libs, net, deadline, baseline=False, *, buck=False):
+def solve(libs, net, deadline, baseline=False, *, buck=False, limit_s=140):
     exe, limiter, _, _, _, model = libs
     try:
         with tempfile.TemporaryDirectory(prefix="plane-") as work:
@@ -122,7 +122,7 @@ def solve(libs, net, deadline, baseline=False, *, buck=False):
                 (root/"ADP121.sub").write_bytes(model)
             path = root/"plane.cir"
             path.write_text(net, encoding="ascii")
-            version, trace = m.c1.lt.run_native(exe, path, min(140, m.ti.remaining(deadline)))
+            version, trace = m.c1.lt.run_native(exe, path, min(limit_s, m.ti.remaining(deadline)))
             log = m.c1.lt._text(path.with_suffix(".log")).lower()
             if (version != "26.1.1" or trace["columns"] != COLUMNS or trace["value_representation"] != "real"
                     or "total elapsed time:" not in log or "undefined symbol" in log
