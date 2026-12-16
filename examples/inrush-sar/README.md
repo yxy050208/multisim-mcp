@@ -4,6 +4,8 @@
 
 [工程](project/rail.kicad_pro)与[电气输入](../rail-sar-inrush.json)采用固定设计。U5 使用 [LT3065IDD](https://www.analog.com/media/en/technical-documentation/data-sheets/LT3065.pdf)，R12 设置限流。两个 [BC817-40](https://assets.nexperia.com/documents/data-sheet/BC817_SER.pdf) 分别承担预充与关断。U4 使用 [LTC3601IUD](https://www.analog.com/media/en/technical-documentation/data-sheets/3601fc.pdf)，3、4 脚接 SW，5 脚空置，裸露焊盘接地。R10/R11 为 59.5 kΩ 和 10 kΩ。U3 使用 TLV73333PDBVR，3.3 V 侧计入 C2 的 1 µF 以及 C3、C4 各 100 nF。采样驱动隔离为 105 Ω。
 
+[C2 高温复验与副本改版](ROBUST.md)增加 1% 电阻搜索、温漂和偏压包络、全板供电路径回读及负载端判定。
+
 ## 本地复验
 
 从源码根目录执行，使用已装本项目的 Python。只做图板检查时仅需 KiCad 9 或 10，任选一个版本。输出路径必须全新。

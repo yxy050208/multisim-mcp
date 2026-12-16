@@ -1,0 +1,90 @@
+{
+  "kind": "rail-sar-v7",
+  "regulator": "TLV73333PDBVR",
+  "alternatives": [],
+  "delay_us": 15,
+  "delay_options_us": [],
+  "clock_khz": 800,
+  "input_v": 0.55,
+  "load_ohm": 33,
+  "cout_uf": 1,
+  "isolation_ohm": 105,
+  "load_pf": 1200,
+  "limits": {
+    "max_droop_mv": 10,
+    "max_overshoot_mv": 10,
+    "max_recovery_us": 8,
+    "max_edge_energy_nj": 2,
+    "max_pin_kick_mv": 45,
+    "max_acquisition_lsb": 0.5,
+    "max_code_shift_lsb": 0.5,
+    "max_static_mv": 10
+  },
+  "calibration": {
+    "reference_v": [
+      0.12,
+      0.64
+    ],
+    "check_v": [
+      0.333,
+      0.334443
+    ],
+    "max_error_lsb": 0.5,
+    "min_ksps": 22,
+    "rc_options": [],
+    "clock_options_khz": [],
+    "reference_steps": 8,
+    "correction": {
+      "gain_q20": 1049530,
+      "offset_q20": -534982
+    }
+  },
+  "power": {
+    "supply_v": [
+      4.75,
+      5.25
+    ],
+    "source_ohm": 0.2,
+    "ramp_us": 100,
+    "ramp_options_us": [],
+    "ambient_c": 60,
+    "max_inrush_ma": 300,
+    "max_ready_us": 500,
+    "max_startup_overshoot_mv": 50,
+    "min_headroom_mv": 100,
+    "max_junction_c": 110,
+    "cout_options_uf": []
+  },
+  "thermal": {
+    "supply_options_v": [],
+    "max_ambient_c": 65,
+    "min_margin_c": 10,
+    "theta_scale": 1.2,
+    "extra_load_ma": 5,
+    "load_tolerance_pct": 1,
+    "cout_tolerance_pct": 20
+  },
+  "architecture": {
+    "upper_ohm": [
+      59500
+    ],
+    "ldos": [
+      "TLV73333PDBVR"
+    ],
+    "damping_ohm": [
+      0.22
+    ],
+    "max_input_pp_mv": 10,
+    "max_rail_pp_mv": 0.5,
+    "min_efficiency_pct": 80,
+    "path_mohm": 54.065276,
+    "path_nh": 25.849541,
+    "filter_id": [
+      "standard"
+    ]
+  },
+  "loop": {
+    "nh": 25.849541,
+    "mohm": 54.065276
+  }
+}
