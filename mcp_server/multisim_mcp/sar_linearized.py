@@ -84,7 +84,10 @@ def model_edges():
 
 
 def evaluate(cases, references, temperature=65):
-    chosen = prior.select(references)
+    return evaluate_frame(cases, prior.select(references), temperature)
+
+
+def evaluate_frame(cases, chosen, temperature):
     refs = chosen["references_v"]
     baseline = adc.evaluate(cases)
     _, failed = prior.independent(cases)

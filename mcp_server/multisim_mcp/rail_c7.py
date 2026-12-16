@@ -186,7 +186,8 @@ def verify_board(board, project, output_dir, timeout, engine_version, models):
         jobs, fixed["index"] = (jobs[i],), i
     if project != fixed:
         raise ValueError(f"{revision} 不接受自定义网表或测量门限。")
-    target = c.board.m._new_target(output_dir, timeout, maximum=600)
+    budget = getattr(board, 'MAX_TIMEOUT', 600)
+    target = c.board.m._new_target(output_dir, timeout, maximum=budget)
     deadline = time.monotonic()+timeout
     result = dict(check=check, verdict="unverified", success=False, purchase_approved=False,
                   output_dir=str(target), warning=board.WARNINGS[check])
@@ -204,7 +205,7 @@ def verify_board(board, project, output_dir, timeout, engine_version, models):
             for i, job in enumerate(jobs):
                 net = board.job_net(meshes, libs, model, job)
                 rows = c.plane.solve(libs, net, deadline, buck=job[-1] in ("chain", "supply"),
-                                     limit_s=580, **options)
+                                     limit_s=budget-20, **options)
                 case = board.assess(job, rows)
                 case["trace"] = c.drive.store_wave(target, f"{check}-{i}.json.gz", rows)
                 report["cases"].append(case)
