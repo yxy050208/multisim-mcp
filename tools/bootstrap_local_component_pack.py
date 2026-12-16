@@ -17,7 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from multisim_mcp import __version__
-from multisim_mcp.multisim_client import Ms14Codec, MultisimClient
+from multisim_mcp.com_worker_client import MultisimWorkerProcess, WorkerMultisimClient
+from multisim_mcp.multisim_client import Ms14Codec
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from extract_native_component_templates import (
@@ -129,13 +130,14 @@ def build_pack(samples_root: Path, output: Path, force: bool) -> dict:
         # application. Generate a blank design through the licensed Automation
         # API so structural scaffolding always matches the installed Multisim.
         blank_ms14 = temp_root / "multisim-mcp-blank.ms14"
-        blank_client = MultisimClient()
+        worker = MultisimWorkerProcess()
+        blank_client = WorkerMultisimClient(worker)
         try:
             connection = blank_client.connect()
             blank_client.new_circuit()
             blank_client.save_circuit(str(blank_ms14))
         finally:
-            blank_client.disconnect()
+            worker.close()
         blank_xml = Path(codec.decode(str(blank_ms14))["xml"])
         blank_payload = blank_xml.read_bytes()
         if b"\x00" in blank_payload:
@@ -145,7 +147,12 @@ def build_pack(samples_root: Path, output: Path, force: bool) -> dict:
         ):
             written.append(path.name)
 
+    from extend_local_pack import extend
+    extensions = extend(output, samples_root, codec)
+    for record in extensions.values():
+        written.extend(record.get("sha256", {}))
     manifest = {
+        "extensions": extensions,
         "schema_version": 2,
         "generator": {"name": "multisim-mcp", "version": __version__},
         "local_only": True,
@@ -166,7 +173,29 @@ def build_pack(samples_root: Path, output: Path, force: bool) -> dict:
     }
     manifest_path = output / "local-pack-manifest.json"
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-    return {"output": str(output), "files": len(set(written)), "manifest": str(manifest_path)}
+    return {"output": str(output), "files": len(set(written)), "manifest": str(manifest_path),
+            "extensions": {kind: item.get("model", item.get("unavailable")) for kind, item in extensions.items()}}
+
+
+def repair_extensions(samples_root: Path, output: Path) -> dict:
+    """Add missing families offline without opening a design or replacing user files."""
+    from extend_local_pack import extend
+
+    path = output / "local-pack-manifest.json"
+    meta = json.loads(path.read_bytes())
+    if meta.get("local_only") is not True or meta.get("schema_version") != 2:
+        raise ValueError("仅支持修复本机生成的第二版模板包。")
+    if not isinstance(meta.get("files"), list) or not isinstance(meta.get("extensions", {}), dict):
+        raise ValueError("本地模板清单格式异常。")
+    records = extend(output, samples_root, Ms14Codec())
+    if records:
+        meta.setdefault("extensions", {}).update(records)
+        meta["files"] = sorted(set(meta["files"]).union(*(i.get("sha256", {}) for i in records.values())))
+        with tempfile.TemporaryDirectory(dir=output) as stage:
+            temp = Path(stage) / path.name
+            temp.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+            temp.replace(path)
+    return {k: i.get("model", i.get("unavailable")) for k, i in records.items()}
 
 
 def main() -> None:
@@ -188,9 +217,14 @@ def main() -> None:
         ),
     )
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--force", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--force", action="store_true")
+    modes.add_argument("--repair-extensions", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(build_pack(args.samples_root, args.output, args.force), indent=2))
+    if args.repair_extensions:
+        print(json.dumps(repair_extensions(args.samples_root, args.output), indent=2, ensure_ascii=False))
+    else:
+        print(json.dumps(build_pack(args.samples_root, args.output, args.force), indent=2))
 
 
 if __name__ == "__main__":

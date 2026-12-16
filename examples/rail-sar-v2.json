@@ -1,0 +1,47 @@
+{
+  "kind": "rail-sar-v2",
+  "regulator": "TLV73333PDBVR",
+  "alternatives": [],
+  "delay_us": 15,
+  "delay_options_us": [],
+  "clock_khz": 500,
+  "input_v": 0.55,
+  "load_ohm": 33,
+  "cout_uf": 4.7,
+  "isolation_ohm": 200,
+  "load_pf": 470,
+  "limits": {
+    "max_droop_mv": 10,
+    "max_overshoot_mv": 10,
+    "max_recovery_us": 8,
+    "max_edge_energy_nj": 2,
+    "max_pin_kick_mv": 45,
+    "max_acquisition_lsb": 0.5,
+    "max_code_shift_lsb": 0.5,
+    "max_static_mv": 10
+  },
+  "calibration": {
+    "reference_v": [
+      0.12,
+      0.64
+    ],
+    "check_v": [
+      0.333
+    ],
+    "max_error_lsb": 0.5,
+    "min_ksps": 22,
+    "rc_options": [
+      {
+        "isolation_ohm": 100,
+        "load_pf": 1200
+      },
+      {
+        "isolation_ohm": 500,
+        "load_pf": 2000
+      }
+    ],
+    "clock_options_khz": [
+      800
+    ]
+  }
+}

@@ -1,0 +1,12 @@
+* LM324AJ series injection
+VCC vcc 0 DC 15
+VSS vss 0 DC -15
+V1 in 0 DC 0 AC 0 SIN(0 .01 1000)
+XU1 in fb vcc vss drive LM324AJ
+V2 sense drive DC 0 AC 1
+R1 sense fb 20k
+R2 fb 0 10k
+R3 out 0 10k
+R4 drive out 1
+C1 out 0 2.2n
+.end

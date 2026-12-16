@@ -60,6 +60,11 @@ multisim-mcp configure --provider deepseek `
 | OpenAI | `OPENAI_API_KEY`, `OPENAI_MODEL` | `OPENAI_BASE_URL` | 不猜测模型名 |
 | Ollama | `OLLAMA_MODEL` | `OLLAMA_BASE_URL` | 默认本机 OpenAI-compatible URL，无密钥 |
 | OpenAI-compatible | `OPENAI_COMPATIBLE_BASE_URL`, `OPENAI_COMPATIBLE_MODEL` | `OPENAI_COMPATIBLE_API_KEY` | 自定义服务 |
+| Qwen | `DASHSCOPE_API_KEY`, `DASHSCOPE_BASE_URL` | `QWEN_MODEL` | 使用工作空间对应的 OpenAI 兼容地址，默认模型为 `qwen-plus` |
+| 腾讯混元 | `HUNYUAN_API_KEY` | `HUNYUAN_MODEL`, `HUNYUAN_BASE_URL` | 默认模型为 `hunyuan-turbos-latest` |
+| Grok | `XAI_API_KEY`, `XAI_MODEL` | `XAI_BASE_URL` | 模型用账号可用的 ID |
+
+[多客户端接入指南](MULTI_CLIENT_INSTALL.md) 说明如何让宿主直接连接 MCP 和如何单独配置工作台模型。
 
 自动发现只返回配置完整的 Provider。比如发现 `OPENAI_API_KEY` 但没有
 `OPENAI_MODEL` 时，会在 `skipped` 中给出缺失变量，而不会猜测或写入半成品配置。

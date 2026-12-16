@@ -1,0 +1,9 @@
+{
+  "kind": "rail-sar-v9",
+  "revision": "C4",
+  "max_pulse_mv": 10,
+  "max_energy_nj": 2,
+  "max_adc_lsb": 0.5,
+  "max_ready_us": 500,
+  "max_inrush_ma": 300
+}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import unittest
 from pathlib import Path
 
@@ -21,6 +22,21 @@ PACK_SPEC = importlib.util.spec_from_file_location("npm_pack_result_check", PACK
 assert PACK_SPEC is not None and PACK_SPEC.loader is not None
 pack_check = importlib.util.module_from_spec(PACK_SPEC)
 PACK_SPEC.loader.exec_module(pack_check)
+
+
+class CurrentInstallDocsTests(unittest.TestCase):
+    def test_public_install_examples_match_the_main_readme(self):
+        # The root README declares the published stable version, including during development of a candidate.
+        root_readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        stable = re.search(r'pip install --upgrade "multisim-mcp==([\d.]+)"', root_readme).group(1)
+        plugin = r'dsh plugin --profile web add ["\x60]?multisim-mcp-dsh-plugin@([\w.-]+)'
+        for name in ("README.md", "README.en.md", "docs/EDA_INSTALL.md", "docs/DEEPSEEK_HARNESS.md",
+                     "integrations/deepseek-harness/README.md", "mcp_server/README.md"):
+            with self.subTest(document=name):
+                text = (REPO_ROOT / name).read_text(encoding="utf-8")
+                self.assertEqual(set(re.findall(plugin, text)), {stable})
+                python_pins = re.findall(r'pip install (?:--upgrade )?["\x60]?multisim-mcp==([\w.-]+)', text)
+                self.assertTrue(all(pin == stable for pin in python_pins))
 
 
 def existing_package(*, version: str = "0.9.0", repository: str | None = None) -> dict:

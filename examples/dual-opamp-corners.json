@@ -1,0 +1,86 @@
+{
+  "kind": "dual-opamp-v2",
+  "circuit": {
+    "vdd_v": 5,
+    "vin_min_v": 0.1,
+    "vin_max_v": 1,
+    "rg_ohm": 10000,
+    "rf_ohm": 30000,
+    "load_ohm": 100000
+  },
+  "targets": {
+    "gain": 4,
+    "max_gain_error_pct": 1,
+    "min_bandwidth_hz": 600000,
+    "max_dc_error_mv": 10
+  },
+  "rf_options_ohm": [],
+  "sourcing": {
+    "boards": 10,
+    "as_of": "2026-12-15",
+    "budget": "10.00",
+    "require_stock": true,
+    "items": [
+      {
+        "ref": "U1",
+        "mpn": "TLV9002IDR",
+        "alternates": [
+          "TLV9062IDR"
+        ],
+        "limits": {
+          "channels": {
+            "min": 2
+          }
+        }
+      }
+    ],
+    "quotes": {
+      "TLV9002IDR": {
+        "source": "synthetic-example",
+        "dated": "2026-12-15",
+        "currency": "USD",
+        "stock": 20,
+        "tiers": [
+          [
+            1,
+            "0.40"
+          ]
+        ]
+      },
+      "TLV9062IDR": {
+        "source": "synthetic-example",
+        "dated": "2026-12-15",
+        "currency": "USD",
+        "stock": 20,
+        "tiers": [
+          [
+            1,
+            "0.80"
+          ]
+        ]
+      }
+    }
+  },
+  "qualification": {
+    "temperatures_c": [
+      25,
+      -20,
+      70
+    ],
+    "load_pf": [
+      470
+    ],
+    "rf_ppm_c": 15,
+    "rg_ppm_c": 10,
+    "isolation_ohm": 0,
+    "isolation_options_ohm": [
+      150
+    ],
+    "offset_allowance_uv_c": 2,
+    "max_drift_mv": 2,
+    "max_peaking_db": 2,
+    "max_noise_uv": 25,
+    "max_overshoot_pct": 5,
+    "max_settling_us": 2
+  }
+}

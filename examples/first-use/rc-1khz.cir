@@ -1,0 +1,5 @@
+* 1 kHz unloaded RC low-pass, peak amplitudes in volts
+V1 in 0 DC 0 AC 1 SIN(0 1 1000)
+R1 in out 1.6k
+C1 out 0 100n
+.end

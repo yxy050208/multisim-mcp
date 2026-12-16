@@ -225,6 +225,10 @@ def prepare_simulation_netlist(
     read_carrier_template = None
     for line in logical_lines:
         parts = line.split()
+        if (len(parts) == 6 and parts[0].upper().startswith("S")
+                and parts[5].upper() == "SWB" and "SWB" not in existing_models):
+            from .extension_models import SWITCH_MODEL
+            required_models["SWB"] = SWITCH_MODEL
         if (
             len(parts) >= 5
             and not line.startswith(("*", ";"))

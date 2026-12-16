@@ -1,0 +1,87 @@
+{
+  "example_prices": true,
+  "boards": 10,
+  "as_of": "2026-12-15",
+  "budget": "45",
+  "items": [
+    {
+      "ref": "U1",
+      "mpn": "TLV75533PDBVR",
+      "alternates": [
+        "TLV73333PDBVR"
+      ],
+      "limits": {
+        "vin_min_v": {
+          "max": 4.8
+        },
+        "vin_max_v": {
+          "min": 5.2
+        },
+        "vout_v": {
+          "min": 3.3,
+          "max": 3.3
+        },
+        "iout_max_ma": {
+          "min": 150
+        }
+      }
+    },
+    {
+      "ref": "U2",
+      "mpn": "ADS1015IDGSR",
+      "alternates": [
+        "ADS1115IDGSR"
+      ],
+      "limits": {
+        "bits": {
+          "min": 12
+        },
+        "max_sps": {
+          "min": 2000
+        }
+      }
+    },
+    {
+      "ref": "U3",
+      "mpn": "TPS62162DSGR",
+      "limits": {
+        "vin_min_v": {
+          "max": 11
+        },
+        "vin_max_v": {
+          "min": 13
+        },
+        "iout_max_ma": {
+          "min": 650
+        }
+      }
+    },
+    {
+      "ref": "U4",
+      "mpn": "LMV358IDR",
+      "limits": {
+        "vdd_min_v": {
+          "max": 3.2
+        },
+        "vdd_max_v": {
+          "min": 3.4
+        },
+        "channels": {
+          "min": 2
+        }
+      }
+    },
+    {
+      "ref": "Q1",
+      "mpn": "2N7002,215",
+      "limits": {
+        "vds_abs_max_v": {
+          "min": 30
+        },
+        "rds_max_10v_500ma_tj25_ohm": {
+          "max": 5
+        }
+      }
+    }
+  ]
+}

@@ -191,6 +191,22 @@ def _service(
 
 
 class DesignOptimizationTest(unittest.TestCase):
+    def test_busy_session_is_not_an_infeasible_design(self) -> None:
+        from multisim_mcp.native_diagnostics import native_stage
+
+        calls = []
+
+        def blocked(**kwargs):
+            calls.append(1)
+            with native_stage("Connect", "host_busy"):
+                raise RuntimeError("private")
+
+        optimizer = DesignOptimizationService(ExperimentApplicationService(blocked))
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(RuntimeError, "未接管工程"):
+                optimizer.run(_design(), _spec(["500", "2k", "4k"], budget=4), str(Path(tmp) / "opt"))
+        self.assertEqual(len(calls), 1)
+
     def test_selects_deterministic_feasible_candidate_without_mutating_source(self) -> None:
         design = _design()
         before = design.to_dict()

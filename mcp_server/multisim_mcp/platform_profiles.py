@@ -5,11 +5,25 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 import os
+from pathlib import Path
 import sys
 from typing import Any
 
 
 PLATFORM_ENV = "MULTISIM_MCP_PLATFORM"
+MULTISIM_GUIDANCE = (
+    " For multi-frequency gain, phase or bandwidth use run_ac_sweep with acceptance."
+    " For AC gain acceptance use run_ac_single_frequency on a private project copy with "
+    "[input, output] voltage probes, target_gain (V/V), frequency (Hz) and tolerance_pct. "
+    "For an isolated .ms14 copy or netlist + probe_net, use run_transient with a new output_dir "
+    "for PNG, waveform and metrics. For a schematic image use get_circuit_image. "
+    "For a transient on the current circuit "
+    "use run_transient directly. Omit output_name only for an unambiguous probe. "
+    "Prefer a compact result. Do not restart a timed-out simulation. "
+    "On failure read the diagnostic and runtime_status yourself. File generation alone "
+    "does not verify simulation. Report unavailable tools, preserve the user's circuit, "
+    "never take desktop control, and require consent to change solvers."
+)
 
 
 def selected_platform(environment: Mapping[str, str] | None = None) -> str | None:
@@ -48,6 +62,7 @@ def _multisim_runtime() -> dict[str, Any]:
         "available": report["automation_ready"],
         "full_workflow_ready": report["full_workflow_ready"],
         "activation_checked": report["activation_checked"],
+        "support_summary": report["support_summary"],
         "checks": report["checks"],
     }
 
@@ -104,7 +119,8 @@ PLATFORM_PROFILES = {
         frozenset({"runtime_status", "compare_board_revisions"}), _lceda_runtime, ("MULTISIM_MCP_LCEDA_CLI",),
     ),
     "multisim": PlatformProfile(
-        "Use the local NI Multisim COM worker to create editable schematics, run simulations and read experiment artifacts.",
+        "Use the local NI Multisim COM worker to create editable schematics, run simulations and read experiment artifacts."
+        + MULTISIM_GUIDANCE,
         _EXPERIMENTS | {
             "connect", "disconnect", "open_circuit", "new_circuit", "save_circuit", "circuit_info",
             "enum_components", "enum_inputs", "enum_outputs", "get_rlc_value", "set_rlc_value",
@@ -140,3 +156,68 @@ PLATFORM_PROFILES = {
         ("MULTISIM_MCP_GNUCAP", "GNUCAP_PLUGPATH"),
     ),
 }
+
+
+def platform_environment(platform: str, source: Mapping[str, str]) -> dict[str, str]:
+    """Forward only the EDA runtime settings declared by selected profiles."""
+    profiles = PLATFORM_PROFILES.values() if platform == "all" else (PLATFORM_PROFILES[platform],)
+    return {key: source[key] for profile in profiles for key in profile.runtime_variables if source.get(key)}
+
+
+def build_launch(
+    platform: str | None,
+    compact: bool,
+    python_executable: str,
+    worker_python: str | None,
+    template_dir: str | None,
+    work_dir: str | None,
+    tool_profile: str | None,
+    artifact_export_dir: str | None,
+    runtime_environment: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    from .tool_profiles import TOOL_PROFILES, TOOL_PROFILE_ENV
+
+    if platform is not None and platform not in ("all", *PLATFORM_PROFILES):
+        raise ValueError(f"unsupported EDA platform: {platform}")
+    if tool_profile is not None and tool_profile not in TOOL_PROFILES:
+        raise ValueError(f"unsupported tool profile: {tool_profile}")
+
+    def normalize(value: str) -> str:
+        return os.path.abspath(os.path.expanduser(value))
+
+    runtime = runtime_environment or {}
+    environment = platform_environment(platform or "all", runtime)
+    if runtime.get("PYTHONPATH"):
+        environment["PYTHONPATH"] = runtime["PYTHONPATH"]
+    native = platform in (None, "all", "multisim")
+    if platform:
+        environment[PLATFORM_ENV] = platform
+    if compact and native:
+        environment["MULTISIM_MCP_COMPACT_TRANSIENT"] = "1"
+    if native and worker_python:
+        from .com_worker_client import WORKER_PYTHON_ENV
+
+        environment[WORKER_PYTHON_ENV] = normalize(worker_python)
+    if native and template_dir:
+        environment["MULTISIM_MCP_TEMPLATE_DIR"] = normalize(template_dir)
+    if work_dir:
+        resolved_work_dir = normalize(work_dir)
+        if " " in resolved_work_dir:
+            raise ValueError("work directory must not contain spaces")
+        environment["MULTISIM_MCP_WORKDIR"] = resolved_work_dir
+    if tool_profile:
+        environment[TOOL_PROFILE_ENV] = tool_profile
+    if artifact_export_dir:
+        from .experiment_resources import ARTIFACT_EXPORT_DIR_ENV
+
+        resolved_export_dir = Path(normalize(artifact_export_dir))
+        if resolved_export_dir == Path(resolved_export_dir.anchor):
+            raise ValueError("artifact export directory must not be a filesystem root")
+        environment[ARTIFACT_EXPORT_DIR_ENV] = str(resolved_export_dir)
+    result: dict[str, Any] = {
+        "command": normalize(python_executable),
+        "args": ["-m", "multisim_mcp.server"],
+    }
+    if environment:
+        result["env"] = environment
+    return result

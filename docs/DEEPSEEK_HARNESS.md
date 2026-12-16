@@ -9,11 +9,7 @@
 
 ## 当前兼容基线
 
-本说明核对日期为 2026-10-19。DeepSeek Harness 官方仓库仍标记为
-Developer Preview，并明确提示可能发生破坏性兼容变更。当前公开的
-`@deepseek-ai/dsh-mcp-client` 已验证版本为 `0.2.1-rc.2`，对应 DSH CLI
-`0.2.1-rc.2`。插件包声明 `engines.dsh: 0.2.1-rc.2`；缺少该声明时，DSH
-会把插件隐藏为不兼容。
+1.3.3 插件对 DSH 和 MCP Client 声明的版本范围为 `>=0.2.1-rc.2 <0.3.0`。仓库持续测试固定基线 `0.2.1-rc.2`，另在 `0.2.2-rc.5` 上从本地 tgz 实装、回退并验证运行时调用。每次升级宿主后，可按下文复查实际注册结果。[插件清单](../integrations/deepseek-harness/package.json)
 
 已确认的 MCP Client 行为：
 
@@ -126,7 +122,7 @@ DeepSeek Chat Completions 当前允许最多 128 个函数工具，函数名最�
 | Profile | 工具数 | 用途 |
 | --- | ---: | --- |
 | `core` | 36 | 确定性设计诊断、连接、电路检查、SPICE 兼容性审计、文件和基础仿真 |
-| `experiment` | 97 | 设计诊断、技术方案规划、方案选择、电气规格准备、逻辑网表草案、器件候选与额定值解析、器件解析明确审批、受限引脚级网表预览、网表人工确认、仿真计划审批、电路生成、多板 DC 原生验收、电桥前置放大器误差预算、行为级参考实验、实验任务、SPICE 审计、测量、验证、报告和产物访问 |
+| `experiment` | 98 | 已绑定工程单次瞬态仿真、 设计诊断、技术方案规划、方案选择、电气规格准备、逻辑网表草案、器件候选与额定值解析、器件解析明确审批、受限引脚级网表预览、网表人工确认、仿真计划审批、电路生成、多板 DC 原生验收、电桥前置放大器误差预算、行为级参考实验、实验任务、SPICE 审计、测量、验证、报告和产物访问 |
 | `optimization` | 73 | 设计诊断、技术方案规划、方案选择、电气规格准备、逻辑网表草案、器件候选与额定值解析、器件解析明确审批、受限引脚级网表预览、网表人工确认、仿真计划审批、同步/持久自治纠错、参数/拓扑全局优化、完整设计比较、SPICE 审计、基础仿真、指标验证、实验扫描和产物访问 |
 | `full` | 128 | 完整兼容模式，也是默认值 |
 
@@ -221,26 +217,17 @@ Workflow seam 更适合由模型生成编排脚本和子代理的动态任务，
 
 ## 独立 Harness Bundle
 
-仓库同时提供可独立安装的 bundle 源码：
-[`integrations/deepseek-harness`](../integrations/deepseek-harness)。它按照官方
-`dsh.bundle.patch` 约定声明 `cordis.patch.yml`，并把 MCP Client 依赖固定为
-`0.2.1-rc.2`。当前修复包为 `multisim-mcp-dsh-plugin@1.3.1`，并声明
-`engines.dsh: 0.2.1-rc.2`，避免被 DSH 0.2.x 的插件兼容筛选隐藏。
+`multisim-mcp-dsh-plugin@1.3.3` 使用以下命令安装。请将解释器路径替换为本机已准备好的 32 位 Python 路径。
 
 ```powershell
 $env:MULTISIM_MCP_PYTHON = "C:\path\to\python32\python.exe"
-dsh plugin --profile web add "multisim-mcp-dsh-plugin@1.3.1"
-dsh --profile web --dump-config
+& $env:MULTISIM_MCP_PYTHON -m pip install "multisim-mcp==1.3.3"
+dsh plugin --profile web add "multisim-mcp-dsh-plugin@1.3.3"
+dsh web --dump-config
+dsh web
 ```
 
-`multisim-mcp-dsh-plugin@1.1.0` 曾于 2026-08-23 公开发布到 npm；修复包
-`1.3.1` 需要按发布手册完成独立 npm 发布。发布后应从
-Registry 包名完成全新 profile 安装，验证 Cordis 组合、MCP 子进程启动和 Web
-HTTP 200。npm 发布仍与 Python 包独立；配置只转发 `MULTISIM_MCP_*` 和 Python
-运行选项，不会把
-`DEEPSEEK_API_KEY` 传入 MCP 子进程。
-Registry 归属检查和后续 OIDC 暂存审批流程见
-[`DeepSeek Harness 插件 npm 发布手册`](DEEPSEEK_HARNESS_NPM_RELEASE.md)。
+重启后在 web profile 调用 `mcp__multisim__runtime_status`。核对前端版本、worker 版本及 `worker_version_check`。配置只把项目运行参数传给 MCP 子进程。文件安装及 64 位前端的配置见[插件安装说明](../integrations/deepseek-harness/README.md)。
 
 ## 官方 dsh 端到端烟雾测试
 
@@ -322,3 +309,12 @@ checks now cover the local contract, while real Windows Harness
 execution remains part of the release matrix. A separate bounded provider
 runtime now supports direct DeepSeek calls without coupling model formats to the
 EDA core.
+
+## 当前工程的后台仿真
+
+在默认 `experiment` 配置中，使用 `open_circuit` 成功绑定指定文件后，直接调用 `run_transient`。这里的当前工程只指本次 MCP 会话绑定的工程。Windows 后台进程在独立桌面启动，不切换用户桌面。工具不会接管用户已打开的窗口。若目标工程无法绑定，旧绑定会失效。
+
+- 探针唯一时可省略名称。多个候选时由代理调用 `enum_outputs` 核对通道。不会自动选第一条曲线。
+- 默认只返回时间范围、点数、所返采样点的极值和末值。用 `compact=false` 可取得数据行，仍受 `max_points` 限制。降采样后的极值不能用于确认窄脉冲峰值。
+- 本配置只允许单次仿真，等待上限 80 秒。普通超时会尝试停止本次运行并撤销请求。检查 `stop_succeeded` 和 `request_cleared`。后台进程超时意味着结果未知，下一次调用会重新启动进程，须重新绑定工程。禁止自动重放。
+- 若提示其他会话正在使用 Multisim，保留原工程与任务。可继续离线生成或检查文件。截图只使用工程导出，禁止模拟键鼠、切换窗口和抓取桌面。

@@ -1,0 +1,13 @@
+{
+  "output_names": [],
+  "active_filter": {
+    "order": 6,
+    "cutoff_hz": 1000,
+    "gain": 2,
+    "robustness": {
+      "resistor_pct": 0.2,
+      "capacitor_pct": 0.5,
+      "input_vpk": 8
+    }
+  }
+}

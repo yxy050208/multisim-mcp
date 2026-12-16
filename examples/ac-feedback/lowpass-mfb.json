@@ -1,0 +1,13 @@
+{
+  "active_filter": {
+    "topology": "mfb",
+    "cutoff_hz": 1000,
+    "gain": -1.0,
+    "q": 0.7071067811865475,
+    "tolerance_pct": 5,
+    "resistor_pct": 1,
+    "capacitor_pct": 2
+  },
+  "output_names": [],
+  "output_dir": "D:/EDA/results/lowpass-mfb"
+}

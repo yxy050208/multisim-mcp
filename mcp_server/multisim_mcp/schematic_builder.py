@@ -557,6 +557,10 @@ def _configure_component_semantics(
             re.search(r"(?im)^\s*\.ends\b", value) for value in values
         ):
             raise ValueError(f"{spec.kind} requires an intact local multiline model; re-extract the licensed template")
+        if spec.kind == "LF356BN" and not any(
+            v.lower().split() == ["x%p", "%tin+", "%tin-", "%tvs+", "%tvs-", "%tout", "%m"] for v in values
+        ):
+            raise ValueError("LF356BN requires the licensed five-terminal LF256 card")
         if spec.parameters:
             raise ValueError(f"{spec.kind} instance parameters are not supported")
         return
@@ -1009,7 +1013,7 @@ def _digital_stage_profile(specs: list[ComponentSpec]) -> dict[str, Any] | None:
         return None
     digital_kinds = set(DIGITAL_MODEL_KINDS.values())
     digital = [item for item in parts if item.kind in digital_kinds]
-    analog_active = {"OPAMP5", "LM324AJ", "QNPN", "QPNP", "MNMOS", "MPMOS", "JN", "JP"}
+    analog_active = {"OPAMP5", *NATIVE_OPAMP_MODELS, "QNPN", "QPNP", "MNMOS", "MPMOS", "JN", "JP"}
     if len(digital) < 3 or any(item.kind in analog_active for item in parts):
         return None
 
@@ -2431,7 +2435,7 @@ def build_schematic(
             symbol_display = (
                 spec.model if len(spec.model) <= 48 else spec.model[:45] + "..."
             )
-        _set_symbol_labels(symbol_item, spec.kind, spec.refdes + ("A" if spec.kind in NATIVE_OPAMP_MODELS else ""), symbol_display)
+        _set_symbol_labels(symbol_item, spec.kind, spec.refdes + ("A" if spec.kind == "LM324AJ" else ""), symbol_display)
         if (
             spec.kind in {"QNPN", "QPNP"}
             and spec.model
@@ -2444,7 +2448,7 @@ def build_schematic(
             _set_symbol_labels(
                 symbol_item,
                 spec.kind,
-                spec.refdes + ("A" if spec.kind in NATIVE_OPAMP_MODELS else ""),
+                spec.refdes + ("A" if spec.kind == "LM324AJ" else ""),
                 symbol_display,
             )
             model_card_overrides.append(spec.refdes)
@@ -2821,7 +2825,8 @@ def build_schematic(
         )
     for spec in parsed.components:
         if spec.kind in NATIVE_OPAMP_MODELS:
-            model_warnings.append(f"{spec.refdes}: local {spec.kind} / {NATIVE_OPAMP_MODELS[spec.kind]} macromodel, section A of a separate package; native topology and electrical acceptance are still required")
+            package = "section A of a separate package" if spec.kind == "LM324AJ" else "separate package"
+            model_warnings.append(f"{spec.refdes}: local {spec.kind} / {NATIVE_OPAMP_MODELS[spec.kind]} macromodel, {package}; native topology and electrical acceptance are still required")
         if spec.kind == "OPAMP5":
             model_warnings.append(f"{spec.refdes}: ideal VCVS opamp, open-loop gain 100000; no supply clipping, bandwidth, current limit or noise model")
         aliases = NATIVE_MODEL_ALIASES.get(spec.kind)
@@ -2855,6 +2860,16 @@ def build_schematic(
                 f"{spec.refdes}: {spec.kind} uses a verified generic carrier symbol; "
                 f"{model_note}"
             )
+        if spec.kind == "CD4017" and any(
+            "eda4017_%p" in card.get("String", "")
+            for card in templates.clone("cd4017_element.xml").iter("CiaSpiceTmpltExprt")
+        ):
+            model_warnings.append(
+                f"{spec.refdes}: CD4017 uses a 5 V functional counter model. "
+                "Vendor timing, drive strength and supply current are unverified."
+            )
+        if spec.kind == "SWB":
+            model_warnings.append(f"{spec.refdes}: SWB is an ideal voltage-controlled switch without contact bounce")
         if spec.kind == "TIMER8":
             model_warnings.append(
                 f"{spec.refdes}: TIMER8 uses the user-local verified LM555CN native "

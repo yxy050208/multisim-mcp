@@ -118,7 +118,8 @@ class PublicAssetBoundaryTest(unittest.TestCase):
     def test_wheel_rejects_private_module_and_nested_product_archive(self):
         for name in (
             "multisim_mcp/commercial/engine.py", "multisim_mcp/data/free.zip",
-            "multisim_mcp/templates/r_element.xml",
+            "multisim_mcp/templates/r_element.xml", "multisim_mcp/models/vendor.LIB",
+            "multisim_mcp/assets/buffer.ibs",
         ):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
@@ -129,7 +130,7 @@ class PublicAssetBoundaryTest(unittest.TestCase):
     def test_sdist_rejects_private_module_and_nested_product_archive(self):
         for name in (
             "multisim_mcp/private/customer.txt", "product.tgz",
-            "multisim_mcp/templates/model.xml",
+            "multisim_mcp/templates/model.xml", "parts/amplifier.sub", "parts/device.MOD",
         ):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)

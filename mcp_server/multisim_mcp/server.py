@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from multisim_mcp.dsh_schema import normalize_dsh_tool_schema
@@ -177,13 +177,15 @@ from multisim_mcp.com_worker_client import (
     worker_runtime_diagnostics,
 )
 from multisim_mcp.multisim_client import Ms14Codec
+from multisim_mcp.multisim_catalog import NATIVE_OPAMP_MODELS
+from multisim_mcp.native_diagnostics import describe, error_diagnostic, support_summary
 from multisim_mcp.multisim_backend import MultisimBackend
 from multisim_mcp.ngspice_backend import NgspiceBackend, cancellable_process_runner
 from multisim_mcp.gnucap_backend import GnucapBackend
 from multisim_mcp.lceda_backend import LcedaReviewBackend
 from multisim_mcp.ltspice_backend import LtspiceBackend
 from multisim_mcp.kicad_backend import KiCadBackend
-from multisim_mcp.platform_profiles import PLATFORM_PROFILES, connection_name, selected_platform
+from multisim_mcp.platform_profiles import MULTISIM_GUIDANCE, PLATFORM_PROFILES, connection_name, selected_platform
 from multisim_mcp import component_placement
 from multisim_mcp.backend_selection import (
     EXPERIMENT_BACKEND_ENV,
@@ -226,7 +228,9 @@ from multisim_mcp.sweep_resources import (
     register_sweep,
     sweep_id_for_output_dir,
 )
+from multisim_mcp.tool_discovery import DISCOVERY_ENV, ToolWindow, enabled as discovery_enabled
 from multisim_mcp.tool_profiles import (
+    PROFILE_TOOL_NAMES,
     selected_tool_profile,
     tool_enabled,
     tool_profile_status,
@@ -241,9 +245,22 @@ _WORKER_EXECUTOR = ThreadPoolExecutor(
     max_workers=1,
     thread_name_prefix="multisim-worker",
 )
+_SUBMISSION_LOCK = threading.RLock()
+_PENDING_CALLS = 0
+
+
+def _call_finished(_future: Any) -> None:
+    global _PENDING_CALLS
+    with _SUBMISSION_LOCK:
+        _PENDING_CALLS -= 1
+
+
 _TOOL_PROFILE = selected_tool_profile()
 _PLATFORM_ID = selected_platform()
 _PLATFORM = PLATFORM_PROFILES.get(_PLATFORM_ID)
+_ALLOWED = PROFILE_TOOL_NAMES[_TOOL_PROFILE]
+_WINDOW = ToolWindow(_ALLOWED & _PLATFORM.tools if _PLATFORM else _ALLOWED,
+                     discovery_enabled(os.getenv(DISCOVERY_ENV)))
 _DEFAULT_SPICE_BACKEND = _PLATFORM_ID if _PLATFORM and "run_spice_netlist" in _PLATFORM.tools else "multisim"
 
 
@@ -259,7 +276,8 @@ _EXPECTED_TOOL_ERRORS: tuple[type[BaseException], ...] = (
 
 
 def _tool_error(exc: BaseException) -> ToolError:
-    return ToolError(str(exc) or type(exc).__name__)
+    info = error_diagnostic(exc)
+    return ToolError(describe(info) if info else str(exc) or type(exc).__name__)
 
 
 def _wrap_with_tool_error_reporting(function: Any) -> Any:
@@ -291,6 +309,24 @@ class MultisimMCPServer(MCPServer):
             return lambda function: function
         return super().prompt(*args, **kwargs)
 
+    async def run_stdio_async(self) -> None:
+        if not _WINDOW.active:
+            return await super().run_stdio_async()
+        # Legacy MCP needs listChanged explicitly advertised at initialization.
+        from mcp.server.lowlevel.server import NotificationOptions
+        from mcp.server.stdio import stdio_server
+
+        options = self._lowlevel_server.create_initialization_options(
+            notification_options=NotificationOptions(tools_changed=True))
+        async with stdio_server() as (reader, writer):
+            await self._lowlevel_server.run(reader, writer, options)
+
+    async def call_tool(self, name: str, arguments: dict[str, Any],
+                        context: Context | None = None) -> Any:
+        if _WINDOW.active and name not in _WINDOW.visible:
+            raise ToolError("Tool unavailable. Use discover_tools and refresh tools/list.")
+        return await super().call_tool(name, arguments, context)
+
     async def list_tools(self) -> list[Any]:
         """List tools with schemas normalized for the DSH registration subset."""
         tools = await super().list_tools()
@@ -298,7 +334,7 @@ class MultisimMCPServer(MCPServer):
             tool.model_copy(
                 update={"input_schema": normalize_dsh_tool_schema(tool.input_schema)}
             )
-            for tool in tools
+            for tool in tools if not _WINDOW.active or tool.name in _WINDOW.visible
         ]
 
     def tool(self, *decorator_args: Any, **decorator_kwargs: Any) -> Any:
@@ -325,7 +361,20 @@ class MultisimMCPServer(MCPServer):
                     args,
                     kwargs,
                 )
-                return await loop.run_in_executor(_WORKER_EXECUTOR, invoke)
+                global _PENDING_CALLS
+                with _SUBMISSION_LOCK:
+                    ac_args = {"run_ac_single_frequency": 4, "run_ac_sweep": 7}
+                    gain_task = name in ac_args and (
+                        len(args) > ac_args[name] or kwargs.get("project_path") is not None
+                        or kwargs.get("active_filter") is not None
+                    )
+                    if _PENDING_CALLS and (name == "run_transient" or gain_task):
+                        raise ToolError("后台任务忙，未提交仿真。Worker busy. Simulation not queued.")
+                    pending = _WORKER_EXECUTOR.submit(invoke)
+                    _PENDING_CALLS += 1
+                    # A cancelled client must not unlock an active COM operation.
+                    pending.add_done_callback(_call_finished)
+                return await asyncio.wrap_future(pending, loop=loop)
 
             register(serialized)
             # Direct imports and unit tests retain the original synchronous API.
@@ -338,7 +387,11 @@ mcp = MultisimMCPServer(
     connection_name(_PLATFORM_ID),
     title="EDA-mcp",
     version=__version__,
-    instructions=_PLATFORM.instructions if _PLATFORM else (
+    instructions=(
+        "Use discover_tools with a task or tool name, then refresh tools/list. "
+        "Each successful search replaces the previous page. Never take desktop control."
+        + (MULTISIM_GUIDANCE if _PLATFORM_ID in (None, "multisim") else "")
+    ) if _WINDOW.active else _PLATFORM.instructions if _PLATFORM else (
         "Design and review circuits across EDA platforms. Use compare_board_revisions for board, ERC and DRC review. "
         "Generate editable Multisim circuits, run validated experiments, and "
         "read completed experiment artifacts through multisim:// resources. "
@@ -371,8 +424,28 @@ mcp = MultisimMCPServer(
         " Use audit_spice_compatibility before a run when dialect/model provenance "
         "matters; completed experiments retain source/executed-netlist hashes and "
         "solver evidence for compare_experiment_backends."
+        + MULTISIM_GUIDANCE
     ),
 )
+if _WINDOW.active:
+    # A stdio process has one client. Register the async helper outside the COM queue.
+    @MCPServer.tool(mcp)
+    async def discover_tools(ctx: Context, query: str, offset: int = 0) -> dict:
+        """Load up to six tools. Search by name, keyword, 仿真, 截图 or * for all pages."""
+        from mcp_types.version import MODERN_PROTOCOL_VERSIONS
+
+        try:
+            result = _WINDOW.search(query, offset)
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
+        if result["changed"]:
+            if ctx.protocol_version in MODERN_PROTOCOL_VERSIONS:
+                await ctx.notify_tools_changed()
+            else:
+                await ctx.session.send_tool_list_changed()
+        return result
+
+
 _MULTISIM_WORKER = MultisimWorkerProcess()
 client = WorkerMultisimClient(_MULTISIM_WORKER)
 codec = WorkerMs14Codec(_MULTISIM_WORKER)
@@ -781,6 +854,15 @@ def runtime_status(
 ) -> dict:
     """Check local EDA runtime compatibility without starting Multisim."""
     profile = tool_profile_status(_TOOL_PROFILE)
+    if _WINDOW.active:
+        profile.update(on_demand=True, visible_count=len(_WINDOW.visible),
+                       visible_tools=sorted(_WINDOW.visible))
+    if not _PLATFORM or _PLATFORM_ID == "multisim":
+        profile["native_tools"] = {
+            name: tool_enabled(name, _TOOL_PROFILE) and (not _PLATFORM or name in _PLATFORM.tools)
+            for name in ("connect", "open_circuit", "get_circuit_image", "enum_outputs",
+                         "run_transient", "run_circuit_experiment")
+        }
     if _PLATFORM:
         profile["tool_count"] = sum(tool_enabled(name, _TOOL_PROFILE) for name in _PLATFORM.tools)
         requirements = backend_requirements
@@ -815,6 +897,7 @@ def runtime_status(
     result["tool_profile"] = profile
     result["api_contract"] = contract
     result["engineering_runtime"] = engineering_runtime_readiness(result)
+    result["support_summary"] = support_summary(result)
     result.update(_backend_status(_eda_application_service(), backend_requirements))
     result["ngspice_runtime"] = NgspiceBackend().probe_runtime()
     result["experiment_backend"] = {
@@ -1465,9 +1548,15 @@ def retry_experiment_job(job_id: str) -> JobSubmission:
     return _job_manager().retry(job_id)
 
 
-@mcp.tool()
-def lookup_component_mapping(part_number: str, backend: str, target_version: str) -> dict:
-    """Look up exact parts, functional substitutes or behavioral references for one EDA version."""
+@mcp.tool(com_serialized=False)
+def lookup_component_mapping(part_number: str = "", backend: str = "", target_version: str = "",
+                             sourcing: dict[str, Any] | None = None) -> dict:
+    """Look up a versioned part or screen a sourcing BOM (items with ref, mpn, limits and alternates)."""
+    if sourcing is not None:
+        if part_number or backend or target_version:
+            raise ValueError("请单独使用 sourcing。")
+        from .part_sourcing import review_bom
+        return review_bom(sourcing)
     if _PLATFORM and backend.strip().casefold() != _PLATFORM_ID:
         raise ValueError(f"This connection uses {_PLATFORM_ID}.")
     return _lookup_component_mapping(part_number, backend, target_version)
@@ -1635,24 +1724,79 @@ def get_output_data(output_name: str, max_points: int = 2000) -> dict:
 
 @mcp.tool()
 def run_transient(
-    output_name: str,
+    output_name: str = "",
     sample_rate: float = 1_000_000.0,
     num_samples: int = 1_000,
     duration: float = 0.001,
     repeat_flag: bool = False,
     timeout: float = 30.0,
     max_points: int = 2000,
+    compact: bool | None = None,
+    project_path: str | None = None,
+    netlist: str | None = None,
+    probe_net: str | None = None,
+    output_dir: str | None = None,
+    large_signal: dict | None = None,
 ) -> dict:
-    """Run a transient simulation and return downsampled time/real data."""
-    return client.run_transient(
-        output_name,
-        sample_rate,
-        num_samples,
-        duration,
-        repeat_flag,
-        timeout,
-        max_points,
+    """Simulate the bound circuit once. Or verify a project_path copy or netlist + probe_net
+    in a new output_dir with isolated PNG, transient, CSV and metrics. compact=false returns rows.
+    With project_path + output_dir, large_signal tests sine limits and bipolar steps on a copy:
+    {"source":"V1","probes":["V(in)","V(out)","V(plus)","V(minus)"],"gain":3,"frequency_hz":1000,
+    "amplitudes_vpk":[1,4,5],"required_vpk":4,"step_peak_v":1,"refine":2}. Optional load + loads_ohm.
+    """
+    if large_signal is not None:
+        from .native_large_signal import characterize
+
+        required = {"run_transient", "connect", "open_circuit", "circuit_info", "enum_inputs",
+                    "enum_outputs", "enum_components", "report_netlist", "get_rlc_value",
+                    "run_dc_operating_point", "set_output_request", "get_output_data"}
+        # Only built-in, bounded stimuli on private copies. No client-supplied raw arrays.
+        if large_signal.get("load") is not None:
+            required.add("set_rlc_value")
+        if not required.issubset(_WINDOW.allowed):
+            raise ValueError("大信号验收需要完整的原生仿真权限，请选择 core 或 full。")
+        if (repeat_flag or netlist is not None or probe_net is not None or output_name
+                or compact is False or (sample_rate, num_samples, duration, max_points) !=
+                (1_000_000.0, 1_000, 0.001, 2000)):
+            raise ValueError("大信号任务由 large_signal 管理激励和采样，请勿混用普通瞬态参数。")
+        return characterize(project_path=project_path, output_dir=output_dir,
+                            options=large_signal, timeout=timeout)
+    if any(item is not None for item in (project_path, netlist, probe_net, output_dir)):
+        from .circuit_task import run_task
+
+        required = {"open_circuit", "get_circuit_image", "connect", "circuit_info"}
+        if netlist is not None:
+            required.add("create_schematic_from_netlist")
+        if not required.issubset(_WINDOW.allowed) or repeat_flag:
+            raise ValueError("该任务需要对应工程工具权限且只能运行一次。")
+        return run_task(project_path=project_path, netlist=netlist, probe_net=probe_net,
+                        output_dir=output_dir, output_name=output_name, sample_rate=sample_rate,
+                        num_samples=num_samples, duration=duration, timeout=timeout,
+                        max_points=max_points, compact=compact, build=_create_schematic_impl)
+    experiment = _TOOL_PROFILE == "experiment"
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("仿真超时必须是正有限数。Invalid timeout.")
+    if experiment and repeat_flag:
+        raise ValueError("实验配置仅运行一次，禁止后台重复触发。")
+    default_summary = experiment or os.environ.get("MULTISIM_MCP_COMPACT_TRANSIENT") == "1"
+    summary = default_summary if compact is None else compact
+    result = client.run_transient(
+        output_name, sample_rate, num_samples, duration, repeat_flag,
+        min(timeout, 80.0) if experiment else timeout, max_points,
     )
+    if not summary:
+        return result
+    if not result.get("ready"):
+        return {key: result[key] for key in (
+            "ready", "state", "timed_out", "stop_succeeded", "request_cleared", "diagnostic"
+        ) if key in result}
+    axis, values = result["rows"][:2]
+    return {
+        "ready": True, "state": result.get("state"), "output": result["output"],
+        "n_points": result.get("n_points", len(values)), "sampled_points": len(values),
+        "time_s": [axis[0], axis[-1]],
+        "sampled_min": min(values), "sampled_max": max(values), "last": values[-1],
+    }
 
 
 @mcp.tool()
@@ -1661,6 +1805,13 @@ def run_dc_operating_point(
 ) -> dict:
     """Run DC operating point analysis for the given outputs."""
     return client.run_dc_operating_point(output_names, timeout, max_points)
+
+
+def _require_ac_access(tool):
+    required = {tool, "open_circuit", "save_circuit", "get_rlc_value", "set_rlc_value",
+                "connect", "circuit_info", "enum_outputs", "enum_components", "report_netlist"}
+    if not required.issubset(_WINDOW.allowed):
+        raise ValueError("增益验收需要完整工程读写与分析工具，请选择 core 或 full。")
 
 
 @mcp.tool()
@@ -1672,8 +1823,80 @@ def run_ac_sweep(
     stop_frequency: float = 1_000_000.0,
     timeout: float = 60.0,
     max_points: int = 2000,
+    project_path: str | None = None,
+    output_dir: str | None = None,
+    acceptance: dict | None = None,
+    adjust_component: str | None = None,
+    candidate_values: list[float] | None = None,
+    corners: dict | None = None,
+    loop_stability: dict | None = None,
+    active_filter: dict | None = None,
 ) -> dict:
-    """Run AC sweep and return frequency/real/imag rows."""
+    """AC rows, or test/tune a project_path copy in a new output_dir with [Vin,Vout].
+    Log sweep (type 0). acceptance example: {"points":[{"hz":100,"gain":3,"tolerance_pct":2,
+    "phase_deg":0,"phase_tolerance_deg":5}],"response":"lowpass","reference_hz":100,
+    "cutoff_hz":1000,"tolerance_pct":5}. For bandpass use bandwidth_hz. Optional
+    adjust_component and candidate_values (SI) limit one-part trials. Optional corners:
+    {"tolerances_pct":{"R1":1},"passive_tempco_ppm_c":{"R1":100},"passive_temperatures_c":[0,70],
+    "supplies":{"VCC":{"probe":"V(rail)","values_v":[12]}}}. With corners, provide both trial
+    arguments to tune, or neither for verification only. No global temperature control.
+    Alternatively loop_stability={"loads_f":[1e-9,4.7e-9],"gain":3} uses [sense,drive,in,out,fb],
+    series AC injection, 10 Hz to 10 MHz recommended. Optional adjust_component = isolation R.
+    Or set loop_stability.compensation="auto" to tune an existing feedback C or series RC.
+    Design with output_names=[] and active_filter={"topology":"sallen_key","cutoff_hz":1000,"q":0.707}.
+    For cascades use active_filter={"order":6,"family":"butterworth","cutoff_hz":1000,"gain":2}.
+    Optional active_filter.selection screens LM324AJ and LF356BN for cost, idle power and sampled yield.
+    Optional active_filter.robustness={} compares passive corners, estimated noise, steps and saturation.
+    For inverting mfb use negative gain. Omit output_dir for preview, supply a new one to build/test.
+    """
+    if active_filter is not None:
+        from .native_filter import design_filter
+
+        _require_ac_access("run_ac_sweep")
+        if output_dir is not None and "create_schematic_from_netlist" not in _WINDOW.allowed:
+            raise ValueError("生成滤波器需要 full 配置，预览选件请省略 output_dir。")
+        if (output_names or any(v is not None for v in (project_path, acceptance, adjust_component,
+                                                        candidate_values, corners, loop_stability))
+                or (sweep_type, num_points, start_frequency, stop_frequency, max_points) != (0, 10, 100., 1e6, 2000)):
+            raise ValueError("有源低通自动绑定探针与扫频范围，请用空 output_names，勿混用其他模式。")
+        if "order" in active_filter:
+            from .native_cascade import design_cascade
+
+            return design_cascade(active_filter, output_dir, timeout, _create_schematic_impl)
+        return design_filter(active_filter, output_dir, timeout, _create_schematic_impl)
+    if any(v is not None for v in (project_path, output_dir, acceptance, adjust_component, candidate_values, corners, loop_stability)):
+        from .native_gain_task import accept_gain
+        from .sweep_acceptance import SweepGoal
+
+        _require_ac_access("run_ac_sweep")
+        if sweep_type != 0 or type(num_points) is not int or num_points < 1:
+            raise ValueError("验收使用十倍频程对数扫描，num_points 必须为正整数。")
+        if loop_stability is not None:
+            from .native_loop import accept_loop
+
+            if acceptance is not None or corners is not None:
+                raise ValueError("环路注入与闭环增益验收应分别运行。")
+            if not {"run_dc_operating_point", "run_transient", "enum_inputs",
+                    "set_output_request", "get_output_data"}.issubset(_WINDOW.allowed):
+                raise ValueError("环路验收需要直流、交流与瞬态权限。")
+            return accept_loop(project_path=project_path, output_dir=output_dir, options=loop_stability,
+                               names=output_names, start=start_frequency, stop=stop_frequency,
+                               density=max(60, num_points), limit=max_points, timeout=timeout,
+                               part=adjust_component, candidates=candidate_values)
+        goal = SweepGoal(output_names, start_frequency, stop_frequency,
+                         max(100, num_points), max_points, acceptance)
+        if corners is not None:
+            from .native_corners import accept_corners
+
+            if "run_ac_single_frequency" not in _WINDOW.allowed:
+                raise ValueError("工况验收需要单频边界复核权限。")
+            if corners.get("supplies") and "run_dc_operating_point" not in _WINDOW.allowed:
+                raise ValueError("电源工况需要直流工作点分析。")
+            return accept_corners(project_path=project_path, output_dir=output_dir, goal=goal,
+                                  timeout=timeout, corners=corners, adjust_component=adjust_component,
+                                  candidate_values=candidate_values)
+        return accept_gain(project_path=project_path, output_dir=output_dir, goal=goal,
+                           timeout=timeout, adjust_component=adjust_component, candidate_values=candidate_values)
     return client.run_ac_sweep(
         output_names,
         sweep_type,
@@ -1691,8 +1914,28 @@ def run_ac_single_frequency(
     frequency: float = 1000.0,
     timeout: float = 30.0,
     max_points: int = 200,
+    project_path: str | None = None,
+    output_dir: str | None = None,
+    target_gain: float | None = None,
+    tolerance_pct: float | None = None,
+    adjust_component: str | None = None,
+    candidate_values: list[float] | None = None,
 ) -> dict:
-    """Run AC analysis at a single frequency."""
+    """Run AC at frequency (Hz). With project_path, new output_dir, target_gain (V/V)
+    and tolerance_pct, use [Vin,Vout] probes to test, tune one R/L/C on a copy and reopen.
+    Optional adjust_component and candidate_values (SI) constrain the search.
+    """
+    if any(v is not None for v in (project_path, output_dir, target_gain, tolerance_pct,
+                                   adjust_component, candidate_values)):
+        from .gain_acceptance import GainGoal
+        from .native_gain_task import accept_gain
+
+        _require_ac_access("run_ac_single_frequency")
+        if len(output_names) != 2 or target_gain is None or tolerance_pct is None:
+            raise ValueError("请按 [输入, 输出] 指定电压探针、target_gain 和 tolerance_pct。")
+        goal = GainGoal(frequency, target_gain, tolerance_pct, *output_names)
+        return accept_gain(project_path=project_path, output_dir=output_dir, goal=goal,
+                           timeout=timeout, adjust_component=adjust_component, candidate_values=candidate_values)
     return client.run_ac_single_frequency(output_names, frequency, timeout, max_points)
 
 
@@ -1776,10 +2019,39 @@ def snapshot_open_circuit(
     root.mkdir(parents=True, exist_ok=True)
     if any(root.iterdir()):
         raise FileExistsError("snapshot output directory must be empty")
+    with tempfile.TemporaryDirectory(dir=root, prefix=".ms-snapshot-") as folder:
+        staged = Path(folder)
+        snapshot = _export_snapshot(staged, probes_flag, fmt, allow_unsupported)
+        netlist = staged / "multisim-exported.cir"
+        metadata = staged / "design-snapshot.json"
+        snapshot["netlist_path"] = str(root / netlist.name)
+        snapshot["snapshot_path"] = str(root / metadata.name)
+        if snapshot["export_result"] == str(netlist):
+            snapshot["export_result"] = snapshot["netlist_path"]
+        metadata.write_text(
+            json.dumps(snapshot, ensure_ascii=False, allow_nan=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        if any(entry != staged for entry in root.iterdir()):
+            raise FileExistsError("snapshot output directory changed during export")
+        # Publish without replacing concurrent writers. Only undo files we created.
+        created: list[tuple[Path, os.stat_result]] = []
+        try:
+            for source in (netlist, metadata):
+                target = root / source.name
+                with source.open("rb") as src, target.open("xb") as dest:
+                    created.append((target, os.fstat(dest.fileno())))
+                    shutil.copyfileobj(src, dest)
+        except Exception:
+            for target, identity in created:
+                if target.is_file() and os.path.samestat(identity, target.lstat()):
+                    target.unlink()
+            raise
+        return snapshot
+
+
+def _export_snapshot(root: Path, probes_flag: bool, fmt: int, allow_unsupported: bool) -> dict[str, Any]:
     netlist_path = root / "multisim-exported.cir"
-    snapshot_path = root / "design-snapshot.json"
-    if netlist_path.exists() or snapshot_path.exists():
-        raise FileExistsError("snapshot output already exists; choose a new output_dir")
     exported = client.report_netlist(str(netlist_path), probes_flag, fmt)
     if not netlist_path.is_file():
         raise RuntimeError("Multisim did not produce the requested netlist export")
@@ -1843,13 +2115,7 @@ def snapshot_open_circuit(
             "raw_model_material_included": False,
         }
     snapshot = enrich_snapshot_with_native_metadata(snapshot, native_evidence)
-    snapshot["netlist_path"] = str(netlist_path)
-    snapshot["snapshot_path"] = str(snapshot_path)
     snapshot["export_result"] = exported
-    snapshot_path.write_text(
-        json.dumps(snapshot, ensure_ascii=False, allow_nan=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
     return snapshot
 
 
@@ -2121,7 +2387,10 @@ def _run_spice_netlist_impl(
     overwrite: bool = False,
     cancel_requested: Callable[[], bool] | None = None,
     heartbeat: Callable[[], None] | None = None,
+    *,
+    experiment_worker: MultisimWorkerProcess | None = None,
 ) -> dict:
+    session = client if experiment_worker is None else WorkerMultisimClient(experiment_worker)
     if not netlist.strip():
         raise ValueError("netlist must not be empty")
     if len(netlist.encode("utf-8")) > 2_000_000:
@@ -2167,7 +2436,7 @@ def _run_spice_netlist_impl(
         fh.write("\n".join(kept) + "\n")
 
     try:
-        client.circuit
+        session.circuit
     except RuntimeError as exc:
         if str(exc) != "No circuit is open":
             raise
@@ -2175,8 +2444,8 @@ def _run_spice_netlist_impl(
         # command file immediately sources the authoritative SPICE netlist.
         # A blank document is therefore required for standalone simulations
         # and sweep workers that did not first build/open a schematic.
-        client.new_circuit()
-    result = client.run_command_file(
+        session.new_circuit()
+    result = session.run_command_file(
         command_path,
         log_path,
         timeout,
@@ -2267,6 +2536,7 @@ def run_spice_netlist(
 ) -> dict:
     """Simulate SPICE or a CircuitDesign on Multisim/ngspice, or a structured linear design on GNUCAP (op) or LTspice (op, dc, ac).
 
+    For dual-opamp-v1/v2 or rail-sar-v1/v2/v3/v4/v5/v6/v7/v8/v9/v10/v11/v12/v13/v14/v15/v16/v17 (v5/v6/v7/v8/v9/v10/v11/v12/v13/v14/v15/v16/v17 also run LTspice 26.1.1), use ngspice and commands="verify_substitution" in a new output_dir.
     The default path rejects scripting, shell escapes, file commands, and
     arbitrary command sourcing. Unrestricted engine commands require both the
     ``unsafe_commands`` argument and an explicit server-side environment flag.
@@ -2274,6 +2544,12 @@ def run_spice_netlist(
     backend_id = backend.strip().casefold()
     if _PLATFORM and backend_id != _PLATFORM_ID:
         raise ValueError(f"This connection uses {_PLATFORM_ID}.")
+    if commands == "verify_substitution":
+        if backend_id != "ngspice" or unsafe_commands or overwrite:
+            raise ValueError("替代料复核仅支持 ngspice 安全模式和新目录。")
+        from .opamp_substitution import verify
+
+        return verify(netlist, output_dir, timeout=timeout, engine_version=engine_version)
     if isinstance(netlist, dict):
         design = CircuitDesign.from_dict(netlist)
         netlist = circuit_design_to_spice(design)
@@ -2369,7 +2645,11 @@ def _create_schematic_impl(
     require_layout_pass: bool = False,
     component_orientations: dict[str, str] | None = None,
     critical_nets: list[str] | None = None,
+    *,
+    experiment_worker: MultisimWorkerProcess | None = None,
 ) -> dict:
+    session = client if experiment_worker is None else WorkerMultisimClient(experiment_worker)
+    encoder = codec if experiment_worker is None else WorkerMs14Codec(experiment_worker)
     validate_spice_netlist(netlist)
     parsed = parse_netlist(netlist)
     if parsed.unsupported:
@@ -2440,7 +2720,7 @@ def _create_schematic_impl(
                 "finding_count": finding_count,
             },
         }
-    encode_result = codec.encode(str(xml_path), str(output_path))
+    encode_result = encoder.encode(str(xml_path), str(output_path))
     result: dict = {
         "success": True,
         "maturity": "experimental",
@@ -2464,11 +2744,11 @@ def _create_schematic_impl(
         return result
 
     if open_after_build or image_path:
-        result["open"] = client.open_circuit(str(output_path))
+        result["open"] = session.open_circuit(str(output_path))
         result["verification"] = {
-            "components": client.enum_components(0),
-            "inputs": client.enum_inputs(0),
-            "outputs": client.enum_outputs(0),
+            "components": session.enum_components(0),
+            "inputs": session.enum_inputs(0),
+            "outputs": session.enum_outputs(0),
         }
         verification_path = Path(str(output_path) + ".verification.netlist")
         # ReportNetlist is not usable on every supported Multisim build: 14.0
@@ -2479,7 +2759,7 @@ def _create_schematic_impl(
         # whole experiment pipeline.
         netlist_export_error: str | None = None
         try:
-            client.report_netlist(str(verification_path), False, 0)
+            session.report_netlist(str(verification_path), False, 0)
             exported = (
                 verification_path.read_text(encoding="utf-8", errors="replace")
                 if verification_path.is_file()
@@ -2651,7 +2931,7 @@ def _create_schematic_impl(
             # subcircuits can be emitted by Multisim with a section suffix
             # (for example XU1A), while EnumComponents reports the parent
             # reference XU1.
-            if spec.kind in {"OPAMP5", "TIMER8", "DFF8", "CD4017", "LM324AJ"} or spec.kind.startswith("XSUB"):
+            if spec.kind in {"OPAMP5", "TIMER8", "DFF8", "CD4017", *NATIVE_OPAMP_MODELS} or spec.kind.startswith("XSUB"):
                 candidates.append(spec.refdes + "A")
             if spec.kind in {"OSC6", "XFG3"}:
                 native_components[spec.refdes] = (
@@ -2715,7 +2995,7 @@ def _create_schematic_impl(
     if image_path:
         assert image is not None
         image.parent.mkdir(parents=True, exist_ok=True)
-        client.get_circuit_image(str(image), 0)
+        session.get_circuit_image(str(image), 0)
         result["image"] = str(image)
     return result
 
@@ -3522,6 +3802,7 @@ def _run_circuit_experiment_transaction(
     approval_provenance: Mapping[str, Any] | None = None,
 ) -> ExperimentResult | VerifiedExperimentResult:
     """Assemble the selected local EDA dependencies for the experiment pipeline."""
+    worker = None
     backend_id = selected_experiment_backend()
     if backend_id == "ngspice":
         pipeline = MultisimExperimentPipeline(
@@ -3538,27 +3819,34 @@ def _run_circuit_experiment_transaction(
             editable_schematic=False,
         )
     else:
+        # Keep a transaction's binding private and release its lease on every exit.
+        # A later durable job must never inherit a foreground design or a stale lock.
+        worker = MultisimWorkerProcess()
         pipeline = MultisimExperimentPipeline(
-            _create_schematic_impl,
-            _run_spice_netlist_impl,
+            functools.partial(_create_schematic_impl, experiment_worker=worker),
+            functools.partial(_run_spice_netlist_impl, experiment_worker=worker),
         )
-    result = pipeline.run(
-        netlist=netlist,
-        commands=commands,
-        output_dir=output_dir,
-        title=title,
-        timeout=timeout,
-        max_points=max_points,
-        overwrite=overwrite,
-        checkpoint=checkpoint,
-        cancel_requested=cancel_requested,
-        owner=owner,
-        requirements=requirements,
-        theoretical_values=theoretical_values,
-        model_references=model_references,
-        declared_dialect=declared_dialect,
-        approval_provenance=approval_provenance,
-    )
+    try:
+        result = pipeline.run(
+            netlist=netlist,
+            commands=commands,
+            output_dir=output_dir,
+            title=title,
+            timeout=timeout,
+            max_points=max_points,
+            overwrite=overwrite,
+            checkpoint=checkpoint,
+            cancel_requested=cancel_requested,
+            owner=owner,
+            requirements=requirements,
+            theoretical_values=theoretical_values,
+            model_references=model_references,
+            declared_dialect=declared_dialect,
+            approval_provenance=approval_provenance,
+        )
+    finally:
+        if worker is not None:
+            worker.close()
     return result  # type: ignore[return-value]
 
 

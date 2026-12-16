@@ -42,3 +42,9 @@ add COM-free expansion and boundary tests, and update
 executable code, external-file directives, extracted NI XML, or vendor models
 without explicit redistribution permission. See
 [`docs/COMPONENT_ADAPTERS.md`](docs/COMPONENT_ADAPTERS.md) for the interface.
+
+## 零桌面干扰与低 Token 开销
+
+- 交付给用户的功能禁止模拟键鼠、激活窗口、读取桌面或依赖人工点选。优先采用文件、后台接口与隔离进程。无法确认工程归属时停止操作，返回具体原因。
+- 禁止停止他人的仿真、覆盖未保存工程或在超时后自动重放写操作。新增原生工作流须测试并发、超时、失效绑定和清理范围。
+- 默认在本机完成探针匹配、数值计算与结果核验。只返回有界摘要，按需提供完整数据。评审记录调用次数、响应字节与测量条件，未实际分词时不声称节省了具体 Token 数。

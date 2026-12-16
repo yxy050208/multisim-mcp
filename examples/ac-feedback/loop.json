@@ -1,0 +1,26 @@
+{
+  "project_path": "D:/EDA/loop.ms14",
+  "output_dir": "D:/EDA/results/loop-01",
+  "loop_stability": {
+    "loads_f": [
+      1e-09,
+      4.7e-09
+    ]
+  },
+  "output_names": [
+    "V(OutProbe)",
+    "V(OutProbe1)",
+    "V(OutProbe2)",
+    "V(OutProbe3)",
+    "V(OutProbe4)"
+  ],
+  "start_frequency": 10,
+  "stop_frequency": 10000000.0,
+  "num_points": 100,
+  "adjust_component": "R4",
+  "candidate_values": [
+    150,
+    220,
+    330
+  ]
+}

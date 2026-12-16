@@ -19,6 +19,7 @@ from collections.abc import Callable, Mapping
 from typing import Any, Final, TextIO
 
 from .job_engine import _pid_alive
+from .native_diagnostics import describe, diagnostic, error_diagnostic
 from .multisim_client import Ms14Codec, MultisimClient, runtime_diagnostics
 from .worker_protocol import MAX_REQUEST_BYTES, PROTOCOL_VERSION
 
@@ -128,14 +129,24 @@ def _emit(stream: TextIO, lock: threading.Lock, payload: object) -> None:
 
 
 def _error_payload(request_id: str, exc: BaseException) -> dict[str, Any]:
+    info = error_diagnostic(exc)
+    if info and info["reason"] == "unbound":
+        # A client may skip connect or discard its failure. Recheck only
+        # passive facts in this worker; never reuse another request's error.
+        runtime = runtime_diagnostics()
+        if not runtime["windows"] or runtime["python_bits"] != 32:
+            info = diagnostic("worker", "wrong_architecture")
+        elif not runtime["pywin32_available"]:
+            info = diagnostic("worker", "missing_pywin32")
     return {
         "protocol_version": PROTOCOL_VERSION,
         "id": request_id,
         "ok": False,
         "error": {
             "type": type(exc).__name__,
-            "message": str(exc),
-            "traceback": traceback.format_exc(limit=12)[-8000:],
+            "message": describe(info) if info else str(exc),
+            "diagnostic": info,
+            "traceback": "" if info else traceback.format_exc(limit=12)[-8000:],
         },
     }
 
@@ -213,6 +224,9 @@ def run_worker(parent_pid: int = 0) -> int:
     ).start()
 
     diagnostics = runtime_diagnostics()
+    if os.name == "nt":
+        from .native_desktop import desktop_name
+        diagnostics["private_desktop"] = desktop_name().startswith("EDA_MCP_")
     _emit(
         protocol_output,
         emit_lock,

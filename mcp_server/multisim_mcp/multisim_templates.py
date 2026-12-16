@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import html
 import os
 import re
@@ -80,6 +81,23 @@ def _normalize_inline_model_cards(root: ET.Element) -> None:
             template.set("String", pattern.sub(r"\n\1", text))
 
 
+def restore_timer_cards(root: ET.Element) -> None:
+    """Repair only the identified legacy LM555 XML attribute with lost newlines."""
+    for node in root.iter():
+        value = node.get("Value", "")
+        body = value.removeprefix("&ASC").strip()
+        if "\n" in body or not body.lower().startswith(".subckt lm555 "):
+            continue
+        if hashlib.sha256(body.encode()).hexdigest() != (
+            "709010541bb0083e0d217be558aa8e86524c36a1b194317932963e26bf529352"
+        ):
+            raise ValueError("LM555 模型缺少换行，无法可靠恢复未知版本。")
+        # The hash fixes the grammar. Never split identifiers inside expressions.
+        starts = r"rn\d|Ecomp\d|EskipDC2?|\*\*|\.(?:model|ends)|\+|a(?:adc\d|nand\d|dac\d+|inv\d|dlatch|pu1|pd1|slew)|rad\d|rdisb|r\d+|b1|qdis(?= 7 )"
+        body = re.sub(rf" +(?=(?:{starts})(?: |$|\*|These))", "\n", body, flags=re.I)
+        node.set("Value", "&ASC" + body)
+
+
 def load_template(name: str) -> ET.Element:
     search_paths = template_search_paths()
     for root in search_paths:
@@ -88,6 +106,8 @@ def load_template(name: str) -> ET.Element:
             parsed = parse_native_xml(path).getroot()
             if name.startswith(("sym_", "swb_", "mnmos", "sw_")):
                 _validate_template(name, parsed)
+            if name == "timer8_element.xml":
+                restore_timer_cards(parsed)
             _normalize_inline_model_cards(parsed)
             return parsed
     searched = ", ".join(str(path / name) for path in search_paths)
@@ -147,6 +167,13 @@ def render_carrier_instance(
     for name in re.findall(r"%t([~A-Za-z0-9_][A-Za-z0-9_]*)", raw):
         if name not in distinct_names:
             distinct_names.append(name)
+    # Section A of 7474N has six digital terminals and implicit supply pins.
+    # Do not silently discard a custom power domain or a swapped supply.
+    if (kind == "DFF8" and len(nodes) == 8
+            and distinct_names == ["1D", "~1PR", "~1CLR", "1CLK", "1Q", "~1Q"]
+            and nodes[6].upper() in {"GND", "0"} and nodes[7].upper() == "VCC"
+            and any(n.get("Value") == "&ASC7474N" for n in element_item.iter("Item"))):
+        nodes = nodes[:6]
     if len(distinct_names) != len(nodes):
         raise ValueError(
             f"{kind} template declares {len(distinct_names)} terminals "
@@ -176,6 +203,12 @@ def render_carrier_instance(
         # one string, with the subckt name parametrized by %p).
         return out, None
 
-    model_name, body = _model_body(kind, load(kind.lower() + "_model.xml"))
+    try:
+        model = load(kind.lower() + "_model.xml")
+    except FileNotFoundError:
+        if kind != "TIMER8":
+            raise
+        model = element_item  # LM555CN may carry its macro in CiaCollString.
+    model_name, body = _model_body(kind, model)
     out = out.replace("%m", model_name)
     return out, (model_name, body)

@@ -1,0 +1,10 @@
+{
+  "active_filter": {
+    "order": 6,
+    "family": "chebyshev1",
+    "cutoff_hz": 1000,
+    "ripple_db": 0.1,
+    "max_ripple_db": 0.4
+  },
+  "output_names": []
+}

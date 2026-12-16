@@ -1,0 +1,9 @@
+{
+  "output_names": [],
+  "active_filter": {
+    "order": 6,
+    "family": "butterworth",
+    "gain": 2,
+    "cutoff_hz": 1000
+  }
+}

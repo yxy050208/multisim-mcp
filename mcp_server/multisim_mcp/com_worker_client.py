@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import atexit
 import json
+import math
 import os
 import queue
 import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -20,6 +22,7 @@ from typing import Any, Final
 from packaging.version import InvalidVersion, Version
 
 from . import __version__
+from .native_diagnostics import checked_diagnostic, describe, native_stage
 from .worker_protocol import PROTOCOL_VERSION
 
 
@@ -58,9 +61,9 @@ def _bootstrap_command(prefix: list[str]) -> list[str]:
     package_root = Path(__file__).resolve().parents[1]
     roots = [] if package_root.name.lower() == "site-packages" else [str(package_root)]
     bootstrap = (
-        "import runpy,sys;"
+        "import sys;"
         f"sys.path[:0]={roots!r};"
-        "runpy.run_module('multisim_mcp.com_worker',run_name='__main__')"
+        "from multisim_mcp.native_desktop import launch;sys.exit(launch())"
     )
     return [*prefix, "-c", bootstrap, "--parent-pid", str(os.getpid())]
 
@@ -73,7 +76,7 @@ def _timeout_default() -> float:
         value = float(raw)
     except ValueError as exc:
         raise WorkerUnavailableError(f"{WORKER_TIMEOUT_ENV} must be numeric") from exc
-    if value <= 0 or value > 3600:
+    if not math.isfinite(value) or value <= 0 or value > 3600:
         raise WorkerUnavailableError(
             f"{WORKER_TIMEOUT_ENV} must be greater than 0 and no more than 3600"
         )
@@ -92,7 +95,11 @@ def _remote_exception(error: object) -> BaseException:
         "TimeoutError": TimeoutError,
         "ValueError": ValueError,
     }
-    return classes.get(kind, RuntimeError)(message)
+    info = checked_diagnostic(details.get("diagnostic"))
+    exc = classes.get(kind, RuntimeError)(describe(info) if info else message)
+    if info:
+        setattr(exc, "native_diagnostic", info)
+    return exc
 
 
 class MultisimWorkerProcess:
@@ -112,8 +119,8 @@ class MultisimWorkerProcess:
         self._process: subprocess.Popen[str] | None = None
         self._messages: queue.Queue[dict[str, Any]] = queue.Queue()
         self._ready: dict[str, Any] | None = None
+        self._scratch: tempfile.TemporaryDirectory | None = None
         self._stderr_tail: list[str] = []
-        atexit.register(self.close)
 
     def _command(self) -> list[str]:
         return self._worker_command or _bootstrap_command(_python_prefix())
@@ -164,9 +171,13 @@ class MultisimWorkerProcess:
         # non-ASCII path arrives mangled and codec calls fail with ENOENT.
         worker_env = dict(os.environ)
         worker_env.setdefault("PYTHONUTF8", "1")
+        command = self._command()
+        self._scratch = tempfile.TemporaryDirectory(prefix="ms-worker-", ignore_cleanup_errors=True)
+        for key in ("TMP", "TEMP", "TMPDIR"):
+            worker_env[key] = self._scratch.name
         try:
             process = subprocess.Popen(
-                self._command(),
+                command,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -178,9 +189,13 @@ class MultisimWorkerProcess:
                 env=worker_env,
             )
         except OSError as exc:
+            self._clear_locked()
             raise WorkerUnavailableError(
                 f"Could not start the Multisim worker: {exc}"
             ) from exc
+        # Only live processes need an exit hook. Completed experiment workers
+        # must not accumulate in a long-lived MCP server.
+        atexit.register(self.close)
         self._process = process
         self._messages = messages
         threading.Thread(
@@ -247,6 +262,9 @@ class MultisimWorkerProcess:
         heartbeat: Callable[[], None] | None = None,
         **kwargs: object,
     ) -> Any:
+        budget = _timeout_default() if rpc_timeout is None else rpc_timeout
+        if not math.isfinite(budget) or budget <= 0:
+            raise ValueError("Invalid RPC timeout")
         request_id = f"rpc-{uuid.uuid4().hex}"
         with self._call_lock:
             self._start_locked()
@@ -267,16 +285,15 @@ class MultisimWorkerProcess:
             except (BrokenPipeError, OSError) as exc:
                 self._clear_locked()
                 raise WorkerUnavailableError("Multisim worker pipe closed") from exc
-            deadline = time.monotonic() + (rpc_timeout or _timeout_default())
+            deadline = time.monotonic() + budget
             cancel_sent = False
             while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     self._send_cancel_locked(request_id)
                     self._terminate_locked()
-                    raise TimeoutError(
-                        f"Multisim worker call {target}.{method} timed out"
-                    )
+                    with native_stage("worker", "worker_timeout"):
+                        raise TimeoutError(f"Multisim worker call {target}.{method} timed out")
                 try:
                     response = self._messages.get(timeout=min(0.25, remaining))
                 except queue.Empty:
@@ -343,6 +360,7 @@ class MultisimWorkerProcess:
     def _clear_locked(self) -> None:
         process = self._process
         if process is not None:
+            atexit.unregister(self.close)
             for stream in (process.stdin, process.stdout, process.stderr):
                 if stream is not None:
                     try:
@@ -352,6 +370,9 @@ class MultisimWorkerProcess:
         self._process = None
         self._ready = None
         self._messages = queue.Queue()
+        if self._scratch is not None:
+            self._scratch.cleanup()
+            self._scratch = None
 
     def close(self) -> None:
         with self._call_lock:
@@ -392,7 +413,29 @@ class WorkerMultisimClient:
             raise AttributeError(name)
 
         def invoke(*args: object, **kwargs: object) -> Any:
-            return self._worker.call("client", name, *args, **kwargs)
+            try:
+                if name == "run_transient":
+                    # Leave time for worker teardown before DSH's 120 s deadline.
+                    seconds = float(args[5] if len(args) > 5 else kwargs.get("timeout", 30.0))
+                    limit = min(_timeout_default(), max(5.0, seconds + 8.0))
+                    if os.environ.get("MULTISIM_MCP_TOOL_PROFILE", "").strip().lower() == "experiment":
+                        limit = min(limit, 92.0)
+                    requested = kwargs.pop("rpc_timeout", None)
+                    if requested is not None:
+                        limit = min(float(requested), limit)
+                    result = self._worker.call("client", name, *args, rpc_timeout=limit, **kwargs)
+                else:
+                    result = self._worker.call("client", name, *args, **kwargs)
+            except (WorkerUnavailableError, TimeoutError):
+                with native_stage("worker", "worker_unavailable"):
+                    raise
+            if name == "connect":
+                connected = result.get("connected") if isinstance(result, dict) else None
+                if connected is not True:
+                    reason = "connection_failed" if connected is False else "unconfirmed"
+                    with native_stage("Connect", reason):
+                        raise RuntimeError("Worker did not confirm a Multisim connection")
+            return result
 
         return invoke
 

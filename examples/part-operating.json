@@ -1,0 +1,64 @@
+{
+  "as_of": "2026-12-15",
+  "boards": 10,
+  "example_prices": true,
+  "detail": true,
+  "items": [
+    {
+      "ref": "U2",
+      "mpn": "TLV73333PDBVR",
+      "alternates": [
+        "TLV75533PDBVR"
+      ],
+      "limits": {
+        "vout_v": {
+          "min": 3.3,
+          "max": 3.3
+        }
+      },
+      "operating": {
+        "vin_low_v": 4.75,
+        "vin_high_v": 5.25,
+        "load_ma": 350,
+        "tj_c": 70,
+        "max_load_loss_mw": 700
+      }
+    },
+    {
+      "ref": "Q1",
+      "mpn": "2N7002,215",
+      "limits": {
+        "vds_abs_max_v": {
+          "min": 48
+        }
+      },
+      "operating": {
+        "vds_peak_v": 24,
+        "vgs_on_v": 10,
+        "id_ma": 80,
+        "tsp_c": 25,
+        "tj_c": 50
+      }
+    },
+    {
+      "ref": "U3",
+      "mpn": "ADS1115IDGSR",
+      "alternates": [
+        "ADS1015IDGSR"
+      ],
+      "limits": {
+        "bits": {
+          "min": 12
+        }
+      },
+      "operating": {
+        "vdd_v": 5,
+        "fsr_v": 6.144,
+        "signal_min_v": 0.1,
+        "signal_max_v": 4.4,
+        "channels": 2,
+        "sps_per_channel": 800
+      }
+    }
+  ]
+}

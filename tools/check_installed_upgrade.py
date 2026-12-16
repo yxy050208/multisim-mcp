@@ -27,7 +27,7 @@ def check_same_entry(original: dict, regenerated: dict) -> None:
 
 
 async def check_entry(spec: dict, platform: str | None, expected_version: str, *,
-                      published: bool = False, worker: bool = False) -> list[dict]:
+                      worker: bool = False) -> list[dict]:
     env = dict(spec.get("env", {}))
     assert env.get("MULTISIM_MCP_PLATFORM") == platform
     assert Path(spec["command"]).samefile(sys.executable)
@@ -37,7 +37,6 @@ async def check_entry(spec: dict, platform: str | None, expected_version: str, *
     params = StdioServerParameters(**{**spec, "env": env})
     expected_tools = ALL_TOOL_NAMES
     if platform == "lceda-pro":
-        # The published 1.3.1 wheel predates per-platform connections.
         from multisim_mcp.platform_profiles import PLATFORM_PROFILES
         expected_tools = PLATFORM_PROFILES[platform].tools
 
@@ -57,14 +56,12 @@ async def check_entry(spec: dict, platform: str | None, expected_version: str, *
                 assert set(names) == {"runtime_status", "compare_board_revisions"}
             else:
                 assert status["api_contract"]["server_version"] == expected_version
-                if not published:
-                    assert status["worker_version_check"]["frontend_version"] == expected_version
+                assert status["worker_version_check"]["frontend_version"] == expected_version
                 if worker:
                     assert status["worker_isolated"] and status["worker_pid"] > 0
                     assert status["frontend_python_bits"] == status["python_bits"] == 32
                     assert status["pywin32_available"] and status["multisim_mcp"] == expected_version
-                    if not published:
-                        assert status["worker_version_check"]["status"] == "match"
+                    assert status["worker_version_check"]["status"] == "match"
                     record["worker_bits"] = status["python_bits"]
                     record["worker_version"] = status["multisim_mcp"]
             reports.append(record)
@@ -79,7 +76,6 @@ async def main() -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--source-installer", action="store_true")
     mode.add_argument("--lceda-installer", action="store_true")
-    mode.add_argument("--published", action="store_true")
     parser.add_argument("--worker", action="store_true")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
@@ -100,13 +96,14 @@ async def main() -> None:
         original = json.loads((root / "published.json").read_bytes())
         check_same_entry(original, json.loads((root / "existing-client.json").read_bytes()))
         entries = {None: original}
-        if not args.published:
-            for platform, filename in (("all", "eda.json"), ("lceda-pro", "eda-lceda-pro.json")):
-                entries[platform] = json.loads((root / filename).read_bytes())
+        for platform, filename in (("all", "eda.json"), ("lceda-pro", "eda-lceda-pro.json")):
+            saved = json.loads((root / filename).read_bytes())
+            check_same_entry(saved, json.loads((root / ("current-" + filename)).read_bytes()))
+            entries[platform] = saved
     reports = {}
     for platform, spec in entries.items():
         reports[platform or "original"] = await check_entry(spec, platform, args.expected_version,
-                                                            published=args.published, worker=args.worker)
+                                                            worker=args.worker)
     if args.report:
         args.report.write_text(json.dumps(reports, indent=2) + "\n", encoding="utf-8")
 

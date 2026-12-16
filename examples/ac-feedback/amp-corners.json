@@ -1,0 +1,64 @@
+{
+  "project_path": "D:/EDA/amp.ms14",
+  "output_dir": "D:/EDA/results/amp-01",
+  "output_names": [
+    "V(OutProbe)",
+    "V(OutProbe1)"
+  ],
+  "start_frequency": 10,
+  "stop_frequency": 1000000.0,
+  "num_points": 160,
+  "acceptance": {
+    "response": "lowpass",
+    "reference_hz": 10,
+    "bandwidth_hz": 380000,
+    "tolerance_pct": 5,
+    "points": [
+      {
+        "hz": 100,
+        "gain": 3,
+        "tolerance_pct": 2,
+        "phase_deg": 0,
+        "phase_tolerance_deg": 3
+      },
+      {
+        "hz": 1000,
+        "gain": 3,
+        "tolerance_pct": 2,
+        "phase_deg": 0,
+        "phase_tolerance_deg": 3
+      },
+      {
+        "hz": 10000,
+        "gain": 3,
+        "tolerance_pct": 2,
+        "phase_deg": 0,
+        "phase_tolerance_deg": 3
+      }
+    ]
+  },
+  "corners": {
+    "tolerances_pct": {
+      "R1": 1,
+      "R2": 1
+    },
+    "supplies": {
+      "VCC": {
+        "probe": "V(OutProbe2)",
+        "values_v": [
+          12
+        ]
+      },
+      "VSS": {
+        "probe": "V(OutProbe3)",
+        "values_v": [
+          -12
+        ]
+      }
+    }
+  },
+  "adjust_component": "R1",
+  "candidate_values": [
+    20000
+  ]
+}

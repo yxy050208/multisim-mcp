@@ -31,3 +31,22 @@ This checkout develops the public MIT-licensed Multisim MCP core.
 
 See [the public scope policy](docs/OPEN_SOURCE_SCOPE.md) and
 [publishing guide](docs/PUBLISHING.md).
+
+## Desktop isolation and context budget
+
+- User-facing operations must never capture the mouse or keyboard, activate a
+  window, scrape the desktop, drive dialogs or silently switch to UI automation.
+  Use headless APIs, licensed local data and isolated workers. Fail closed if
+  ownership of a session or an existing simulation cannot be established.
+- Bind the requested design explicitly. Never interrupt another simulation,
+  close another user's project, kill unrelated processes or replay a stateful
+  call after an ambiguous timeout. Isolate scratch files and release owned
+  resources. Test concurrent clients, timeouts and safe restoration.
+- Launch Multisim through the supervised worker on its own non-input Windows
+  desktop. Verify the actual process desktop before COM activation. A hidden
+  console or moving a thread does not isolate a COM server's startup window.
+  Validate foreground behavior without recording titles or screen contents.
+- Minimize model context. Prefer one bounded task call with automatic local
+  checks and a compact verdict. Keep XML, waveforms and logs local unless
+  requested. Measure response sizes and call counts separately from actual
+  tokenizer counts. Preserve explicit access to raw engineering data.

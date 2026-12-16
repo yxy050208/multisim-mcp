@@ -7,15 +7,23 @@
 
 多平台电路设计、仿真与改版复核。可以用 Multisim 生成可编辑电路，用 KiCad 验证板卡，或从嘉立创 EDA 专业版的原生报告追查 ERC 告警。公开安装包和原有命令继续使用 `multisim-mcp`。[平台与能力](docs/EDA_INSTALL.md)
 
+本地开发版支持[按 BOM 核对替代料、引脚与采购预算](docs/PART_SOURCING.md)，可直接运行[五类器件示例](examples/sourcing-v1.json)。 [用 TI 模型验证双运放换料和反馈电阻](docs/DUAL_OPAMP_VERIFICATION.md)。 [联合复核电源阶跃、开关能量与 ADC 采样](docs/RAIL_SAR.md)。 [自动校准 ADC 增益与偏置，联合选择 RC 和时钟](docs/SAR_CALIBRATION.md)。
+
+[复核上电浪涌、供电裕量和热负荷](docs/POWER_RELIABILITY.md)。
+
+[多工况换料与温度预算](docs/TI_MULTI_CONDITION.md) · [稳压器、MOSFET 与 ADC 工况初筛](docs/PART_SOURCING.md#低压器件工况初筛)
+
+[Qwen Code、Claude Code、Grok、WorkBuddy、混元与 CC Switch 接入指南](docs/MULTI_CLIENT_INSTALL.md)
+
 ## 按 EDA 平台安装
 
-从仓库根目录运行 `python install.py` 安装通用 MCP 接入。只用一个平台时，可以运行 `python install.py lceda-pro` 接入嘉立创专业版，或选择 `kicad`、`multisim`、`ngspice`、`gnucap`、`ltspice`。用 `python install.py kicad ngspice --client codex` 可以一次生成两条独立连接。安装器复用本机已有的 EDA 软件，并打印客户端配置片段的位置。[安装与首次验证](docs/EDA_INSTALL.md)
+从仓库根目录运行 `python install.py` 安装通用 MCP 接入。只用一个平台时，可以运行 `python install.py lceda-pro` 接入嘉立创专业版，或选择 `kicad`、`multisim`、`ngspice`、`gnucap`、`ltspice`。用 `python install.py kicad ngspice --client codex` 可以一次生成两条独立连接。安装器复用本机已有的 EDA 软件，并打印客户端配置片段的位置。[平台安装](docs/EDA_INSTALL.md) · [首次使用：Multisim 的 1 kHz RC 波形与嘉立创的真实焊盘改版](examples/first-use/README.md)
 
 ## 开源发布状态
 
-EDA-mcp 1.3.2 增加嘉立创专业版改版复核、四层板内层连通路径和旧版 Multisim worker 诊断。已有用户可以沿用原配置。[中英文发布说明](docs/RELEASE_NOTES_v1.3.2.md)
+EDA-mcp 1.3.3 增加 Multisim 会话隔离、工程绑定、失败诊断和工程副本验收。原有客户端配置可以沿用。升级前端和 32 位 worker 后，请在新目录重新生成本地模板，保留原目录供回退。C11 仅供实验。[中英文发布说明](docs/RELEASE_NOTES_v1.3.3.md)
 
-安装 Python 核心用 `python -m pip install --upgrade "multisim-mcp==1.3.2"`。GitHub Release 提供 wheel、源码包、DSH 插件和 SHA-256 清单。[GitHub Release](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.2) · [PyPI](https://pypi.org/project/multisim-mcp/1.3.2/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.2)
+安装 Python 核心用 `python -m pip install --upgrade "multisim-mcp==1.3.3"`。GitHub Release 提供 wheel、源码包、DSH 插件和 SHA-256 清单。[GitHub Release](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.3) · [PyPI](https://pypi.org/project/multisim-mcp/1.3.3/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.3)
 
 主干已验证 Multisim 14.3 的原生保存重开、分层电路的 ngspice 仿真，以及 KiCad 9.0.9 和 10.0.8 的可编辑原理图。两款移位寄存器另有整板 DRC 与时序样例。其他 Multisim 版本按操作分别记录支持范围。[文档导航](docs/README.md) · [兼容矩阵](docs/EDA_COMPATIBILITY.md) · [整板样例](examples/kicad/shift-register-board/README.md) · [开发路线图](docs/ROADMAP_TO_2.0.md)
 
@@ -175,7 +183,7 @@ Qwen、ChatGPT、DeepSeek 或其他支持 MCP 的 Agent 配置后重启客户端
 最简单的兼容部署仍是直接安装到 32 位 Python：
 
 ```powershell
-C:\path\to\python32\python.exe -m pip install "multisim-mcp==1.3.2"
+C:\path\to\python32\python.exe -m pip install "multisim-mcp==1.3.3"
 C:\path\to\python32\Scripts\multisim-mcp.exe
 ```
 
@@ -210,14 +218,42 @@ cd mcp_server
 模板包生成器会连接已授权的 Multisim，并新建一个临时空白电路以取得与当前安装版本
 一致的工程骨架；执行前请保存正在编辑的工作。alpha 版本生成的 schema 1 包需要重建。
 
-使用以下命令诊断安装并生成客户端配置。默认情况下它们不会启动
+**能生成电路文件，但无法导图或仿真？** 可以直接告诉 AI「检查这次 Multisim 调用失败在哪一步，保留当前工程，不操作桌面」。
+客户端可以从工具错误和 `runtime_status` 读取诊断，无需你运行命令。生成文件、连接宿主、导出图片和取得波形分别验证。
+`get_circuit_image` 导出原理图，`snapshot_open_circuit` 导出网表快照。若当前客户端未提供 `run_transient`，
+应明确告知无法直接运行当前电路的瞬态仿真。需要反馈时，只分享核对过的 `support_summary` 和错误阶段，完整状态可能包含本机路径。
+
+开发版可按[抽样良率、成本和静态功耗选运放](docs/MULTI_CLIENT_INSTALL.md#运放选型与抽样良率)。在 `run_ac_sweep` 中对比 LM324AJ 与 LF356BN。先用同一批阻容偏差筛选，再用 Multisim 抽查并复核入选设计。见[成本优先](examples/ac-feedback/selection-cost4.json)和[噪声优先](examples/ac-feedback/selection-noise4.json)。示例的价格、电流、噪声密度都是假设值。
+
+开发版新增[多工况鲁棒性验收](docs/MULTI_CLIENT_INSTALL.md#多级低通鲁棒性验收)。在原有 `active_filter` 内加入 `"robustness": {}`，即可对照标称设计和联合选件方案，复核阻容偏差、被动元件温漂、双向阶跃、过载、带限扰动与估算噪声。见[六阶示例](examples/ac-feedback/robust-butterworth6.json)。
+
+开发版支持[四阶和六阶有源低通](docs/MULTI_CLIENT_INSTALL.md#多级有源低通设计)。给出整机截止频率、增益和响应类型，即可预览逐级增益、截止频率、Q 和阻容值。用同一个 `run_ac_sweep` 调用还可生成工程、比较级间负载、测各级环路裕度。见[六阶巴特沃斯示例](examples/ac-feedback/cascade-butterworth6.json)。
+
+开发版可从截止频率、带符号的增益和 Q 值[设计二阶有源低通](docs/MULTI_CLIENT_INSTALL.md#二阶有源低通设计)。支持 Sallen-Key 和 MFB，离线预览 E24/E12 选件，或在 Multisim 中生成、重开并核对元件容差端点。见[反相低通示例](examples/ac-feedback/lowpass-mfb.json)。
+
+开发版可在单运放同相电路副本上做[环路裕度和振铃复核](docs/MULTI_CLIENT_INSTALL.md#环路裕度和振铃复核)。一次 `run_ac_sweep` 调用比较多种容性负载，结合双向阶跃和增益误差筛选输出隔离电阻。也支持[反馈电容与 RC 补偿](docs/MULTI_CLIENT_INSTALL.md#反馈电容与-rc-补偿)，可同时限制最慢边沿。保存后重新打开验证，原工程保持不变。见[隔离电阻示例](examples/ac-feedback/loop.json)和[反馈上臂示例](examples/ac-feedback/feedback-lead.json)。
+
+开发版支持[大信号和负载验证](docs/MULTI_CLIENT_INSTALL.md#大信号和负载验证)。用一次 `run_transient` 调用在双电源放大器副本上测量输入幅度范围、平顶迹象、负载电流和双向阶跃响应。完整四通道波形保留在本地。
+
+开发版支持[元件容差、温漂和供电工况复验](docs/MULTI_CLIENT_INSTALL.md#元件容差温漂和供电工况复验)。`run_ac_sweep` 的可选参数 `corners` 会区分标称通过与整组通过，并报告已测工况中的最差项。温漂仅模拟指定无源元件的参数变化。
+
+[多频点验收与反馈诊断](docs/MULTI_CLIENT_INSTALL.md#多频点验收与反馈诊断)可在一次 `run_ac_sweep` 调用中核对增益、相位、截止频率和带宽。系统读取原生引脚连接，识别简单运放反馈支路，试改单个无源元件，并在新进程中重开副本复核整条频响。
+
+当前开发版还支持[交流增益验收与改版](docs/MULTI_CLIENT_INSTALL.md#交流增益验收与改版)。
+提供输入、输出电压探针、目标频率、增益和误差后，`run_ac_single_frequency` 可在工程副本上试改一个 R、L 或 C，保存并重开复验。原工程保持不变。
+
+当前开发版支持[一次调用完成工程复核](docs/MULTI_CLIENT_INSTALL.md#一次调用复核-multisim-工程)。给 `run_transient` 传入
+`project_path` 或 `netlist` 与 `probe_net`，并指定一个新的 `output_dir`。任务在隔离会话中导出原理图、
+采集完整瞬态波形并返回摘要。省略这些新增参数时仍使用原来绑定的工程。
+
+维护者可使用以下命令诊断安装并生成客户端配置。默认情况下它们不会启动
 Multisim，也不会修改现有客户端配置：
 
 ```powershell
 # 人类可读诊断；完整工作流未就绪时给出逐项修复建议
 C:\path\to\python32\Scripts\multisim-mcp.exe doctor --lang zh
 
-# 可选：显式启动/连接 Multisim，验证许可证和 COM 激活
+# 可选：显式启动或连接 Multisim，验证 COM 连接。此检查不判定许可证权益
 C:\path\to\python32\Scripts\multisim-mcp.exe doctor --lang zh --connect
 
 # 便于 Agent/脚本解析的稳定 JSON；--strict 可用于 CI
@@ -286,9 +322,9 @@ OpenAI-compatible 服务；默认只预览，`--apply` 才原子写入，`--prob
 仓库维护者可用 `python tools/check_deepseek_harness_compat.py --json` 验证固定的
 Harness 本地契约；版本与上游检查细节见适配说明。
 DSH 插件沿用 npm 包名 `multisim-mcp-dsh-plugin`。固定版本安装命令是
-`dsh plugin --profile web add multisim-mcp-dsh-plugin@1.3.2`。也可下载同版
-`.tgz`，核对 SHA-256，再运行 `dsh plugin --profile web add ./multisim-mcp-dsh-plugin-1.3.2.tgz`。
-安装后重启 web profile。[插件下载](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.2) · [发布手册](docs/DEEPSEEK_HARNESS_NPM_RELEASE.md)
+`dsh plugin --profile web add multisim-mcp-dsh-plugin@1.3.3`。也可下载同版
+`.tgz`，核对 SHA-256，再运行 `dsh plugin --profile web add ./multisim-mcp-dsh-plugin-1.3.3.tgz`。
+安装后重启 web profile。[插件下载](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.3) · [发布手册](docs/DEEPSEEK_HARNESS_NPM_RELEASE.md)
 
 手工 MCP 客户端配置：
 

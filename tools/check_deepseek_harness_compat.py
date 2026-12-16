@@ -200,6 +200,8 @@ def check_local_contract(repo_root: Path, manifest: dict[str, Any]) -> list[dict
     try:
         from multisim_mcp.harness_skills import bundled_harness_skill_manifest
         from multisim_mcp.tool_profiles import PROFILE_TOOL_NAMES
+        from multisim_mcp.client_profiles import _HARNESS_SERVER_NAME_RE
+        from multisim_mcp.connections import render_client_config
     except Exception as exc:  # pragma: no cover - defensive environment boundary
         return [_finding("error", "local-import", f"cannot import local package: {exc}")]
     finally:
@@ -366,22 +368,25 @@ def check_local_contract(repo_root: Path, manifest: dict[str, Any]) -> list[dict
                 _finding("error", "bundle-license", "Harness bundle is missing LICENSE")
             )
 
-    source = (package_root / "multisim_mcp" / "cli.py").read_text(encoding="utf-8")
+    # Validate the actual public output, independent of where each layer lives.
+    try:
+        patch = render_client_config("deepseek-harness", "eda-test", tool_profile="full")
+    except ValueError as exc:
+        return findings + [_finding("error", "cordis-config", str(exc))]
     expected_package = manifest["upstream"].get("mcp_client_package")
     required_fragments = (
         f'name: "{expected_package}"',
         f'transport: "{contract.get("transport")}"',
-        "serverName:",
-        "TOOL_PROFILE_ENV",
+        'serverName: "eda-test"',
+        'MULTISIM_MCP_TOOL_PROFILE: "full"',
     )
     for fragment in required_fragments:
-        if fragment not in source:
+        if fragment not in patch:
             findings.append(
                 _finding("error", "cordis-config", f"missing fragment: {fragment}")
             )
 
-    pattern = contract.get("server_name_pattern")
-    if pattern not in source:
+    if contract.get("server_name_pattern") != _HARNESS_SERVER_NAME_RE.pattern:
         findings.append(
             _finding(
                 "error",

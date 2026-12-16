@@ -18,7 +18,7 @@
 python install.py kicad ngspice --client codex
 ```
 
-安装命令打印配置文件的路径。默认生成 Claude Desktop 的 `mcpServers` JSON，目录为 `.multisim-mcp/connections/claude-desktop/`。将所选文件里的条目加入客户端现有配置，重启客户端即可使用。`--client` 也支持 `codex`、`deepseek-harness` 和 `generic`。通用连接名为 `eda`，各平台分别使用 `eda-kicad` 等名字。重复安装可以复用相同的配置。用 `--output-dir` 指定其他目录，或用 `--force` 更新安装器生成的片段。
+安装命令打印配置文件的路径。默认生成 Claude Desktop 的 `mcpServers` JSON，目录为 `.multisim-mcp/connections/claude-desktop/`。将所选文件里的条目加入客户端现有配置，重启客户端即可使用。`--client` 也支持 `codex`、`deepseek-harness`、`generic` 以及 [Qwen Code、Claude Code、Grok、WorkBuddy、混元与 CC Switch](MULTI_CLIENT_INSTALL.md)。通用连接名为 `eda`，各平台分别使用 `eda-kicad` 等名字。重复安装可以复用相同的配置。用 `--output-dir` 指定其他目录，或用 `--force` 更新安装器生成的片段。
 
 ## 复用本机软件
 
@@ -30,9 +30,9 @@ python install.py kicad ngspice --client codex
 
 安装前设置的上述后端路径会写入对应的客户端片段，供从桌面启动的客户端使用。在客户端调用 `runtime_status` 可以查看连接选择的平台和 `native_runtime.available`。原生电路验证使用同一份分层电阻链。[各平台的验收命令](EDA_LADDER_CONFORMANCE.md)
 
-已有的 `multisim-mcp` 启动命令和 MCP 注册标识继续可用。仓库源码安装也支持直接启动，例如 `multisim-mcp serve --platform kicad`。高级设计、跨平台比较和完整的实验提示使用通用连接。PyPI 上已发布的 1.3.1 使用其原有安装方式，本文的平台命令随当前源码提供。
+PyPI 稳定版可用 `python -m pip install "multisim-mcp==1.3.3"` 安装。运行 `multisim-mcp serve --platform lceda-pro` 或将平台名换为 `multisim` 即可复用已有宿主。从源码运行上表的平台安装器可额外生成客户端配置片段。两个首次使用实例分别给出 Multisim 波形和嘉立创焊盘的复核方法。[复现实例](../examples/first-use/README.md)
 
-DeepSeek Harness 插件市场继续使用 `multisim-mcp-dsh-plugin` 和仓库的 `integrations/deepseek-harness` 目录。固定版本的安装命令是 `dsh plugin --profile web add "multisim-mcp-dsh-plugin@1.3.1"`。原有插件的默认工具配置为 `experiment`。[插件安装说明](../integrations/deepseek-harness/README.md)
+DSH web profile 使用 `dsh plugin --profile web add "multisim-mcp-dsh-plugin@1.3.3"`。将 `MULTISIM_MCP_PYTHON` 指向安装了同版 Python 核心的解释器，重启 profile 后调用 `mcp__multisim__runtime_status`。默认工具配置为 `experiment`。[插件安装说明](../integrations/deepseek-harness/README.md)
 
 ## 单平台改版复核
 

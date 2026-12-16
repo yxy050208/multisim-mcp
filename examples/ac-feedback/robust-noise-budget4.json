@@ -1,0 +1,11 @@
+{
+  "active_filter": {
+    "order": 4,
+    "gain": -1,
+    "cutoff_hz": 1000,
+    "robustness": {
+      "max_noise_uv": 12
+    }
+  },
+  "output_names": []
+}

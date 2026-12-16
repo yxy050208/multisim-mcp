@@ -1,0 +1,10 @@
+{
+  "kind": "rail-sar-v8",
+  "revision": "C3",
+  "regulator": "ADP121-AUJZ33R7",
+  "gate_ohm": 1500,
+  "load_ohm": 33,
+  "max_flat_mv": 10,
+  "max_ready_us": 500,
+  "max_inrush_ma": 300
+}

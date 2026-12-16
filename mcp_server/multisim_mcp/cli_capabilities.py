@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from . import __version__
 from .cli_common import _cli_error
@@ -19,6 +20,8 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
     capabilities.add_argument(
         "--target-version", help="exact Multisim version, or the backend version for a part lookup"
     )
+    capabilities.add_argument("--sourcing", default=argparse.SUPPRESS,
+                              help="screen a local BOM request JSON without starting an EDA")
     capabilities.add_argument("--part-number", default=argparse.SUPPRESS,
                               help="look up a part in the versioned component index")
     capabilities.add_argument("--backend", default=argparse.SUPPRESS,
@@ -35,7 +38,13 @@ def run(args: argparse.Namespace, json_output: bool) -> int:
     try:
         part_number = getattr(args, "part_number", None)
         backend = getattr(args, "backend", None)
-        if part_number is not None or backend is not None:
+        if getattr(args, "sourcing", None) is not None:
+            from .part_sourcing import review_bom
+
+            if any(v is not None for v in (part_number, backend, args.target_version, args.profile)):
+                raise ValueError("Use --sourcing separately from part or profile lookup")
+            result = review_bom(json.loads(Path(args.sourcing).read_text(encoding="utf-8-sig")))
+        elif part_number is not None or backend is not None:
             from .engineering_capabilities import lookup_component_mapping
 
             if not all((part_number, backend, args.target_version)):

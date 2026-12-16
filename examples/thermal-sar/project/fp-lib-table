@@ -1,0 +1,2 @@
+(fp_lib_table (version 7)
+ (lib (name "MultisimMCP")(type "KiCad")(uri "${KIPRJMOD}/circuit-footprints.pretty")(options "")(descr "Project land patterns")))

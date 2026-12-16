@@ -7,11 +7,19 @@
 
 Multi-platform circuit design, simulation and board revision review. Generate editable Multisim circuits, verify KiCad boards or locate ERC findings in original EasyEDA Pro reports. The package and CLI use the established name `multisim-mcp`. [Platform capabilities](docs/EDA_INSTALL.md)
 
+The development checkout supports [offline BOM screening](docs/PART_SOURCING.md) with a [five-family example](examples/sourcing-v1.json). [Verify dual op-amp substitutions with TI models](docs/DUAL_OPAMP_VERIFICATION.md). [Check load steps, switching energy and ADC acquisition](docs/RAIL_SAR.md). [Calibrate ADC codes and select an RC network and clock](docs/SAR_CALIBRATION.md).
+
+[Check startup inrush, supply headroom and power dissipation](docs/POWER_RELIABILITY.md).
+
+[Capacitive load, step response, noise and thermal checks](docs/TI_MULTI_CONDITION.md) · [LDO, MOSFET and ADC example](examples/part-operating.json)
+
+[Connect Qwen Code, Claude Code, Grok, WorkBuddy, Hunyuan and CC Switch](docs/MULTI_CLIENT_INSTALL.md)
+
 ## Install for your EDA platform
 
-From a source checkout, run `python install.py` for the universal connection. Use `python install.py lceda-pro` for EasyEDA Pro, or select `kicad`, `multisim`, `ngspice`, `gnucap` or `ltspice`. To set up two connections, run `python install.py kicad ngspice --client codex` and add the printed snippets to your MCP client. Each connection uses your existing EDA installation. [Platform setup](docs/EDA_INSTALL.md)
+From a source checkout, run `python install.py` for the universal connection. Use `python install.py lceda-pro` for EasyEDA Pro, or select `kicad`, `multisim`, `ngspice`, `gnucap` or `ltspice`. To set up two connections, run `python install.py kicad ngspice --client codex` and add the printed snippets to your MCP client. Each connection uses your existing EDA installation. [Platform setup](docs/EDA_INSTALL.md) · [First run with a 1 kHz Multisim circuit or an EasyEDA Pro board revision](examples/first-use/README.md)
 
-EDA-mcp **1.3.2** adds EasyEDA Pro revision review, four-layer copper-path analysis and Multisim worker version diagnostics. Existing client configurations carry forward. Install the Python core with `python -m pip install --upgrade "multisim-mcp==1.3.2"`. The GitHub release includes the DSH bundle and checksums. [Release](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.2) · [PyPI](https://pypi.org/project/multisim-mcp/1.3.2/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.2) · [Release notes](docs/RELEASE_NOTES_v1.3.2.md#english)
+EDA-mcp **1.3.3** adds Multisim session isolation, design binding, diagnostics and acceptance on project copies. After upgrading the frontend and 32-bit worker, regenerate the licensed template pack in a separate directory and keep the old pack for rollback. C11 is experimental. Existing client configurations carry forward. Install the Python core with `python -m pip install --upgrade "multisim-mcp==1.3.3"`. The GitHub release includes the DSH bundle and checksums. [Release](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.3) · [PyPI](https://pypi.org/project/multisim-mcp/1.3.3/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.3) · [Release notes](docs/RELEASE_NOTES_v1.3.3.md#english)
 
 The current source supports native Multisim 14.3 schematic round trips, hierarchical ngspice simulation, and editable schematics in KiCad 9.0.9 and 10.0.8. The SN74HC595/165 example includes a routed board, native DRC and digital timing checks. The full MCP profile exposes 128 tools. Generate and verify an editable bridge, dual-channel SAR acquisition or shift-register PCB with `multisim-mcp board design`, or review board BOM and pin-net changes across six file formats with `multisim-mcp board compare`. [Board workflows](docs/FUNCTIONAL_BOARDS.md). All five platform connections can add an instrumentation amplifier to a bridge and calculate gain, headroom and the DC error budget. [Amplified bridge](examples/sensor-bridge/README.md#三运放前置放大器) · [Documentation index](docs/README.md) · [Compatibility by operation](docs/EDA_COMPATIBILITY.md) · [Board and timing example](examples/kicad/shift-register-board/README.md) · [Development roadmap](docs/ROADMAP_TO_2.0.md)
 
@@ -149,7 +157,7 @@ See the [publishing guide](docs/PUBLISHING.md) and
 The simplest compatible deployment still installs into 32-bit Python:
 
 ```powershell
-C:\path\to\python32\python.exe -m pip install "multisim-mcp==1.3.2"
+C:\path\to\python32\python.exe -m pip install "multisim-mcp==1.3.3"
 C:\path\to\python32\Scripts\multisim-mcp.exe
 ```
 
@@ -178,7 +186,83 @@ npm install --global electronics-workbench-decoder@0.2.0
 .\run_server.ps1
 ```
 
-Use the following commands for installation diagnostics and client configuration.
+**If drawing works but export or simulation fails**, ask your AI client to check the failed
+Multisim call and `runtime_status` while preserving the current circuit. No terminal is
+required. `get_circuit_image` exports a schematic. `snapshot_open_circuit` exports a netlist.
+If `run_transient` is unavailable in the current profile, the client should report the limitation
+before starting a different experiment. Share only a reviewed `support_summary` and failure
+stage. Full diagnostics can contain local paths.
+
+Use [`active_filter.selection`](examples/ac-feedback/selection-cost4.json) to screen
+LM324AJ and LF356BN with paired passive Monte Carlo draws, a Wilson lower
+bound and per-package cost and idle-current budgets. The [noise-first example](examples/ac-feedback/selection-noise4.json)
+uses illustrative input assumptions. Native mode spot-checks eligible choices
+and fully qualifies the winner. The licensed LF356BN sample uses an LF256 macro.
+The simulated pass fraction does not predict factory yield without measured distributions.
+
+Set [`active_filter.robustness`](examples/ac-feedback/robust-butterworth6.json) to
+compare nominal and robust parts under passive tolerances, R/C temperature
+coefficients and load changes. Native checks include stage headroom, bipolar
+steps, injected multitone response and loop margins. The white-noise budget
+uses an analytical model. No global device temperature sweep is implied.
+
+For fourth- and sixth-order active low-pass filters, pass a [cascade request](examples/ac-feedback/cascade-butterworth6.json)
+to `run_ac_sweep`. Specify the overall half-power cutoff, signed gain and family
+(`butterworth`, `bessel`, `chebyshev1` or equal-Q `matched`). Preview stage gains,
+cutoffs, Q and parts offline. With the full profile, set `output_dir` to a new
+directory for native before/after sweeps, interstage loading and per-stage loop
+margin estimates. Only passing designs produce `cascade.ms14`. For Chebyshev I,
+`ripple_db` sets the prototype and `max_ripple_db` gates sampled passband ripple.
+This mode tests nominal parts with resistive loads. It does not sweep tolerances.
+
+The development build can design a second-order low-pass from a half-power cutoff,
+signed gain and Q. Call `run_ac_sweep` with `output_names=[]` and an `active_filter`
+request for [Sallen-Key](examples/ac-feedback/lowpass-sallen-key.json) or
+[inverting MFB](examples/ac-feedback/lowpass-mfb.json). Omit `output_dir` for an
+offline parts preview. With the full profile, a fresh directory triggers native
+LM324AJ generation, reopen and AC verification of all requested R/C endpoints.
+
+For single non-inverting amplifiers in the development build, use the
+[series injection circuit](examples/ac-feedback/loop.cir) with voltage probes in
+`sense, drive, in, out, fb` order and the [run_ac_sweep request](examples/ac-feedback/loop.json).
+The optional `loop_stability` mode estimates gain and phase margins, checks both step
+edges and gain error under capacitive loading, then reopens the selected isolation
+resistor variant to repeat the tests. Missing or ambiguous crossovers yield
+`unverified`. The verdict covers the supplied model and loads only.
+With [an existing feedback branch](examples/ac-feedback/feedback-lead.cir), set
+`loop_stability.compensation` to `"auto"` instead of choosing an isolation resistor.
+The [example](examples/ac-feedback/feedback-lead.json) also limits both 10–90% edge
+times. E12 estimates only shortlist parts. Native measurements decide acceptance.
+
+For [large-signal checks](docs/MULTI_CLIENT_INSTALL.md#大信号和负载验证), the development build
+accepts a [bounded sine and pulse test](examples/ac-feedback/large-signal.json) in
+`run_transient`. It checks a private copy of a dual-supply amplifier, compares loads,
+detects flat peaks and measures both step directions. Four-channel CSVs stay local.
+
+The development build also accepts optional [corner scenarios](docs/MULTI_CLIENT_INSTALL.md#元件容差温漂和供电工况复验)
+in `run_ac_sweep`. Test tolerance endpoints, passive linear temperature drift and
+DC supplies with measured rail voltages. The verdict covers the listed cases only.
+No global temperature or semiconductor temperature control is implied.
+
+For [multi-frequency acceptance](docs/MULTI_CLIENT_INSTALL.md#多频点验收与反馈诊断), call
+`run_ac_sweep` with a saved `project_path`, a new `output_dir`, input and output voltage
+probes and an `acceptance` mask. Check gain, phase, cutoff or bandwidth in one call.
+The development build identifies simple op-amp feedback branches from native pin names,
+tests one passive at a time and reopens the saved candidate to compare the entire sweep.
+Existing calls without these optional arguments still return the original raw sweep.
+
+The development build supports [AC gain acceptance and retesting](docs/MULTI_CLIENT_INSTALL.md#交流增益验收与改版).
+Call `run_ac_single_frequency` with `project_path`, a new `output_dir`, two voltage probes in
+`output_names` (input first), `frequency` in Hz, `target_gain` in V/V and `tolerance_pct`.
+The worker tests single R/L/C changes on a private copy and reopens the best improvement.
+A saved candidate can still fail the target. Check `verdict` before using it.
+
+The development build supports [single-call project verification](docs/MULTI_CLIENT_INSTALL.md#一次调用复核-multisim-工程).
+Pass `project_path` or both `netlist` and `probe_net` to `run_transient` with a new `output_dir`.
+A private worker exports a schematic, captures the full transient and returns summary metrics.
+Omit the new arguments to retain the existing bound-circuit behavior.
+
+Maintainers can use the following commands for installation diagnostics and client configuration.
 By default, they do not start Multisim or modify an existing client
 configuration:
 
@@ -253,10 +337,10 @@ or safely parsed SPICE; it cannot simulate or mutate a design. See the
 Repository maintainers can validate the pinned local Harness contract with
 `python tools/check_deepseek_harness_compat.py --json`.
 The DSH bundle keeps the npm name `multisim-mcp-dsh-plugin`. Install the pinned
-version with `dsh plugin --profile web add multisim-mcp-dsh-plugin@1.3.2`.
+version with `dsh plugin --profile web add multisim-mcp-dsh-plugin@1.3.3`.
 You can also download the release tarball, verify its SHA-256, and run
-`dsh plugin --profile web add ./multisim-mcp-dsh-plugin-1.3.2.tgz`.
-Restart the web profile after installation. [Download](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.2) · [Publishing guide](docs/DEEPSEEK_HARNESS_NPM_RELEASE.md)
+`dsh plugin --profile web add ./multisim-mcp-dsh-plugin-1.3.3.tgz`.
+Restart the web profile after installation. [Download](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.3) · [Publishing guide](docs/DEEPSEEK_HARNESS_NPM_RELEASE.md)
 
 Manual MCP client configuration:
 
