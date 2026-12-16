@@ -188,15 +188,20 @@ def rail_source(rows, tolerance_uv):
     return "Vrail rail 0 PWL("+" ".join(f"{pts[i][0]:.14g}u {pts[i][1]:.14g}" for i in sorted(keep))+")"
 
 
+def sample_trace(c, source, models, exe, deadline, fine, pre):
+    net = solver.fixture(c, pre).replace(solver.supply(c), source, 1)+models
+    if c.get("kind") in ("rail-sar-v8", "rail-sar-v9"):
+        gate = 1500 if c["kind"] == "rail-sar-v8" else c["gate_ohm"]
+        if net.count("Rgk cmd gs 47") != 1 or gate not in (120, 160, 1500):
+            raise ti.Unverified("plane_gate_changed")
+        net = net.replace("Rgk cmd gs 47", f"Rgk cmd gs {gate}\nRpd cmd 0 100k", 1)
+    return Trace(solver._transient(exe, deadline, net, solver.COLUMNS, .0025 if fine else .005, 30))
+
+
 def sample(c, source, models, exe, deadline, fine):
     runs = {}
     for pre in (None, "low", "high"):
-        net = solver.fixture(c, pre).replace(solver.supply(c), source, 1)+models
-        if c.get("kind") == "rail-sar-v8":
-            if net.count("Rgk cmd gs 47") != 1:
-                raise ti.Unverified("plane_gate_changed")
-            net = net.replace("Rgk cmd gs 47", "Rgk cmd gs 1500\nRpd cmd 0 100k", 1)
-        tr = Trace(solver._transient(exe, deadline, net, solver.COLUMNS, .0025 if fine else .005, 30))
+        tr = sample_trace(c, source, models, exe, deadline, fine, pre)
         if pre is None:
             ref = tr
             continue
@@ -206,7 +211,7 @@ def sample(c, source, models, exe, deadline, fine):
                    residual_lsb=abs(cal.correct(code, c["calibration"]["correction"])-cal.ideal(c["input_v"])))
         runs[pre] = run
     record = assess(c, runs)
-    if c.get("kind") == "rail-sar-v8":
+    if c.get("kind") in ("rail-sar-v8", "rail-sar-v9"):
         record["regulator"] = "ADP121-AUJZ33R7"
     if any(x["residual_lsb"] > c["calibration"]["max_error_lsb"] for x in runs.values()):
         record["failed"].append("absolute_error")
