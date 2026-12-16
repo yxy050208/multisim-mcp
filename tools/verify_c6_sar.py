@@ -16,20 +16,26 @@ IC = dict(PREVIOUS, U6=("NC", "A", "GND", "Y", "VCC"))
 
 
 def create(output, majors):
-    src = EXAMPLES/"plane-sar/c6"
+    return prepare_buffer_board(output, majors, "c6", PARTS)
+
+
+def prepare_buffer_board(output, majors, revision, parts):
+    src = EXAMPLES/"plane-sar"/revision
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
-        target = Path(temp)/"c6"
+        target = Path(temp)/revision
         shutil.copytree(EXAMPLES/"plane-sar/project", target)
         mods = target/"circuit-footprints.pretty"
         for name in ("UD16", "Inductor_3030"):
             shutil.copyfile(EXAMPLES/f"inrush-sar/project/circuit-footprints.pretty/{name}.kicad_mod",
                             mods/f"{name}.kicad_mod")
-        for path in src.iterdir():
+        for path in (EXAMPLES/"plane-sar/c6").iterdir():
             if path.suffix == ".kicad_mod":
                 shutil.copyfile(path, mods/path.name)
-            elif path.suffix in (".kicad_sch", ".kicad_pcb", ".kicad_sym"):
+            elif path.suffix == ".kicad_sym":
                 shutil.copyfile(path, target/path.name)
-        return prepare(output, majors, target, parts=PARTS, ic=IC, local_loop=False)
+        for name in ("rail.kicad_sch", "rail.kicad_pcb"):
+            shutil.copyfile(src/name, target/name)
+        return prepare(output, majors, target, parts=parts, ic=IC, local_loop=False)
 
 
 def review(output, majors):

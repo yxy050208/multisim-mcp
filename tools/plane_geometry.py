@@ -1,4 +1,4 @@
-"""Read C2/C3/C4/C5/C6 traces and two inner planes from checked KiCad IPC-2581."""
+"""Read C2/C3/C4/C5/C6/C7 traces and two inner planes from checked KiCad IPC-2581."""
 from __future__ import annotations
 
 import math
@@ -81,7 +81,7 @@ def read(path, version, pitch=8):
     for x in root.iter():
         x.tag = x.tag.split("}")[-1]
     units = root.find(".//DictionaryStandard")
-    if (version not in ("C2", "C3", "C4", "C5", "C6") or pitch not in (6, 8)
+    if (version not in ("C2", "C3", "C4", "C5", "C6", "C7") or pitch not in (6, 8)
             or units is None or units.get("units") != "MILLIMETER"):
         raise ValueError("Unexpected distributed fixture")
     stack = [(x.get("layerOrGroupRef"), float(x.attrib["thickness"])) for x in root.findall(".//StackupLayer")]
@@ -94,14 +94,16 @@ def read(path, version, pitch=8):
     for net, walk, names in [
         ("v3v3", power, ["U3.5", "C2.2", "U1.8", "C3.2", "U2.8", "C4.2", "R7.1", "R6.1"]
          + (["C12.2"] if version != "C2" else [])
-         + (["C13.1", "R21.1"] if version in ("C4", "C5", "C6") else [])
-         + (["C15.1"] if version in ("C5", "C6") else [])
-         + (["U6.5", "C16.2"] if version == "C6" else [])),
+         + (["C13.1", "R21.1"] if version in ("C4", "C5", "C6", "C7") else [])
+         + (["C15.1"] if version in ("C5", "C6", "C7") else [])
+         + (["U6.5", "C16.2"] if version in ("C6", "C7") else [])
+         + (["C17.1", "C18.1"] if version == "C7" else [])),
         ("0", gnd, ["U3.2", "C2.1", "U1.4", "C3.1", "U2.4", "C4.1", "Q1.2", "R6.2"]
          + (["C12.1"] if version != "C2" else [])
-         + (["C13.2", "C14.2"] if version in ("C4", "C5", "C6") else [])
-         + (["C15.2"] if version in ("C5", "C6") else [])
-         + (["U6.3", "C16.1"] if version == "C6" else [])),
+         + (["C13.2", "C14.2"] if version in ("C4", "C5", "C6", "C7") else [])
+         + (["C15.2"] if version in ("C5", "C6", "C7") else [])
+         + (["U6.3", "C16.1"] if version in ("C6", "C7") else [])
+         + (["C17.2", "C18.2"] if version == "C7" else [])),
     ]:
         vertices = {}
         prefix = "g" if net == "0" else "p"
@@ -118,15 +120,15 @@ def read(path, version, pitch=8):
             pins[name] = dict(node=vertices[end], xy=end[:2], pad=vertices[path[0][0]], net=net)
     feed = power("U3.5", "R7.1")
     back = gnd("Q1.2", "U3.2")
-    if version in ("C5", "C6"):
+    if version in ("C5", "C6", "C7"):
         host = metrics(graph(root, "v5")("J1.1", "R22.1")+graph(root, "filter")("R22.2", "L2.1")
                        +graph(root, "bus")("L2.2", "U4.15"), gnd("U4.17", "J1.2"), 300)
     else:
         host = metrics(graph(root, "v5")("J1.1", "U5.1"), gnd("U5.11", "J1.2"), 300)
-    first = "L3.2" if version == "C6" else "R7.2"
+    first = "L3.2" if version in ("C6", "C7") else "R7.2"
     drain = _series([_leg(*x) for x in graph(root, "drain")(first, "Q1.3")])
     supply = None
-    if version in ("C5", "C6"):
+    if version in ("C5", "C6", "C7"):
         supply = metrics(graph(root, "vbuck")("L1.2", "R9.2")+graph(root, "vin")("R9.1", "U3.1"),
                          gnd("U3.2", "U4.17"), 120)
     elif version != "C2":
@@ -135,7 +137,7 @@ def read(path, version, pitch=8):
     result = dict(revision=version, pins=pins, stubs=stubs, host=host, supply=supply, drain=drain,
                 pulse=metrics(feed, back, 100), mesh=_mesh(root, pitch, pins))
 
-    if version in ("C4", "C5", "C6"):
+    if version in ("C4", "C5", "C6", "C7"):
         # Drop the common tail when two pads use the same plane tap.
         def branch(walk, first, last):
             a, b = walk(first, None), walk(last, None)
@@ -152,8 +154,13 @@ def read(path, version, pitch=8):
                                       branch(gnd, "C14.2", "U3.2"), 100),
                       damper_link=_series([_leg(*x) for x in middle]),
                       gate=_series([_leg(*x) for x in graph(root, "gate")("R5.1", "Q1.1")]))
-    if version == "C6":
+    if version in ("C6", "C7"):
         result["series"] = _series([_leg(*x) for x in graph(root, "series")("R7.2", "L3.1")])
-        result["buffer"] = _series([_leg(*x) for x in graph(root, "buf")("U6.4", "R5.2")])
+        result["buffer"] = _series([_leg(*x) for x in graph(root, "buf")("U6.4", "L4.2" if version == "C7" else "R5.2")])
+        if version == "C7":
+            result["gseries"] = _series([_leg(*x) for x in graph(root, "gseries")("L4.1", "R5.2")])
+            result["ldo_loops"] = {
+                ref: metrics(branch(power, "U3.5", ref+".1"), branch(gnd, ref+".2", "U3.2"), 120)
+                for ref in ("C17", "C18")}
         result["bypass"] = metrics(branch(power, "C16.2", "U6.5"), branch(gnd, "U6.3", "C16.1"), 35)
     return result
