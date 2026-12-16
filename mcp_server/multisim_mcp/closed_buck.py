@@ -58,43 +58,49 @@ def library(exe):
     return data
 
 
-def circuit(loop, volts, limit, ldo, step_ns):
+def circuit(loop, volts, limit, ldo, step_ns, *, front=None, temperature=27, stop_us=650):
     # Pin order of the 17-terminal ADI model, including repeated SW and VIN.
+    inlet = front if front is not None else f"Blimit term bus I=limit((V(term)-V(bus))/.12,-{limit},{limit})"
+    upper, cout, fifth = (59500, 1, "nc") if front is not None else (57600, 3.3, "sw")
+    bypass = "C3 rail 0 100n\nC4 rail 0 100n\n" if front is not None else ""
+    probes = " V(term) V(base) V(off) V(imax)" if front is not None else ""
     return f"""* LTC3601 forced continuous, internal compensation
 Vs src 0 PWL(0 0 1u 0 101u {volts})
 Rs src term .2
-Blimit term bus I=limit((V(term)-V(bus))/.12,-{limit},{limit})
+{inlet}
 Cin bus 0 10u Rser=0.01
-Xb 0 pg sw sw sw boost vcc vbuck 0 vcc fb vcc vcc bus bus bus 0 LTC3601
+Xb 0 pg sw sw {fifth} boost vcc vbuck 0 vcc fb vcc vcc bus bus bus 0 LTC3601
 Rpg vcc pg 100k
 Cint vcc 0 1u
 Cboost boost sw 100n
 L1 sw vbuck 2.2u Rser=0.06
 Cbulk vbuck 0 10u Rser=0.01
-Ru vbuck fb 57600
+Ru vbuck fb {upper}
 Rd fb 0 10000
 Cff vbuck fb 22p
 Rdamp vbuck lin {0.22+loop['mohm']/1000}
 Lpath lin vin {loop['nh']}n
 C1 vin 0 2.2u
 Xld vin vin rail 0 TLV73333P_TRANS
-C2 rail 0 3.3u
-Ridle rail 0 300
+C2 rail 0 {cout}u
+{bypass}Ridle rail 0 300
 Ipulse rail 0 PULSE(0 .100 622u 20n 20n 8u 100u)
 {ldo}
 .lib LTC3601.sub
-.save V(rail) V(vin) V(bus) V(vbuck) I(Vs) V(fb) V(sw)
+.save V(rail) V(vin) V(bus) V(vbuck) I(Vs) V(fb) V(sw){probes}
 .options plotwinsize=0 threads=1
-.temp 27
-.tran 0 650u 0 {step_ns}n
+.temp {temperature}
+.tran 0 {stop_us}u 0 {step_ns}n
 .end"""
 
 
-def run_lt(exe, data, net, deadline):
+def run_lt(exe, data, net, deadline, *, limiter=None, columns=COLUMNS):
     try:
         with tempfile.TemporaryDirectory(prefix="eda-closed-") as tmp:
             root = Path(tmp)
             (root/"LTC3601.sub").write_bytes(data)
+            if limiter is not None:
+                (root/"LT3065.sub").write_bytes(limiter)
             path = root/"fixture.cir"
             path.write_text(net, encoding="ascii")
             version, raw = lt.run_native(exe, path, min(150, ti.remaining(deadline)))
@@ -102,7 +108,7 @@ def run_lt(exe, data, net, deadline):
             if (version != "26.1.1" or "total elapsed time:" not in log
                     or any(s in log for s in ("undefined symbol", "timestep too small", "error:"))):
                 raise ti.Unverified("ltspice_version_or_model")
-            if raw["columns"] != COLUMNS or raw["value_representation"] != "real":
+            if raw["columns"] != columns or raw["value_representation"] != "real":
                 raise ti.Unverified("closed_trace_columns")
             return raw["rows"]
     except subprocess.TimeoutExpired as exc:
@@ -116,13 +122,25 @@ def metrics(project, rows, volts, limit, step_ns):
             or any(len(x) != 8 or not all(map(math.isfinite, x)) for x in rows)
             or any(not 0 < y[0]-x[0] <= step_ns*.00101 for x, y in zip(rows, rows[1:]))):
         raise ti.Unverified("closed_time_axis")
+    if limit is None:
+        if project["kind"] != "rail-sar-v6":
+            raise ti.Unverified("missing_limiter")
+    else:
+        _check_ideal_source(rows, volts, limit)
+    if abs(rows[0][3]) > .01 or abs(rows[0][5]) > .01 or min(x[7] for x in rows) > -.1:
+        raise ti.Unverified("closed_precharged_or_idle")
+    return _loaded_metrics(project, rows, volts, limit, step_ns)
+
+
+def _check_ideal_source(rows, volts, limit):
     for t, bus, _, _, _, _, _, current in rows:
         drive = volts*min(1, max(0, (t-1)/100))
         expected = max(-limit, min(limit, (drive-bus)/.32))
         if abs(current+expected) > .001:
             raise ti.Unverified("closed_wrong_source")
-    if abs(rows[0][3]) > .01 or abs(rows[0][5]) > .01 or min(x[7] for x in rows) > -.1:
-        raise ti.Unverified("closed_precharged_or_idle")
+
+
+def _loaded_metrics(project, rows, volts, limit, step_ns):
     end = next(i for i, x in enumerate(rows) if x[0] >= 620)
     band = project["limits"]["max_static_mv"]/1000
     last = max(i for i in range(end) if abs(rows[i][3]-3.3) > band)
@@ -211,10 +229,10 @@ def replay(p, rows, case, models, exe, deadline):
             first[v] = codes
 
 
-def thermal(p):
+def thermal(p, upper=57600):
     # Same DBV heat/headroom budget as v4. Replace the old front-end package.
     t = p["thermal"]
-    row = buck_design.screen(p, 57600, p["regulator"], .22, "standard")
+    row = buck_design.screen(p, upper, p["regulator"], .22, "standard")
     tj = t["max_ambient_c"]+row["buck_loss_mw"]*.001*45*t["theta_scale"]
     margin = p["power"]["max_junction_c"]-max(tj, row["ldo_tj_c"])
     failed = [x for x in row["failed"] if x != "thermal_margin"]
