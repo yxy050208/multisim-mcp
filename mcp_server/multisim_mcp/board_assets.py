@@ -33,6 +33,8 @@ def copy_project(source, destination, files):
 
 
 def packaged_references(examples):
+    yield "plane_reference/rail-sar-robust.json", examples / "rail-sar-robust.json"
+    yield "plane_reference/c3.json", examples / "plane-sar/c3.json"
     for bundle, folder, files in (("dual_reference", "dual-acquisition", DUAL_FILES),
                                   ("simultaneous_reference", "simultaneous-acquisition", SIMULTANEOUS_FILES),
                                   ("simultaneous_reference/protected", "simultaneous-acquisition/protected", PROTECTED_FILES)):

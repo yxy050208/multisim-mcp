@@ -52,7 +52,7 @@ PARTS = {
 }
 
 
-def prepare(output, majors, source=None, *, parts=PARTS, tolerance="0.1%"):
+def prepare(output, majors, source=None, *, parts=PARTS, tolerance="0.1%", ic=IC, local_loop=True):
     majors = sorted(set(majors))
     if not majors or any(v not in (9, 10) for v in majors):
         raise ValueError("Choose KiCad 9 or 10")
@@ -67,9 +67,10 @@ def prepare(output, majors, source=None, *, parts=PARTS, tolerance="0.1%"):
             project = Path(work)/"project"
             shutil.copytree(output/"project", project)
             result = verify_board(cli, kicad_environment(Path(work), version), stage, project/"rail.kicad_sch",
-                                  project/"rail.kicad_pcb", parts, IC)
+                                  project/"rail.kicad_pcb", parts, ic)
         xml = stage/"fabrication.xml"
-        result["loop"] = extract(xml, feed(xml))
+        if local_loop:
+            result["loop"] = extract(xml, feed(xml))
         readings[version] = result
         (stage/"board.json").write_text(json.dumps(result, indent=2), encoding="utf8")
     first = next(iter(readings.values()))

@@ -192,6 +192,10 @@ def sample(c, source, models, exe, deadline, fine):
     runs = {}
     for pre in (None, "low", "high"):
         net = solver.fixture(c, pre).replace(solver.supply(c), source, 1)+models
+        if c.get("kind") == "rail-sar-v8":
+            if net.count("Rgk cmd gs 47") != 1:
+                raise ti.Unverified("plane_gate_changed")
+            net = net.replace("Rgk cmd gs 47", "Rgk cmd gs 1500\nRpd cmd 0 100k", 1)
         tr = Trace(solver._transient(exe, deadline, net, solver.COLUMNS, .0025 if fine else .005, 30))
         if pre is None:
             ref = tr
@@ -202,6 +206,8 @@ def sample(c, source, models, exe, deadline, fine):
                    residual_lsb=abs(cal.correct(code, c["calibration"]["correction"])-cal.ideal(c["input_v"])))
         runs[pre] = run
     record = assess(c, runs)
+    if c.get("kind") == "rail-sar-v8":
+        record["regulator"] = "ADP121-AUJZ33R7"
     if any(x["residual_lsb"] > c["calibration"]["max_error_lsb"] for x in runs.values()):
         record["failed"].append("absolute_error")
     return dict(record, input_v=c["input_v"], isolation_ohm=c["isolation_ohm"], fine=fine)

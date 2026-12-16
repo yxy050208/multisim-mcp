@@ -111,7 +111,7 @@ def graph(root, net):
             raise ValueError("missing routed path "+name)
 
         lead, a = terminal(first)
-        if not inner:
+        if not inner or last is None:
             return lead
         trail, b = terminal(last)
         if a == b:
