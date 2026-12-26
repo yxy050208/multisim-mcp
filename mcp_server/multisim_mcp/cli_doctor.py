@@ -131,6 +131,8 @@ def _local_pack_status(paths: list[Path]) -> dict[str, Any]:
             continue
         try:
             payload = json.loads(manifest.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("Invalid local pack manifest")
             schema_version = int(payload.get("schema_version", 0))
         except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
             return {
@@ -494,6 +496,13 @@ def collect_doctor_report(
         if not any((path / name).is_file() for path in paths)
     ]
     local_pack = _local_pack_status(paths)
+    maintenance = completeness.get("maintenance", {})
+    if maintenance:
+        local_pack["maintenance"] = maintenance
+        if maintenance["state"] in {"ready", "cached", "repaired", "limited"}:
+            local_pack["compatible"] = True
+        elif maintenance["state"] == "fallback":
+            local_pack["compatible"] = False
     incompatible_pack = not local_pack["compatible"]
     core_missing = list(completeness["core_missing_kinds"])
     extended_missing = list(completeness["extended_missing_kinds"])
@@ -540,7 +549,19 @@ def collect_doctor_report(
             "原理图模板包可用，全部器件模板完整。",
             "The schematic template pack is ready with every component family complete.",
         )
-    if template_status == "pass":
+    if maintenance.get("state") == "fallback":
+        reason = maintenance["reason"]
+        template_message = _message(
+            language,
+            f"模板自动检查未通过，已保留原包（{reason}）。",
+            f"Template maintenance failed. Original pack retained ({reason}).",
+        )
+        template_repair = _message(
+            language,
+            "检查本机 14.3 授权样例、ewd 和目录权限，再运行 doctor。自定义文件不会被覆盖。",
+            "Check local licensed 14.3 samples, ewd and folder permissions, then rerun doctor. Custom files are preserved.",
+        )
+    elif template_status == "pass":
         template_repair = None
     elif incompatible_pack or missing_templates or core_missing:
         template_repair = _message(

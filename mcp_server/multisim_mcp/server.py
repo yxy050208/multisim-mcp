@@ -886,6 +886,8 @@ def runtime_status(
         name for name in required if not any((path / name).is_file() for path in paths)
     ]
     result["schematic_templates_ready"] = not missing and completeness["complete"]
+    if completeness.get("maintenance"):
+        result["template_maintenance"] = completeness["maintenance"]
     result["schematic_templates_status"] = (
         "fail" if missing else template_status(paths)
     )
@@ -1606,9 +1608,10 @@ def schematic_component_catalog(target_version: str | None = None) -> dict:
         "versioned_components": mappings,
         "maturity_scope": "legacy-template-carrier-label; not version-specific native verification",
         "template_search_paths": [str(path) for path in search_paths],
+        "template_maintenance": completeness.get("maintenance", {}),
         "schematic_templates_ready": templates_ready,
         "schematic_templates_status": (
-            "fail" if completeness["core_missing_kinds"]
+            "fail" if completeness["core_missing_kinds"] or completeness.get("maintenance", {}).get("state") == "fallback"
             else "warn" if completeness["extended_missing_kinds"]
             else "pass"
         ),
@@ -5361,6 +5364,9 @@ def set_sheet_size(
 
 
 def main() -> None:
+    if _PLATFORM_ID in (None, "multisim"):
+        from .multisim_templates import start_template_maintenance
+        start_template_maintenance()
     mcp.run()
 
 

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import shutil
 import sys
 import tempfile
@@ -19,6 +18,7 @@ from pathlib import Path
 from multisim_mcp import __version__
 from multisim_mcp.com_worker_client import MultisimWorkerProcess, WorkerMultisimClient
 from multisim_mcp.multisim_client import Ms14Codec
+from multisim_mcp.template_maintenance import samples_root as default_samples_root
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from extract_native_component_templates import (
@@ -203,18 +203,7 @@ def main() -> None:
     parser.add_argument(
         "--samples-root",
         type=Path,
-        default=(
-            Path(
-                os.environ.get(
-                    "PUBLIC",
-                    str(Path(os.environ.get("SystemDrive", "C:")) / "Users" / "Public"),
-                )
-            )
-            / "Documents"
-            / "National Instruments"
-            / "Circuit Design Suite 14.3"
-            / "samples"
-        ),
+        default=default_samples_root(),
     )
     parser.add_argument("--output", type=Path, required=True)
     modes = parser.add_mutually_exclusive_group()

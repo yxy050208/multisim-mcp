@@ -24,13 +24,25 @@ def template_search_paths() -> list[Path]:
     paths: list[Path] = []
     override = os.environ.get(TEMPLATE_PACK_ENV)
     if override:
-        paths.append(Path(override).expanduser().resolve())
+        root = Path(override).expanduser().resolve()
+        paths.append(root)
+        from .template_maintenance import maintain
+        overlay = maintain(root).overlay
+        if overlay is not None:
+            paths.append(overlay)
     local_only = os.environ.get(TEMPLATE_ONLY_ENV, "").strip().lower() in {
         "1", "true", "yes", "on"
     }
     if not (override and local_only):
         paths.append(TEMPLATE_DIR)
     return paths
+
+
+def start_template_maintenance() -> None:
+    """Warm the same lazy lookup used by CLI and builds, off the stdio handshake."""
+    if os.environ.get(TEMPLATE_PACK_ENV):
+        import threading
+        threading.Thread(target=template_search_paths, name="local-template-check", daemon=False).start()
 
 
 def _validate_template(name: str, root: ET.Element) -> None:

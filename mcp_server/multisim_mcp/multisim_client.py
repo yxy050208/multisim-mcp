@@ -953,7 +953,7 @@ class Ms14Codec:
         )
 
     @classmethod
-    def _base_cmd(cls, tool: str) -> list[str]:
+    def _base_cmd(cls, tool: str, *, local_only: bool = False) -> list[str]:
         override = os.environ.get(f"MULTISIM_MCP_{tool.upper()}")
         if override:
             override = os.path.abspath(os.path.expandvars(override))
@@ -964,7 +964,7 @@ class Ms14Codec:
         if exe:
             return cls._command_from_path(tool, exe)
         npx = shutil.which("npx")
-        if npx and env_flag(NPX_DOWNLOAD_ENV):
+        if not local_only and npx and env_flag(NPX_DOWNLOAD_ENV):
             if os.name == "nt":
                 raise RuntimeError(
                     "The runtime npx fallback is disabled on Windows because npm batch "
@@ -978,15 +978,16 @@ class Ms14Codec:
             f"in to the pinned npx fallback with {NPX_DOWNLOAD_ENV}=1"
         )
 
-    def decode(self, source: str, output_xml: Optional[str] = None) -> dict:
+    def decode(self, source: str, output_xml: Optional[str] = None, *,
+               local_only: bool = False, timeout: float = 120) -> dict:
         source = os.path.abspath(source)
         proc = subprocess.run(
-            [*self._base_cmd("ewd"), source],
+            [*self._base_cmd("ewd", local_only=local_only), source],
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=120,
+            timeout=timeout,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if proc.returncode != 0:

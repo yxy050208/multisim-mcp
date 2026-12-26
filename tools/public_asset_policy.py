@@ -21,6 +21,9 @@ def forbidden_public_asset_reason(path: str) -> str | None:
     normalized = path.replace("\\", "/").casefold()
     item = PurePosixPath(normalized)
     directories = item.parts if normalized.endswith("/") else item.parts[:-1]
+    if any(part.startswith((".multisim-mcp-", ".mcp-repair-", ".eda-config-"))
+           or part == "generated-config" for part in directories):
+        return "local-maintenance-data"
     if any(part in PRIVATE_PRODUCT_DIRECTORIES for part in directories):
         return "private-product"
     if normalized.endswith(ARCHIVE_SUFFIXES):

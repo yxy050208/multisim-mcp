@@ -130,7 +130,8 @@ PLATFORM_PROFILES = {
             "set_input_data_sampled", "set_input_data_raw", "clear_input_data", "stop_simulation",
         },
         _multisim_runtime,
-        ("MULTISIM_MCP_WORKER_PYTHON", "MULTISIM_MCP_TEMPLATE_DIR", "MULTISIM_MCP_EWD", "MULTISIM_MCP_EWE"),
+        ("MULTISIM_MCP_WORKER_PYTHON", "MULTISIM_MCP_TEMPLATE_DIR", "MULTISIM_MCP_EWD", "MULTISIM_MCP_EWE",
+         "MULTISIM_MCP_TEMPLATE_AUTO_REPAIR", "MULTISIM_MCP_SAMPLES_ROOT", "MULTISIM_MCP_LICENSED_PACK"),
     ),
     "kicad": PlatformProfile(
         "Export editable KiCad projects and check their physical pins, ERC, BOM and PDF with the local KiCad CLI.",

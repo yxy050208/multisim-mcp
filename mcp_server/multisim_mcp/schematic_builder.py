@@ -3087,12 +3087,19 @@ def template_completeness(
     paths: list[Path] | None = None,
 ) -> dict[str, Any]:
     """Report per-family availability across the trusted search paths."""
+    from .template_maintenance import diagnostics
     search_paths = list(paths) if paths is not None else template_search_paths()
+    maintenance = diagnostics(search_paths)
     missing_by_kind: dict[str, list[str]] = {}
     for kind, definition in sorted(COMPONENT_DEFINITIONS.items()):
+        files = component_template_files(definition)
+        if maintenance and kind in ("DFF8", "LF356BN"):
+            # These generators also emit a separate native CiModel. A failed
+            # recovery must not leave a model-less family marked as usable.
+            files = (*files, kind.lower() + "_model.xml")
         absent = [
             name
-            for name in component_template_files(definition)
+            for name in files
             if not any((root / name).is_file() for root in search_paths)
         ]
         if absent:
@@ -3106,14 +3113,15 @@ def template_completeness(
         "unavailable_kinds": sorted(missing_by_kind),
         "core_missing_kinds": core_missing,
         "extended_missing_kinds": extended_missing,
-        "complete": not missing_by_kind,
+        "complete": not missing_by_kind and maintenance.get("state") != "fallback",
+        "maintenance": maintenance,
     }
 
 
 def template_status(paths: list[Path] | None = None) -> str:
     """Return ``pass``, ``warn`` or ``fail`` for schematic readiness."""
     report = template_completeness(paths)
-    if report["core_missing_kinds"]:
+    if report["core_missing_kinds"] or report["maintenance"].get("state") == "fallback":
         return "fail"
     if report["extended_missing_kinds"]:
         return "warn"

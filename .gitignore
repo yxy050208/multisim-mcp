@@ -31,6 +31,10 @@ competitors/
 # Generated from locally licensed Multisim samples. Keep manifest.json tracked,
 # but never add the extracted XML pack without a completed redistribution review.
 mcp_server/multisim_mcp/templates/*.xml
+.multisim-mcp-*/
+.mcp-repair-*/
+.eda-config-*/
+generated-config/
 
 # Python
 __pycache__/
