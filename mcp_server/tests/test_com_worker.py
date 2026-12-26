@@ -280,6 +280,8 @@ time.sleep(60)
             require_32bit=False,
         )
         try:
+            # Time an in-flight RPC, not interpreter startup on loaded hosts.
+            worker.diagnostics()
             with self.assertRaisesRegex(TimeoutError, "timed out"):
                 worker.call("system", "ping", rpc_timeout=0.2)
             self.assertIsNone(worker._process)

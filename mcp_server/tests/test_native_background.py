@@ -152,6 +152,7 @@ for line in sys.stdin:
             path = Path(root) / "calls"
             worker = MultisimWorkerProcess([sys.executable, "-u", "-c", code, str(path)])
             try:
+                worker.diagnostics()  # Exercise a submitted hang, not cold startup.
                 with self.assertRaises(TimeoutError) as caught:
                     worker.call("client", "hang", rpc_timeout=0.2)
                 self.assertEqual(error_diagnostic(caught.exception)["reason"], "worker_timeout")

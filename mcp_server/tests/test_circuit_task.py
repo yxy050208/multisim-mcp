@@ -69,6 +69,15 @@ class CircuitTaskTest(unittest.TestCase):
         self.assertEqual(self.worker.closed, 1)
         return result
 
+    def test_unsent_timeout_is_not_an_ambiguous_simulation(self):
+        self.worker.result = TimeoutError()
+        self.worker.result.native_diagnostic = {"stage": "worker", "reason": "not_dispatched"}
+        result = self.run_copy()
+        self.assertTrue(result["timed_out"])
+        self.assertEqual(result["simulation"], "not_started")
+        self.assertEqual(self.worker.actions.count("run_transient"), 1)
+        self.assertNotIn("stop_simulation", self.worker.actions)
+
     def test_private_snapshot_integrates_adaptive_samples(self):
         with patch.object(server, "client") as shared:
             result = self.run_copy()

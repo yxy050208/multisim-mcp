@@ -10,6 +10,7 @@ from multisim_mcp.component_compat import (
 )
 from multisim_mcp.multisim_client import native_capability_flags
 from multisim_mcp.multisim_compat import compatibility_matrix_entry, parse_multisim_version
+from multisim_mcp.native_diagnostics import PROG_ID
 from tools import run_compatibility_matrix as capture
 from tools.verify_version_matrix import verify
 
@@ -20,7 +21,8 @@ class VersionMatrixTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.output = Path(directory.name) / "capture"
         self.runtime = dict(windows=True, runtime_compatible=True, python_bits=32, pywin32_available=True,
-                            private_desktop=True, worker_isolated=True)
+                            private_desktop=True, worker_isolated=True, worker_pid=1234,
+                            com_registration=dict(registered=True, prog_id=PROG_ID, clsid="class-a"))
         members = ["DoACSweep", "DoDCOperatingPoint"]
         self.probe = dict(version="Multisim 14.3", app_members=["VersionInfo"], circuit_members=members,
                           capabilities=native_capability_flags(members), blank_circuit_created=True)
@@ -28,7 +30,7 @@ class VersionMatrixTests(unittest.TestCase):
         runtime = patch.object(capture, "worker_runtime_diagnostics", return_value=self.runtime)
         self.worker = process.start().return_value
         self.addCleanup(process.stop)
-        runtime.start()
+        self.runtime_check = runtime.start()
         self.addCleanup(runtime.stop)
         self.worker.call.return_value = self.probe
 
@@ -60,7 +62,8 @@ class VersionMatrixTests(unittest.TestCase):
         self.assertEqual(entry["manifest"]["verified_component_count"], 0)
 
     def test_failed_introspection_or_inconsistent_probe_never_verifies_api(self):
-        for change in ({"version": "14.3.1"}, {"capabilities": {}}, {"circuit_members": []}, {"app_members": []}):
+        for change in ({"version": "14.3.1"}, {"capabilities": {}}, {"circuit_members": []},
+                       {"app_members": []}, {"blank_circuit_created": False}):
             entry = compatibility_matrix_entry("14.3", detected_version="14.3", native_probe={**self.probe, **change})
             self.assertEqual(entry["status"], "unverified")
             self.assertEqual(entry["observed_capabilities"], {})
@@ -80,6 +83,78 @@ class VersionMatrixTests(unittest.TestCase):
         self.worker.call.assert_called_once()
         self.worker.close.assert_called_once()
         self.assertFalse((self.output / "manifest.json").exists())
+
+    def test_replaced_worker_or_registration_discards_same_version_probe(self):
+        for index, change in enumerate((
+            {"worker_pid": 1235}, {"com_registration": {"registered": False}},
+            {"com_registration": dict(self.runtime["com_registration"], clsid="class-b")},
+            {"private_desktop": False},
+        )):
+            self.runtime_check.side_effect = [self.runtime, {**self.runtime, **change}]
+            output = self.output / str(index)
+            matrix = capture.run(["14.3"], output)
+            self.assertEqual(matrix["capture_failure"], "environment_changed")
+            self.assertFalse(matrix["verified_api_versions"])
+            self.assertFalse((output / "native-api.json").exists())
+        self.assertEqual(self.worker.call.call_count, 4)
+
+    def test_missing_version_or_bad_probe_never_published(self):
+        for index, change in enumerate((
+            {"version": ""}, {"version": "14.3 / 14.2"}, {"version": 14.3},
+            {"blank_circuit_created": False}, {"circuit_members": []},
+            {"capabilities": dict(self.probe["capabilities"], analysis_api=1)},
+        )):
+            self.worker.call.return_value = {**self.probe, **change}
+            output = self.output / str(index)
+            matrix = capture.run([], output)
+            self.assertIn(matrix["capture_failure"], {"unknown_version", "incomplete_probe"})
+            self.assertFalse(matrix["verified_api_versions"])
+            self.assertFalse((output / "native-api.json").exists())
+
+    def test_denied_probe_cannot_reuse_prior_verification(self):
+        for index, (reason, license_status) in enumerate((
+            ("license_rejected", "rejected"), ("access_denied", "unknown"),
+        )):
+            error = RuntimeError("private vendor text")
+            error.native_diagnostic = {"stage": "NewFile", "reason": reason}
+            self.worker.call.side_effect = error
+            output = self.output / str(index)
+            matrix = capture.run(["14.3"], output)
+            self.assertEqual(matrix["capture_failure"], reason)
+            self.assertEqual(matrix["runtime_error"]["license_status"], license_status)
+            self.assertEqual(matrix["runtime_error"]["connection"], "unconfirmed")
+            self.assertNotIn("private vendor text", (output / "matrix.json").read_text(encoding="utf-8"))
+            self.assertFalse(matrix["verified_api_versions"])
+            self.assertFalse((output / "native-api.json").exists())
+        self.worker.call.side_effect = None
+        self.assertEqual(capture.run(["14.3"], self.output / "repaired")["verified_api_versions"], ["14.3"])
+        self.assertEqual(self.worker.call.call_count, 3)
+
+    def test_independent_versions_and_same_version_ambiguity(self):
+        targets = ["14.0", "14.2", "14.3", "14.3.1", "14.4", "?"]
+        paths = []
+        for version in ("14.0", "Multisim 14.3", "NI Multisim 14.3.0"):
+            self.worker.call.return_value = {**self.probe, "version": version}
+            paths.append(self.output / version)
+            capture.run(targets, paths[-1])
+        result = verify(targets, paths[:2])
+        self.assertFalse(result["native_run"])
+        self.assertEqual(set(result["capture_manifests"]), {"14.0", "Multisim 14.3"})
+        self.assertEqual([entry["recorded_api"] for entry in result["targets"]], [
+            "api-verified", "unverified", "api-verified", "unverified", "unverified", "unsupported",
+        ])
+        self.assertEqual(result["targets"][0]["mapping_count"], 0)
+        with self.assertRaisesRegex(ValueError, "Duplicate capture"):
+            verify(targets, paths)
+
+    def test_replay_rejects_failed_runtime_even_with_fresh_hashes(self):
+        capture.run(["14.3"], self.output)
+        for change in ({"private_desktop": False}, {"worker_isolated": False},
+                       {"com_registration": {"registered": False}}):
+            capture._write_json(self.output / "runtime.json", {**self.runtime, **change})
+            capture._write_manifest(self.output)
+            with self.assertRaisesRegex(ValueError, "unsafe or failed"):
+                verify(["14.3"], self.output)
 
     def test_cross_version_replay_separates_api_and_component_records(self):
         targets = ["14.0", "14.1", "14.2", "14.3", "14.3.1", "14.4"]

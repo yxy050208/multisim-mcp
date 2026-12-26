@@ -80,6 +80,10 @@ python tools/verify_version_matrix.py --evidence D:\EDA\captures\multisim-14.3
 
 输出中的 `python` 与 `bits` 属于回放环境，`native_run=false` 表示未启动 Multisim。`recorded_api` 只描述此前采集到的 Automation API。`mapping_count` 是精确版本的映射条数，`recorded_verified_count` 是其中标有原生验证记录的条数。缺少对应清单时返回 `manifest-unavailable`。例如 14.3 的证据适用于 `NI Multisim 14.3.0`，不适用于 `14.3.1`。四段版本号或混合多个版本的字符串会被拒绝。
 
+如果已有多个独立版本的采集目录，可以重复传入 `--evidence`。每个版本只接受一份记录，14.3 与 14.3.0 视为重复。任一目录不完整、校验失败或明确记载运行环境异常，整次回放都会停止。回放不会检查当前授权。
+
+原生探测前后会核对同一后台进程、独立桌面及 32 位 COM 注册信息。检查失败时，`matrix.json` 记录 `capture_failure`，命令以非零状态退出，不生成有效的 `native-api.json`。运行期间遇到明确的 COM 授权拒绝时，插件释放自己管理的会话，保留失败信息，不重放操作。后续需重新绑定目标工程。普通访问拒绝保留授权状态为未知。
+
 ### Capture a fresh Automation API record
 
 The capture command starts a supervised 32-bit Python worker on Windows. It checks

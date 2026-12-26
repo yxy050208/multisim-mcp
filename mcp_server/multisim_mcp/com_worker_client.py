@@ -15,7 +15,8 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Final
 
@@ -138,18 +139,21 @@ class MultisimWorkerProcess:
         messages: queue.Queue[dict[str, Any]],
     ) -> None:
         assert process.stdout is not None
-        for line in process.stdout:
-            try:
-                payload = json.loads(line)
-            except json.JSONDecodeError:
-                payload = {
-                    "event": "protocol_error",
-                    "message": line.rstrip()[:2000],
-                }
-            if not isinstance(payload, dict):
-                payload = {"event": "protocol_error", "message": "Non-object response"}
-            messages.put(payload)
-        messages.put({"event": "eof", "returncode": process.poll()})
+        try:
+            for line in process.stdout:
+                try:
+                    payload = json.loads(line)
+                except (ValueError, RecursionError):
+                    payload = None
+                if not isinstance(payload, dict):
+                    messages.put({"event": "protocol_error"})
+                    break
+                messages.put(payload)
+        except (OSError, ValueError):
+            # The pipe can disappear mid-line during an abrupt child exit.
+            pass
+        finally:
+            messages.put({"event": "eof", "returncode": process.poll()})
 
     def _read_error(self, process: subprocess.Popen[str]) -> None:
         assert process.stderr is not None
@@ -162,27 +166,30 @@ class MultisimWorkerProcess:
             return ""
         return ": " + " | ".join(self._stderr_tail[-8:])[-4000:]
 
-    def _start_locked(self) -> dict[str, Any]:
+    def _start_locked(self, deadline: float | None = None) -> dict[str, Any]:
         if self._process is not None and self._process.poll() is None:
             assert self._ready is not None
             return self._ready
         restarted = self._restart_pending or self._process is not None
         recovery = None
         try:
-            ready = self._launch_locked()
+            ready = self._launch_locked(deadline)
             if restarted:
                 recovery = {"reason": "worker_exit", "action": "restart", "attempts": 1}
         except _EarlyExit:
             # Only startup is repeatable. After writing to stdin even a pipe
             # error may mean an operation took effect; never resend it.
-            ready = self._launch_locked()
+            ready = self._launch_locked(deadline)
             recovery = {"reason": "startup_exit", "action": "restart", "attempts": 2}
         if recovery:
             ready["diagnostics"]["worker_recovery"] = recovery
         self._restart_pending = False
         return ready
 
-    def _launch_locked(self) -> dict[str, Any]:
+    def _launch_locked(self, deadline: float | None) -> dict[str, Any]:
+        if deadline is not None and time.monotonic() >= deadline:
+            with native_stage("worker", "not_dispatched"):
+                raise TimeoutError("Multisim worker timed out before dispatch")
         self._clear_locked()
         messages: queue.Queue[dict[str, Any]] = queue.Queue()
         self._stderr_tail = []
@@ -239,10 +246,16 @@ class MultisimWorkerProcess:
             name="multisim-com-worker-error",
             daemon=True,
         ).start()
+        wait = self._startup_timeout
+        if deadline is not None:
+            wait = min(wait, max(0., deadline - time.monotonic()))
         try:
-            ready = messages.get(timeout=self._startup_timeout)
+            ready = messages.get(timeout=wait)
         except queue.Empty as exc:
             self._terminate_locked()
+            if wait < self._startup_timeout:
+                with native_stage("worker", "not_dispatched"):
+                    raise TimeoutError("Multisim worker timed out before dispatch") from exc
             raise WorkerUnavailableError(
                 "Multisim worker startup timed out" + self._startup_detail()
             ) from exc
@@ -301,6 +314,19 @@ class MultisimWorkerProcess:
             )
             return diagnostics
 
+    @contextmanager
+    def _dispatch_slot(self, budget: float) -> Iterator[float]:
+        # A caller that waited behind another operation must not get a fresh
+        # deadline and execute after its client has already given up.
+        deadline = time.monotonic() + budget
+        if not self._call_lock.acquire(timeout=min(budget, threading.TIMEOUT_MAX)):
+            with native_stage("worker", "not_dispatched"):
+                raise TimeoutError("Multisim worker timed out before dispatch")
+        try:
+            yield deadline
+        finally:
+            self._call_lock.release()
+
     def call(
         self,
         target: str,
@@ -315,8 +341,8 @@ class MultisimWorkerProcess:
         if not math.isfinite(budget) or budget <= 0:
             raise ValueError("Invalid RPC timeout")
         request_id = f"rpc-{uuid.uuid4().hex}"
-        with self._call_lock:
-            runtime = self._start_locked()["diagnostics"]
+        with self._dispatch_slot(budget) as deadline:
+            runtime = self._start_locked(deadline)["diagnostics"]
             if target == "client" and self._require_32bit and os.name == "nt":
                 if runtime.get("pywin32_available") is False:
                     raise WorkerUnavailableError("Missing pywin32", "missing_pywin32")
@@ -337,16 +363,17 @@ class MultisimWorkerProcess:
                 "args": list(args),
                 "kwargs": kwargs,
             }
+            line = json.dumps(request, ensure_ascii=False, separators=(",", ":")) + "\n"
+            if time.monotonic() >= deadline:
+                with native_stage("worker", "not_dispatched"):
+                    raise TimeoutError("Multisim worker timed out before dispatch")
             try:
-                self._process.stdin.write(
-                    json.dumps(request, ensure_ascii=False, separators=(",", ":")) + "\n"
-                )
+                self._process.stdin.write(line)
                 self._process.stdin.flush()
             except (BrokenPipeError, OSError) as exc:
                 self._restart_pending = True
                 self._terminate_locked()
                 raise WorkerUnavailableError("Multisim worker pipe closed", "worker_lost") from exc
-            deadline = time.monotonic() + budget
             cancel_sent = False
             while True:
                 remaining = deadline - time.monotonic()
@@ -396,7 +423,13 @@ class MultisimWorkerProcess:
                 if response.get("ok") is True:
                     return response.get("result")
                 failure = _remote_exception(response.get("error"))
-                if (error_diagnostic(failure) or {}).get("reason") == "com_disconnected":
+                reason = (error_diagnostic(failure) or {}).get("reason")
+                if reason == "license_rejected":
+                    # Even a previously bound project may have lost permission.
+                    # Drop this session gracefully. Only a new request may connect.
+                    self._restart_pending = True
+                    self.close()
+                elif reason == "com_disconnected":
                     self._restart_pending = True
                     self._terminate_locked()
                 raise failure

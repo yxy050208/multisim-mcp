@@ -14,6 +14,7 @@ _STAGES = {
     "DoDCOperatingPoint", "DoACSweep", "DoACSingleFrequency", "StopSimulation",
 }
 _REASONS = {
+    "not_dispatched": "Worker deadline expired before dispatch. Nothing was submitted.",
     "host_busy": "Another session owns Multisim. No circuit was changed.",
     "running": "A simulation is already running. It was left untouched.",
     "ambiguous": "Multiple outputs available. Choose one with enum_outputs.",
@@ -44,6 +45,7 @@ _REASONS = {
     "failed": "Multisim could not complete this operation.",
 }
 _ZH = {
+    "not_dispatched": "等待后台进程超时，本次请求未提交，未中断其他任务。",
     "host_busy": "Multisim 正由其他会话使用，未接管工程。",
     "running": "当前工程已有仿真在运行，已保留原任务。",
     "ambiguous": "存在多个输出，请先用 enum_outputs 确认探针。",
@@ -171,7 +173,7 @@ def diagnostic(stage: str, reason: str, exc: BaseException | None = None) -> dic
         reason = "com_launch_failed"
     elif codes and codes[-1] in _BUSY:
         reason = "busy"
-    elif isinstance(exc, TimeoutError) and reason != "worker_timeout":
+    elif isinstance(exc, TimeoutError) and reason not in {"worker_timeout", "not_dispatched"}:
         reason = "timeout"
     elif isinstance(exc, FileNotFoundError) and stage == "OpenFile":
         reason = "not_found"

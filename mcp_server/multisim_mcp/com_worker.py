@@ -18,7 +18,7 @@ import traceback
 from collections.abc import Callable, Mapping
 from typing import Any, Final, TextIO
 
-from .job_engine import _pid_alive
+from .process_liveness import _pid_alive
 from .native_diagnostics import com_registration, describe, diagnostic, error_diagnostic, native_stage
 from .multisim_client import Ms14Codec, MultisimClient, runtime_diagnostics
 from .worker_protocol import MAX_REQUEST_BYTES, PROTOCOL_VERSION
@@ -154,6 +154,12 @@ def _emit(stream: TextIO, lock: threading.Lock, payload: object) -> None:
 
 def _error_payload(request_id: str, exc: BaseException) -> dict[str, Any]:
     info = error_diagnostic(exc)
+    if not info:
+        # A late COM read (e.g. VersionInfo or EnumInputs) may be outside
+        # native_stage. Keep recognized HRESULTs, never their vendor text.
+        candidate = diagnostic("worker", "failed", exc)
+        if "hresult" in candidate and candidate["reason"] != "failed":
+            info = candidate
     if info and info["reason"] == "unbound":
         # A client may skip connect or discard its failure. Recheck only
         # passive facts in this worker; never reuse another request's error.

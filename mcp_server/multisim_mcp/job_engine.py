@@ -23,6 +23,7 @@ from typing import Any, Final, Iterator
 
 from typing_extensions import TypedDict
 
+from .process_liveness import _pid_alive
 from multisim_mcp.api_contract import (
     MCP_TASK_STATUS as API_MCP_TASK_STATUS,
     TASK_EVENT_SCHEMA_VERSION,
@@ -101,42 +102,6 @@ def _read_json(path: Path) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError(f"Expected a JSON object in {path}")
     return value
-
-
-def _pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    if os.name == "nt":
-        # os.kill(pid, 0) is not a read-only existence probe on Windows: Python
-        # may route non-console signals through TerminateProcess. Query a
-        # limited-information handle instead.
-        try:
-            import ctypes
-
-            process_query_limited_information = 0x1000
-            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-            kernel32.OpenProcess.argtypes = [
-                ctypes.c_uint32,
-                ctypes.c_int,
-                ctypes.c_uint32,
-            ]
-            kernel32.OpenProcess.restype = ctypes.c_void_p
-            kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
-            kernel32.CloseHandle.restype = ctypes.c_int
-            handle = kernel32.OpenProcess(
-                process_query_limited_information, False, pid
-            )
-            if not handle:
-                return False
-            kernel32.CloseHandle(handle)
-            return True
-        except (AttributeError, OSError):
-            return True
-    try:
-        os.kill(pid, 0)
-    except OSError:
-        return False
-    return True
 
 
 def _claim_file(path: Path, owner: str) -> bool:

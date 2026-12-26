@@ -61,6 +61,21 @@ def select_analysis_backend(version: str, *, direct_output_error: bool = False) 
     return "native-com"
 
 
+def complete_api_probe(api: Mapping[str, Any]) -> bool:
+    """Check the full blank-circuit probe before recording or replaying it."""
+    from .multisim_client import native_capability_flags
+
+    if api.get("blank_circuit_created") is not True or not all(
+        isinstance(api.get(key), list) and api[key]
+        and all(isinstance(name, str) and name.strip() for name in api[key])
+        for key in ("app_members", "circuit_members")
+    ):
+        return False
+    observed = api.get("capabilities")
+    expected = native_capability_flags(api["circuit_members"])
+    return observed == expected and all(type(observed[k]) is type(v) for k, v in expected.items())
+
+
 def compatibility_matrix_entry(
     target_version: str,
     *,
@@ -88,6 +103,7 @@ def compatibility_matrix_entry(
         isinstance(observed, Mapping) and bool(observed)
         and ("version" not in native_probe or parse_multisim_version(native_probe["version"]) == detected_tuple)
         and all(native_probe.get(key, True) for key in ("app_members", "circuit_members"))
+        and ("blank_circuit_created" not in native_probe or complete_api_probe(native_probe))
     )
     if not target_known:
         status = "unsupported"
@@ -158,6 +174,7 @@ def build_compatibility_matrix(
 __all__ = [
     "build_compatibility_matrix",
     "capability_profile",
+    "complete_api_probe",
     "compatibility_matrix_entry",
     "parse_multisim_version",
     "select_analysis_backend",
