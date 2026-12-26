@@ -1,5 +1,7 @@
 """Offline fault injection at the binding, export and simulation boundaries."""
+import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, PropertyMock, patch
@@ -9,10 +11,28 @@ from multisim_mcp.com_worker import _error_payload
 from multisim_mcp.com_worker_client import _remote_exception
 from multisim_mcp.multisim_client import MultisimClient
 from multisim_mcp.native_diagnostics import error_diagnostic
-from multisim_mcp.native_session import _wait_for_shutdown
+from multisim_mcp.native_session import _process_present, _wait_for_shutdown
 
 
 class NativeShutdownTest(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows process snapshot")
+    def test_worker_process_snapshot_uses_the_running_interpreter(self):
+        self.assertTrue(_process_present(Path(sys.executable).name.upper()))
+        self.assertFalse(_process_present("not/a/possible/image"))
+
+    def test_failed_snapshot_is_not_an_occupied_host(self):
+        with patch("multisim_mcp.native_session._process_present", side_effect=OSError()) as snapshot:
+            with self.assertRaises(OSError) as caught:
+                _wait_for_shutdown()
+            self.assertEqual(error_diagnostic(caught.exception)["reason"], "host_unconfirmed")
+            snapshot.assert_called_once_with("multisim.exe")
+
+    def test_slow_shutdown_still_needs_a_positive_exit_observation(self):
+        with (patch("multisim_mcp.native_session.time.sleep") as sleep,
+              patch("multisim_mcp.native_session._running", side_effect=[True] * 5 + [False])):
+            _wait_for_shutdown()
+            self.assertEqual(sleep.call_count, 5)
+
     def test_only_prepare_after_a_confirmed_process_exit(self):
         with (patch("multisim_mcp.native_session.time.sleep") as sleep,
               patch("multisim_mcp.native_session._running", side_effect=[True, True, False]) as running):
@@ -22,7 +42,8 @@ class NativeShutdownTest(unittest.TestCase):
               patch("multisim_mcp.native_session._running", return_value=True)):
             with self.assertRaises(RuntimeError):
                 _wait_for_shutdown()
-            self.assertEqual(sleep.call_count, 3)
+            self.assertEqual(sleep.call_count, 6)
+            self.assertLess(sum(call.args[0] for call in sleep.call_args_list), 5)
 
     def test_no_delay_for_idle_host_and_no_guess_after_an_error(self):
         with (patch("multisim_mcp.native_session.time.sleep") as sleep,

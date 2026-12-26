@@ -14,6 +14,7 @@ _STAGES = {
     "DoDCOperatingPoint", "DoACSweep", "DoACSingleFrequency", "StopSimulation",
 }
 _REASONS = {
+    "host_unconfirmed": "Could not verify Multisim process ownership. No COM activation.",
     "not_dispatched": "Worker deadline expired before dispatch. Nothing was submitted.",
     "host_busy": "Another session owns Multisim. No circuit was changed.",
     "running": "A simulation is already running. It was left untouched.",
@@ -45,6 +46,7 @@ _REASONS = {
     "failed": "Multisim could not complete this operation.",
 }
 _ZH = {
+    "host_unconfirmed": "无法确认 Multisim 进程状态，未启动 COM。",
     "not_dispatched": "等待后台进程超时，本次请求未提交，未中断其他任务。",
     "host_busy": "Multisim 正由其他会话使用，未接管工程。",
     "running": "当前工程已有仿真在运行，已保留原任务。",
