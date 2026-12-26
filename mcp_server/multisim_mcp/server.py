@@ -21,7 +21,7 @@ from typing import Any, Callable
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from multisim_mcp.dsh_schema import normalize_dsh_tool_schema
+from multisim_mcp.tool_payloads import compact_json_response, discovery_entry
 from multisim_mcp import __version__
 from multisim_mcp.api_contract import build_capabilities
 from multisim_mcp.runtime_summary import compact_runtime_status
@@ -177,7 +177,6 @@ from multisim_mcp.com_worker_client import (
     WorkerMultisimClient,
     worker_runtime_diagnostics,
 )
-from multisim_mcp.multisim_client import Ms14Codec
 from multisim_mcp.multisim_catalog import NATIVE_OPAMP_MODELS
 from multisim_mcp.native_diagnostics import describe, error_diagnostic, support_summary
 from multisim_mcp.multisim_backend import MultisimBackend
@@ -248,12 +247,25 @@ _WORKER_EXECUTOR = ThreadPoolExecutor(
 )
 _SUBMISSION_LOCK = threading.RLock()
 _PENDING_CALLS = 0
+_MAX_PENDING_CALLS = 16
+_BINDING_PENDING = False
+_CHANGES_BINDING = frozenset({
+    "connect", "disconnect", "open_circuit", "new_circuit", "save_circuit",
+    "create_schematic_from_netlist", "apply_native_sweep_patch_to_copy", "do_command_line",
+})
+_STATEFUL = _CHANGES_BINDING | {
+    "run_transient", "run_dc_operating_point", "run_ac_sweep", "run_ac_single_frequency",
+    "run_native_parameter_sweep", "stop_simulation", "set_input_data_sampled",
+    "set_input_data_raw", "clear_input_data", "set_output_request", "set_rlc_value",
+}
 
 
-def _call_finished(_future: Any) -> None:
-    global _PENDING_CALLS
+def _call_finished(_future: Any, *, binding: bool) -> None:
+    global _PENDING_CALLS, _BINDING_PENDING
     with _SUBMISSION_LOCK:
         _PENDING_CALLS -= 1
+        if binding:
+            _BINDING_PENDING = False
 
 
 _TOOL_PROFILE = selected_tool_profile()
@@ -300,6 +312,17 @@ def _invoke_tool_on_worker_thread(function: Any, args: tuple, kwargs: dict) -> A
 class MultisimMCPServer(MCPServer):
     """MCPServer that serializes calls to the isolated Multisim worker."""
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._deferred: dict[str, Callable[[], Any]] = {}
+        super().__init__(*args, **kwargs)
+
+    def register_visible(self, names: list[str]) -> None:
+        """Compile validated schemas only for pages selected on this stdio connection."""
+        for name in names:
+            if name in _WINDOW.visible and name in self._deferred:
+                self._deferred[name]()
+                del self._deferred[name]
+
     def resource(self, uri: str, **kwargs: Any) -> Any:
         if _PLATFORM and not (_PLATFORM.supports_experiments and uri.startswith("multisim://experiments/")):
             return lambda function: function
@@ -326,15 +349,18 @@ class MultisimMCPServer(MCPServer):
                         context: Context | None = None) -> Any:
         if _WINDOW.active and name not in _WINDOW.visible:
             raise ToolError("Tool unavailable. Use discover_tools and refresh tools/list.")
-        return await super().call_tool(name, arguments, context)
+        result = await super().call_tool(name, arguments, context)
+        if (arguments.get("compact") is False or arguments.get("include_aligned_frames")
+                or name in {"get_output_data", "read_experiment_artifact"}
+                or (name not in _WINDOW.allowed and name != "discover_tools")):
+            return result
+        return compact_json_response(result)
 
     async def list_tools(self) -> list[Any]:
         """List tools with schemas normalized for the DSH registration subset."""
         tools = await super().list_tools()
         return [
-            tool.model_copy(
-                update={"input_schema": normalize_dsh_tool_schema(tool.input_schema)}
-            )
+            discovery_entry(tool)
             for tool in tools if not _WINDOW.active or tool.name in _WINDOW.visible
         ]
 
@@ -349,8 +375,15 @@ class MultisimMCPServer(MCPServer):
                 # tests while omitting it from MCP tools/list for this process.
                 return function
             reporting = _wrap_with_tool_error_reporting(function)
+
+            def publish(handler: Any) -> None:
+                if _WINDOW.active and name not in _WINDOW.visible:
+                    self._deferred[name] = functools.partial(register, handler)
+                else:
+                    register(handler)
+
             if not com_serialized:
-                register(reporting)
+                publish(reporting)
                 return function
 
             @functools.wraps(reporting)
@@ -362,22 +395,22 @@ class MultisimMCPServer(MCPServer):
                     args,
                     kwargs,
                 )
-                global _PENDING_CALLS
+                global _PENDING_CALLS, _BINDING_PENDING
                 with _SUBMISSION_LOCK:
-                    ac_args = {"run_ac_single_frequency": 4, "run_ac_sweep": 7}
-                    gain_task = name in ac_args and (
-                        len(args) > ac_args[name] or kwargs.get("project_path") is not None
-                        or kwargs.get("active_filter") is not None
-                    )
-                    if _PENDING_CALLS and (name == "run_transient" or gain_task):
-                        raise ToolError("后台任务忙，未提交仿真。Worker busy. Simulation not queued.")
+                    # Never queue writes across a project change, even after
+                    # cancellation of the client that requested the switch.
+                    if (_BINDING_PENDING or _PENDING_CALLS >= _MAX_PENDING_CALLS
+                            or (_PENDING_CALLS and name in _STATEFUL)):
+                        raise ToolError("后台任务忙，本次请求未提交。Worker busy. Request not queued.")
+                    binding = name in _CHANGES_BINDING
                     pending = _WORKER_EXECUTOR.submit(invoke)
                     _PENDING_CALLS += 1
+                    _BINDING_PENDING = binding
                     # A cancelled client must not unlock an active COM operation.
-                    pending.add_done_callback(_call_finished)
+                    pending.add_done_callback(functools.partial(_call_finished, binding=binding))
                 return await asyncio.wrap_future(pending, loop=loop)
 
-            register(serialized)
+            publish(serialized)
             # Direct imports and unit tests retain the original synchronous API.
             return function
 
@@ -439,6 +472,9 @@ if _WINDOW.active:
             result = _WINDOW.search(query, offset)
         except ValueError as exc:
             raise ToolError(str(exc)) from exc
+        # Complete registration synchronously before notifying a client that
+        # may immediately call the selected tool without another tools/list.
+        mcp.register_visible(result["tools"])
         if result["changed"]:
             if ctx.protocol_version in MODERN_PROTOCOL_VERSIONS:
                 await ctx.notify_tools_changed()
@@ -2626,6 +2662,7 @@ def _require_schematic_prerequisites(parsed: Any) -> None:
                 for kind in missing_used
             )
         )
+    from .multisim_client import Ms14Codec
     for tool in ("ewd", "ewe"):
         try:
             Ms14Codec._base_cmd(tool)
