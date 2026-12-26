@@ -206,6 +206,8 @@ Linux/Docker 仅提供 MCP 工具发现和兼容性诊断，不能运行 Multisi
 
 遇到授权或连接变化时，先看 `runtime_status` 的 `support_summary`。实验和按需模式默认返回摘要，传 `compact=false` 可看完整诊断。恢复仅限当前进程和独立 worker，系统注册表、授权与客户端配置保持原样。
 
+开发版重复安装会核对依赖、命令入口和项目文件，检查通过的环境会跳过 pip。前端与 worker 同时安装时共用一次构建。Multisim 14.3 另存后仍指向原件时，程序会核验新副本并在空闲时重新绑定。[安装复用与回退](docs/EDA_INSTALL.md) · [截图与仿真恢复](docs/MULTI_CLIENT_INSTALL.md) · [版本验证范围](docs/COMPATIBILITY.md)
+
 使用已发布版本或需要指定输出目录时，仍可从源码手动生成本地元件模板包。
 
 ```powershell

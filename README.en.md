@@ -152,6 +152,17 @@ private desktop. Ordinary diagnostics and MCP initialization never activate
 Multisim. Set `MULTISIM_MCP_PACK_HOME` to choose an absolute parent directory.
 An explicit template directory always takes precedence.
 
+The development source installer verifies the active interpreter, dependencies,
+launcher, installed files and board resources before skipping pip. A frontend
+and worker that both need installation share one freshly built Python wheel.
+Their binary dependencies stay separate. For an offline upgrade rehearsal,
+see [the local wheel verifier](tools/verify_local_upgrade.py).
+
+On Multisim 14.3 a successful SaveAs can leave the original circuit active.
+When the new copy, original binding and idle state can all be confirmed, the
+worker opens the new copy once and verifies its path. It also validates image
+exports in a staging directory. An uncertain save or simulation is never replayed.
+
 Experiment and on-demand profiles default to a compact `runtime_status`.
 Pass `compact=false` for the full details. Recovery is process-local and
 leaves system registration, license settings and client files untouched.

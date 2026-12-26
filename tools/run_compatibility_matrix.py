@@ -20,9 +20,9 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "mcp_server"))
 
-from multisim_mcp.multisim_client import (  # noqa: E402
-    MultisimClient,
-    runtime_diagnostics,
+from multisim_mcp.com_worker_client import (  # noqa: E402
+    MultisimWorkerProcess,
+    worker_runtime_diagnostics,
 )
 from multisim_mcp.multisim_compat import build_compatibility_matrix  # noqa: E402
 
@@ -55,9 +55,20 @@ def run(target_versions: list[str], output: Path) -> dict[str, Any]:
     if output.exists():
         raise FileExistsError("output must be a new directory")
     output.mkdir(parents=True)
-    runtime = runtime_diagnostics()
-    _write_json(output / "runtime.json", runtime)
-    if not runtime.get("runtime_compatible"):
+    worker = MultisimWorkerProcess()
+    try:
+        runtime = worker_runtime_diagnostics(worker)
+        _write_json(output / "runtime.json", runtime)
+        safe = (
+            runtime.get("runtime_compatible") is True and runtime.get("windows") is True
+            and runtime.get("python_bits") == 32 and runtime.get("private_desktop") is True
+            and runtime.get("worker_isolated") is True
+        )
+        if safe:
+            probe = worker.call("client", "native_capability_probe", create_blank=True, rpc_timeout=30)
+    finally:
+        worker.close()
+    if not safe:
         matrix = build_compatibility_matrix(
             target_versions or ["unknown-runtime"], detected_version=""
         )
@@ -66,12 +77,6 @@ def run(target_versions: list[str], output: Path) -> dict[str, Any]:
         _write_manifest(output)
         return matrix
 
-    client = MultisimClient()
-    probe: dict[str, Any] = {}
-    try:
-        probe = client.native_capability_probe(create_blank=True)
-    finally:
-        client.close()
     _write_json(output / "native-api.json", probe)
     detected = str(probe.get("version", ""))
     matrix = build_compatibility_matrix(

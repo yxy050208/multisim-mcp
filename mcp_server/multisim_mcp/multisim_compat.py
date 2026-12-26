@@ -7,11 +7,16 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 
-_VERSION_RE = re.compile(r"(?P<major>\d+)(?:\.(?P<minor>\d+))?(?:\.(?P<patch>\d+))?")
+_VERSION_RE = re.compile(
+    r"(?:NI\s+)?(?:Multisim\s+)?(?P<major>[1-9]\d*)(?:\.(?P<minor>\d+))?(?:\.(?P<patch>\d+))?",
+    re.I | re.ASCII,
+)
 
 
 def parse_multisim_version(value: str) -> tuple[int, int, int]:
-    match = _VERSION_RE.search(str(value or ""))
+    """Never truncate a build or interpret another product's version as Multisim."""
+    text = str(value or "").strip()
+    match = _VERSION_RE.fullmatch(text) if len(text) <= 64 else None
     if not match:
         return (0, 0, 0)
     return tuple(int(match.group(name) or 0) for name in ("major", "minor", "patch"))
@@ -78,14 +83,19 @@ def compatibility_matrix_entry(
     detected_tuple = parse_multisim_version(detected_text)
     target_known = target_tuple[0] > 0
     same_version = bool(target_known and detected_tuple[0] > 0 and target_tuple == detected_tuple)
-    has_probe = isinstance(native_probe, Mapping)
+    observed = native_probe.get("capabilities") if isinstance(native_probe, Mapping) else None
+    has_probe = (
+        isinstance(observed, Mapping) and bool(observed)
+        and ("version" not in native_probe or parse_multisim_version(native_probe["version"]) == detected_tuple)
+        and all(native_probe.get(key, True) for key in ("app_members", "circuit_members"))
+    )
     if not target_known:
         status = "unsupported"
     elif same_version and has_probe:
         status = "api-verified"
     else:
         status = "unverified"
-    capabilities = dict(native_probe.get("capabilities", {})) if has_probe else {}
+    capabilities = dict(observed) if has_probe else {}
     return {
         "schema_version": 1,
         "target_version": target_text,
