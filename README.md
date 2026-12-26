@@ -176,7 +176,7 @@ COM worker，服务重启后未完成任务会安全地重新排队。
   -Python32 C:\path\to\python32\python.exe
 ```
 
-配置会写入 `generated-config/`。将对应 JSON 的 `mcpServers.multisim` 节点复制到
+开发版一次启动 Python 即可生成 12 份配置。重复执行默认保留 `generated-config/` 中已有的文件，只补缺项。显式指定 `-Force` 才会替换，写入失败会回退本批改动。将对应 JSON 的 `mcpServers.multisim` 节点复制到
 Qwen、ChatGPT、DeepSeek 或其他支持 MCP 的 Agent 配置后重启客户端，再调用
 `runtime_status` 自检。完整边界见 [`多 Agent 安装说明`](docs/MULTI_CLIENT_INSTALL.md)。
 
@@ -200,7 +200,9 @@ Linux/Docker 仅提供 MCP 工具发现和兼容性诊断，不能运行 Multisi
 `runtime_status` 会返回 `introspection-only`；所有 COM 自动化能力仍要求上述 Windows
 环境。根目录 `Dockerfile` 用于 Glama 等目录验证 MCP 协议和工具定义。
 
-从源码安装并生成本地元件模板包：
+**已有本机模板包的用户**使用开发版时，保留原来的 `MULTISIM_MCP_TEMPLATE_DIR` 即可。服务在后台检查 1.3.2 起已验证的 Multisim 14.3 本机包，离线补齐缺失的扩展，失败时继续使用原包。首次生成及缺少授权来源的处理见[本机模板维护](docs/NATIVE_COMPONENT_PROBING.md)。
+
+首次从源码安装并生成本地元件模板包可使用以下命令。
 
 ```powershell
 cd mcp_server

@@ -135,7 +135,16 @@ a separate redistribution review. The public repository should contain the
 extractor, manifest, code, tests, and documentation—not extracted samples,
 decoded designs, type-library dumps, experiment output, or development wheels.
 
-Users generate a local component pack from their own installation:
+The development build checks existing Multisim 14.3 packs from 1.3.2 and
+1.3.3 in the background. Keep `MULTISIM_MCP_TEMPLATE_DIR` unchanged. Missing
+extensions are derived from licensed local sources into a separate cache.
+The original files stay first in the search order. Set
+`MULTISIM_MCP_TEMPLATE_AUTO_REPAIR=0` to use the original directory alone.
+The Windows source installer generates all client fragments in one Python
+process, preserves existing files unless `-Force` is specified and rolls back
+the batch on write errors.
+
+For a first installation, generate a local pack from your own installation.
 
 ```powershell
 $env:PYTHONPATH = (Resolve-Path .\mcp_server).Path

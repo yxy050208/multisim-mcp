@@ -84,7 +84,8 @@ OIDC 暂存并由维护者 2FA 审批。完整步骤见
   `compare_design_variants` 时选择 `optimization`（或 `full`）；
   `evaluate_design_patch` 在 `experiment`、`optimization` 和 `full` 中可用；
   `diagnose_design` 在四种 profile 中均可用；
-- `MULTISIM_MCP_TEMPLATE_DIR`：本地组件模板包；
+- `MULTISIM_MCP_TEMPLATE_DIR` 指向原有本机模板目录。1.3.4 开发版会在后台检查支持的 14.3 本机包。运行 `runtime_status` 可查看 `template_maintenance`。
+- `MULTISIM_MCP_TEMPLATE_AUTO_REPAIR=0` 可关闭自动补齐。自定义目录可设置 `MULTISIM_MCP_SAMPLES_ROOT` 和 `MULTISIM_MCP_LICENSED_PACK`。编解码器可通过 `MULTISIM_MCP_EWD`、`MULTISIM_MCP_EWE` 指定。详见[本机模板维护](../../docs/NATIVE_COMPONENT_PROBING.md)。
 - `MULTISIM_MCP_WORKDIR`：实验工作目录；
 - `MULTISIM_MCP_ARTIFACT_EXPORT_DIR`：允许导出产物的根目录。
 - 自然语言工程工具包括 RC、RLC 和 OPAMP 的 plan/run 入口；后台运行使用

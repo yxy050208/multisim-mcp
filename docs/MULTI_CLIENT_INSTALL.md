@@ -2,6 +2,18 @@
 
 客户端负责启动本地 MCP 服务，模型负责理解任务。使用已有客户端的模型时，无需在 EDA-mcp 中再次填写模型密钥。服务不会自动修改客户端配置、授权工具或安装 EDA 软件。
 
+## Windows 源码安装与升级
+
+开发版可在仓库根目录用 Windows PowerShell 5.1 一次生成全部 12 份客户端配置。只需一个客户端时可把 `all` 改为其名称。保留已有的 `-FrontendPython`、`-Output` 和 `-OnDemand` 用法。
+
+```powershell
+.\tools\install-agent.ps1 -Client all -Python32 "$env:MULTISIM_MCP_WORKER_PYTHON"
+```
+
+32 位检查与全部片段生成共用一个 Python 进程。默认在 `generated-config` 补齐缺少的文件。已有文件按原字节保留，不改宿主设置。需要重新生成已有配置时先检查输出位置，再显式传入 `-Force`。写入失败会撤回本次新增并恢复已替换的片段。若有其他程序同时修改文件，会保留对方的内容并提示本地备份位置。直接使用 Python 生成器的单文件 `--output` 仍会拒绝覆盖冲突。
+
+原有 Multisim 连接继续用已配置的模板目录。开发版后台维护的范围、缺项和回退见[本机模板维护](NATIVE_COMPONENT_PROBING.md)。
+
 ## 快速诊断客户端
 
 在运行 EDA-mcp 的 Python 环境执行。第一条自动查找 WorkBuddy 的用户配置，第二条适合核对尚未导入的本地片段。
