@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Callable
@@ -37,7 +38,26 @@ def _decode(path: Path) -> None:
         gdip.GdiplusShutdown(token)
 
 
-def export_image(export: Callable[[int, str], object], target: Path, fmt: int) -> str:
+def _complete(staged: Path, magic: bytes, fmt: int) -> bool:
+    if staged.is_symlink():
+        raise RuntimeError("Unexpected link in image staging directory")
+    if not staged.is_file() or staged.stat().st_size < len(magic):
+        return False
+    with staged.open("rb") as source:
+        if source.read(len(magic)) != magic:
+            raise RuntimeError("Multisim returned the wrong image format")
+        if fmt == 2:
+            size = int.from_bytes(source.read(4), "little")
+            return size >= 14 and size == staged.stat().st_size
+        end = b"IEND\xaeB\x60\x82" if fmt == 0 else b"\xff\xd9"
+        if staged.stat().st_size < len(magic) + len(end):
+            return False
+        source.seek(-len(end), 2)
+        return source.read() == end
+
+
+def export_image(export: Callable[[int, str], object], target: Path, fmt: int, *,
+                 check_binding: Callable[[], None] | None = None) -> str:
     formats = {0: (".png", b"\x89PNG\r\n\x1a\n"), 1: (".jpg", b"\xff\xd8"), 2: (".bmp", b"BM")}
     if fmt not in formats:
         raise ValueError("image_format must be 0 (PNG), 1 (JPEG) or 2 (BMP)")
@@ -45,18 +65,21 @@ def export_image(export: Callable[[int, str], object], target: Path, fmt: int) -
     with TemporaryDirectory(dir=target.parent, prefix=".ms-img-") as folder:
         staged = Path(folder) / ("image" + extension)
         export(fmt, str(staged))
-        if not staged.is_file() or staged.is_symlink():
-            raise RuntimeError("Multisim did not produce a new schematic image")
-        with staged.open("rb") as source:
-            if source.read(len(magic)) != magic:
-                raise RuntimeError("Multisim returned the wrong image format")
-            if fmt in (0, 1):
-                end = b"IEND\xaeB\x60\x82" if fmt == 0 else b"\xff\xd9"
-                if staged.stat().st_size < len(magic) + len(end):
-                    raise RuntimeError("Truncated schematic image")
-                source.seek(-len(end), 2)
-                if source.read() != end:
-                    raise RuntimeError("Truncated schematic image")
+        # The COM export can return before its file writer flushes. Inspect
+        # only this private file. Do not redispatch a successful COM call.
+        for delay in (0.025, 0.075, 0.0):
+            try:
+                if _complete(staged, magic, fmt):
+                    break
+            except PermissionError as exc:
+                if getattr(exc, "winerror", None) != 32:  # sharing violation
+                    raise
+            if delay:
+                time.sleep(delay)
+        else:
+            raise RuntimeError("Multisim did not produce a complete new schematic image")
         _decode(staged)
+        if check_binding:
+            check_binding()
         staged.replace(target)
     return str(target)

@@ -193,6 +193,8 @@ def checked_diagnostic(value: Any) -> dict[str, str] | None:
     if not isinstance(reason, str) or reason not in _REASONS:
         return None
     result = {"stage": stage, "reason": reason}
+    if stage == "GetCircuitImage" and reason == "busy" and value.get("retry") == "exhausted":
+        result["retry"] = "exhausted"
     for key in ("hresult", "inner_hresult"):
         code = value.get(key)
         if (isinstance(code, str) and len(code) == 10 and code.startswith("0x")

@@ -21,6 +21,19 @@ def _running() -> bool:
     return b'"multisim.exe"' in result.stdout.lower()
 
 
+def _wait_for_shutdown() -> None:
+    """A previous isolated process may outlive its COM client during shutdown."""
+    # Only recheck a positive process observation under our exclusive lease.
+    # A failed check, a competing lease or an occupied host never permits COM.
+    if not _running():
+        return
+    for delay in (0.2, 0.4, 0.8):
+        time.sleep(delay)
+        if not _running():
+            return
+    raise RuntimeError("Multisim already open in another session")
+
+
 class NativeSession:
     """A named handle is released by Windows even after a hard worker timeout."""
 
@@ -46,11 +59,7 @@ class NativeSession:
             try:
                 if existed:
                     raise RuntimeError("Another worker owns Multisim")
-                if _running():
-                    # Allow a previous clean COM shutdown to finish.
-                    time.sleep(0.35)
-                    if _running():
-                        raise RuntimeError("Multisim already open in another session")
+                _wait_for_shutdown()
             except BaseException:
                 self.release()
                 raise

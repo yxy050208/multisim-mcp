@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Callable, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional, TypeVar
 
 try:
     import pythoncom as _pythoncom
@@ -30,7 +30,7 @@ win32_client: Any = _win32_client
 
 from multisim_mcp import __version__
 from multisim_mcp.native_diagnostics import (
-    PROG_ID, com_registration, diagnostic, native_stage, registration_failure,
+    PROG_ID, com_registration, diagnostic, error_diagnostic, native_stage, registration_failure,
 )
 from multisim_mcp.native_image import export_image
 from multisim_mcp.native_session import NativeSession
@@ -39,6 +39,19 @@ from multisim_mcp.safety import NPX_DOWNLOAD_ENV, env_flag
 
 
 CODEC_PACKAGE = "electronics-workbench-decoder@0.2.0"
+_T = TypeVar("_T")
+
+
+def _read_when_busy(read: Callable[[], _T]) -> _T:
+    """Repeat one rejected COM read. Never replay an activation or a write."""
+    try:
+        return read()
+    except Exception as exc:
+        # A nested operation has already applied its own recovery policy.
+        if error_diagnostic(exc) or diagnostic("Circuit", "failed", exc)["reason"] != "busy":
+            raise
+    time.sleep(0.05)
+    return read()
 
 
 def native_capability_flags(circuit_members: Iterable[str]) -> dict[str, Any]:
@@ -159,6 +172,7 @@ class MultisimClient:
         self._session = NativeSession()
         self._app: Any = None
         self._circuit: Any = None
+        self._bound_file: str | None = None
         self._connected_by_client = False
         self._prog_id = PROG_ID
 
@@ -210,11 +224,11 @@ class MultisimClient:
         with native_stage("Connect", "connection_failed"):
             try:
                 app = self._ensure_app()
-                if not app.IsConnected:
+                if not _read_when_busy(lambda: app.IsConnected):
                     self._circuit = None
                     self._connected_by_client = False
                     app.Connect()
-                    if not app.IsConnected:
+                    if not _read_when_busy(lambda: app.IsConnected):
                         raise RuntimeError("Multisim did not confirm the connection")
                     self._connected_by_client = True
                 return app
@@ -234,13 +248,46 @@ class MultisimClient:
         if self._circuit is None:
             with native_stage("Circuit", "unbound"):
                 raise RuntimeError("No circuit is open")
+        if self._bound_file is not None:
+            self._check_binding(self._circuit)
         return self._circuit
+
+    @staticmethod
+    def _filename(circuit: Any, *, expect_path: bool) -> str:
+        name = _read_when_busy(lambda: circuit.FileName)
+        if expect_path and not name:
+            # OpenFile can return a valid proxy before FileName is populated.
+            # Query that proxy again, never call OpenFile again.
+            time.sleep(0.05)
+            name = circuit.FileName
+        if name is None and not expect_path:
+            return ""  # New, unsaved circuits need not have a disk name yet.
+        if not isinstance(name, str):
+            raise RuntimeError("Cannot verify the active circuit file")
+        return name
+
+    def _check_binding(self, circuit: Any) -> None:
+        if circuit is not self._circuit:
+            with native_stage("Circuit", "wrong_circuit"):
+                raise RuntimeError("Circuit binding changed during operation")
+        if self._bound_file is None:
+            return
+        with native_stage("Circuit", "wrong_circuit"):
+            try:
+                active = self._filename(circuit, expect_path=bool(self._bound_file))
+                if os.path.normcase(active) != os.path.normcase(self._bound_file):
+                    raise RuntimeError("Multisim changed the active circuit")
+            except Exception as exc:
+                if diagnostic("Circuit", "failed", exc)["reason"] != "busy":
+                    self._circuit = None
+                raise
 
     def connect(self) -> dict:
         app = self._connect_app()
         with native_stage("Connect"):
             try:
-                return {"connected": True, "version": str(app.VersionInfo), "path": str(app.Path)}
+                return {"connected": True, "version": str(_read_when_busy(lambda: app.VersionInfo)),
+                        "path": str(_read_when_busy(lambda: app.Path))}
             except Exception:
                 self._circuit = None
                 raise
@@ -275,11 +322,12 @@ class MultisimClient:
             if not os.path.isfile(absolute):
                 raise FileNotFoundError(f"circuit file not found: {absolute}")
             circuit = self._connect_app().OpenFile(absolute)
-            info = self._circuit_info(circuit)
+            info = self._circuit_info(circuit, expect_path=True)
             with native_stage("OpenFile", "wrong_circuit"):
-                if not os.path.samefile(absolute, info["file"]):
+                if not os.path.isabs(info["file"]) or not os.path.samefile(absolute, info["file"]):
                     raise RuntimeError("Multisim returned a different circuit")
             self._circuit = circuit
+            self._bound_file = info["file"]
             return info
 
     def new_circuit(self) -> dict:
@@ -288,20 +336,23 @@ class MultisimClient:
             circuit = self._connect_app().NewFile()
             info = self._circuit_info(circuit)
             self._circuit = circuit
+            self._bound_file = info["file"]
             return info
 
     def circuit_info(self) -> dict:
-        return self._circuit_info(self.circuit)
+        with native_stage("Circuit"):
+            return self._circuit_info(self.circuit, expect_path=bool(self._bound_file),
+                                      filename=self._bound_file)
 
     @staticmethod
-    def _circuit_info(circuit: Any) -> dict:
+    def _circuit_info(circuit: Any, *, expect_path: bool = False, filename: str | None = None) -> dict:
         if circuit is None:
             raise RuntimeError("Multisim did not return a circuit")
         return {
-            "name": str(circuit.CircuitName),
-            "file": str(circuit.FileName),
-            "state": int(circuit.SimulationState),
-            "last_error": clean_error(str(circuit.LastErrorMessage)),
+            "file": filename if filename is not None else MultisimClient._filename(circuit, expect_path=expect_path),
+            "name": str(_read_when_busy(lambda: circuit.CircuitName)),
+            "state": int(_read_when_busy(lambda: circuit.SimulationState)),
+            "last_error": clean_error(str(_read_when_busy(lambda: circuit.LastErrorMessage))),
         }
 
     @staticmethod
@@ -338,6 +389,7 @@ class MultisimClient:
             self._circuit = None
             with native_stage("NewFile"):
                 circuit = app.NewFile()
+                self._bound_file = self._filename(circuit, expect_path=False)
                 self._circuit = circuit
         app_members = self._typeinfo_members(app)
         circuit_members = self._typeinfo_members(circuit) if circuit is not None else []
@@ -375,7 +427,8 @@ class MultisimClient:
         return list(self.circuit.EnumInputs(input_type) or ())
 
     def enum_outputs(self, output_type: int = 0) -> list:
-        return list(self.circuit.EnumOutputs(output_type) or ())
+        with native_stage("EnumOutputs"):
+            return list(_read_when_busy(lambda: self.circuit.EnumOutputs(output_type)) or ())
 
     def set_output_request(
         self,
@@ -433,7 +486,7 @@ class MultisimClient:
             enum = getattr(self.circuit, "EnumOutputs", None)
             if enum is None and requested:
                 return requested
-            available = enum(0) if enum else []
+            available = _read_when_busy(lambda: enum(0)) if enum else []
             if not isinstance(available, (tuple, list)):
                 available = []
             if requested and requested in available:
@@ -451,7 +504,7 @@ class MultisimClient:
 
     def _require_idle(self) -> None:
         with native_stage("RunSimulation", "running"):
-            if int(self.circuit.SimulationState) != 0:
+            if int(_read_when_busy(lambda: self.circuit.SimulationState)) != 0:
                 raise RuntimeError("A simulation is already running")
 
     def _check_probes(self, names: list[str]) -> None:
@@ -460,7 +513,7 @@ class MultisimClient:
             enum = getattr(circuit, "EnumOutputs", None)
             if enum is None:
                 return  # Older hosts may not implement discovery.
-            available = enum(0)
+            available = _read_when_busy(lambda: enum(0))
             if available is not None and not isinstance(available, (tuple, list)):
                 raise RuntimeError("Unexpected Multisim output list")
             if any(name not in (available or ()) for name in names):
@@ -481,7 +534,7 @@ class MultisimClient:
                             pending.remove(name)
                             ready.append(name)
                     except Exception as exc:
-                        if diagnostic("OutputReady", "failed", exc)["reason"] != "busy":
+                        if error_diagnostic(exc) or diagnostic("OutputReady", "failed", exc)["reason"] != "busy":
                             raise
                         if time.monotonic() + 0.05 >= deadline:
                             raise
@@ -493,8 +546,10 @@ class MultisimClient:
         return not self._wait_outputs([output_name], seconds)[1]
 
     def _read_analysis(self, name: str, max_points: int, *, transient: bool) -> dict:
+        circuit = self.circuit
         with native_stage("GetOutputData"):
-            data = self.get_output_data(name, max_points)
+            data = _read_when_busy(lambda: self.get_output_data(name, max_points))
+            self._check_binding(circuit)
         with native_stage("GetOutputData", "invalid_data"):
             rows = data.get("rows")
             if (not rows or (transient and len(rows) < 2) or not rows[0]
@@ -504,6 +559,15 @@ class MultisimClient:
                 raise RuntimeError("Incomplete or non-finite Multisim output data")
             return data
 
+    @staticmethod
+    def _validate_collection(output_names: list[str], timeout: float, max_points: int) -> None:
+        if not output_names:
+            raise ValueError("output_names must contain at least one output")
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("timeout must be finite and greater than zero")
+        if type(max_points) is not int or max_points <= 0:
+            raise ValueError("max_points must be a positive integer")
+
     def _collect_analysis_outputs(
         self,
         analysis: str,
@@ -511,11 +575,7 @@ class MultisimClient:
         timeout: float,
         max_points: int,
     ) -> dict:
-        if not output_names:
-            raise ValueError("output_names must contain at least one output")
-        if max_points <= 0:
-            raise ValueError("max_points must be greater than zero")
-
+        self._validate_collection(output_names, timeout, max_points)
         ready_names, pending = self._wait_outputs(output_names, timeout)
 
         result: dict[str, Any] = {
@@ -571,28 +631,32 @@ class MultisimClient:
         output_name = self._resolve_probe(output_name)
         self.clear_output_request(output_name)
         with native_stage("SetOutputRequest"):
+            self._check_binding(circuit)
             circuit.SetOutputRequest(output_name, 0, sample_rate, num_samples, bool(repeat_flag))
         started = False
         try:
             with native_stage("RunSimulation"):
+                self._check_binding(circuit)
                 circuit.RunSimulation(duration, False)
                 started = True
             ready = self.wait_ready(output_name, timeout)
+            self._check_binding(circuit)
             result: dict[str, Any] = {"ready": ready, "state": None}
             if ready:
                 with native_stage("RunSimulation"):
-                    result["state"] = int(circuit.SimulationState)
+                    result["state"] = int(_read_when_busy(lambda: self.circuit.SimulationState))
                 result.update(self._read_analysis(output_name, max_points, transient=True))
             else:
                 with suppress(Exception):
-                    result["state"] = int(circuit.SimulationState)
+                    result["state"] = int(_read_when_busy(lambda: self.circuit.SimulationState))
                 result.update(timed_out=True, stop_succeeded=False, last_error="",
                               diagnostic=diagnostic("OutputReady", "timeout"))
                 with suppress(Exception):
                     result["last_error"] = clean_error(str(circuit.LastErrorMessage))
                 with suppress(Exception):
+                    self._check_binding(circuit)
                     circuit.StopSimulation()
-                    result["stop_succeeded"] = int(circuit.SimulationState) == 0
+                    result["stop_succeeded"] = int(_read_when_busy(lambda: self.circuit.SimulationState)) == 0
                 result["request_cleared"] = self.clear_output_request(output_name)["cleared"]
                 result["diagnostic"]["message_zh"] = (
                     "仿真超时，已停止并清理本次请求，未自动重跑。"
@@ -603,6 +667,7 @@ class MultisimClient:
         except Exception:
             if started:
                 with suppress(Exception):
+                    self._check_binding(circuit)
                     circuit.StopSimulation()
             self.clear_output_request(output_name)
             raise
@@ -623,32 +688,41 @@ class MultisimClient:
         self._check_probes(output_names)
         requested = []
         started = False
+        result = None
         try:
             for name in output_names:
                 self.clear_output_request(name)
                 requested.append(name)
                 with native_stage("SetOutputRequest"):
+                    self._check_binding(circuit)
                     circuit.SetOutputRequest(name, 0, sample_rate, num_samples, False)
             with native_stage("RunSimulation"):
+                self._check_binding(circuit)
                 circuit.RunSimulation(duration, False)
                 started = True
-            return self._collect_analysis_outputs("tran", output_names, timeout, max_points)
+            result = self._collect_analysis_outputs("tran", output_names, timeout, max_points)
+            return result
         finally:
+            # The timeout path in _collect_analysis_outputs has already tried
+            # to stop this run. A failed StopSimulation is never replayed.
             with suppress(Exception):
-                if started and int(circuit.SimulationState) != 0:
+                if started and not (result and result.get("timed_out")) and int(self.circuit.SimulationState) != 0:
+                    self._check_binding(circuit)
                     circuit.StopSimulation()
+            cleared = True
             for name in requested:
-                self.clear_output_request(name)
+                if not self.clear_output_request(name)["cleared"]:
+                    cleared = False
+            if result and result.get("timed_out"):
+                result["request_cleared"] = cleared
 
     def run_dc_operating_point(
         self, output_names: list[str], timeout: float = 30.0, max_points: int = 200
     ) -> dict:
-        if not output_names:
-            raise ValueError("output_names must contain at least one output")
-        circuit = self.circuit
+        self._validate_collection(output_names, timeout, max_points)
         self._require_idle()
         with native_stage("DoDCOperatingPoint"):
-            circuit.DoDCOperatingPoint(bstr_array(output_names))
+            self.circuit.DoDCOperatingPoint(bstr_array(output_names))
         return self._collect_analysis_outputs("dc", output_names, timeout, max_points)
 
     def run_ac_sweep(
@@ -661,12 +735,10 @@ class MultisimClient:
         timeout: float = 60.0,
         max_points: int = 2000,
     ) -> dict:
-        if not output_names:
-            raise ValueError("output_names must contain at least one output")
-        circuit = self.circuit
+        self._validate_collection(output_names, timeout, max_points)
         self._require_idle()
         with native_stage("DoACSweep"):
-            circuit.DoACSweep(
+            self.circuit.DoACSweep(
                 sweep_type,
                 num_points,
                 start_frequency,
@@ -684,12 +756,10 @@ class MultisimClient:
         timeout: float = 30.0,
         max_points: int = 200,
     ) -> dict:
-        if not output_names:
-            raise ValueError("output_names must contain at least one output")
-        circuit = self.circuit
+        self._validate_collection(output_names, timeout, max_points)
         self._require_idle()
         with native_stage("DoACSingleFrequency"):
-            circuit.DoACSingleFrequency(frequency, bstr_array(output_names))
+            self.circuit.DoACSingleFrequency(frequency, bstr_array(output_names))
         return self._collect_analysis_outputs(
             "ac_single", output_names, timeout, max_points
         )
@@ -746,13 +816,61 @@ class MultisimClient:
 
     def save_circuit(self, path: Optional[str] = None) -> str:
         if path:
-            return str(self.circuit.SaveAs(os.path.abspath(path)))
+            target = os.path.abspath(path)
+            circuit = self.circuit
+            original = self._bound_file
+            fresh = not os.path.lexists(target)
+            try:
+                with native_stage("Circuit"):
+                    result = circuit.SaveAs(target)
+                    if result is False:
+                        raise RuntimeError("Multisim did not confirm SaveAs")
+                with native_stage("Circuit", "wrong_circuit"):
+                    active = self._filename(circuit, expect_path=True)
+                    if not os.path.isfile(target):
+                        raise RuntimeError("SaveAs did not create the requested file")
+                    if os.path.isabs(active) and os.path.samefile(target, active):
+                        self._bound_file = active
+                    elif (fresh and original and os.path.isabs(original)
+                          and os.path.normcase(active) == os.path.normcase(original)
+                          and isinstance(result, str) and os.path.isabs(result)
+                          and os.path.normcase(os.path.abspath(result)) == os.path.normcase(target)
+                          and target.lower().endswith(".ms14") and not os.path.islink(target)
+                          and os.path.getsize(target) > 0):
+                        # 14.3 can save a copy while the COM proxy stays on the
+                        # source. Open only a fresh, distinct copy once, and let
+                        # open_circuit verify the returned FileName as usual.
+                        self._require_idle()
+                        self.open_circuit(target)
+                    else:
+                        raise RuntimeError("SaveAs did not confirm the requested circuit")
+            except Exception:
+                self._circuit = None
+                raise
+            return str(result)
         return str(self.circuit.Save())
 
     def get_circuit_image(self, path: str, image_format: int = 0) -> str:
         """Export using CircuitImageFormat: PNG=0, JPG=1, BMP=2."""
-        with native_stage("GetCircuitImage", "invalid_image"):
-            return export_image(self.circuit.GetCircuitImage, Path(os.path.abspath(path)), image_format)
+        target = Path(os.path.abspath(path))
+        circuit = self.circuit
+        if (self._bound_file and os.path.isabs(self._bound_file)
+                and (target == Path(self._bound_file) or (target.exists() and target.samefile(self._bound_file)))):
+            raise ValueError("The image destination cannot be the active circuit")
+        for attempt in (1, 2):
+            try:
+                with native_stage("GetCircuitImage", "invalid_image"):
+                    return export_image(circuit.GetCircuitImage, target, image_format,
+                                        check_binding=lambda: self._check_binding(circuit))
+            except Exception as exc:
+                info = error_diagnostic(exc) or {}
+                if info.get("stage") != "GetCircuitImage" or info.get("reason") != "busy":
+                    raise
+                if attempt == 2:
+                    setattr(exc, "native_diagnostic", {**info, "retry": "exhausted"})
+                    raise
+                time.sleep(0.05)
+                self._check_binding(circuit)
 
     def report_netlist(self, path: str, probes_flag: bool = False, fmt: int = 0) -> str:
         return str(self.circuit.ReportNetlist(bool(probes_flag), fmt, os.path.abspath(path)))
@@ -882,7 +1000,7 @@ class MultisimClient:
         started_at = time.monotonic()
         self._require_idle()
         self.circuit.DoCommandLine(command_file, log_file)
-        state = int(self.circuit.SimulationState)
+        state = int(_read_when_busy(lambda: self.circuit.SimulationState))
         deadline = time.monotonic() + timeout
         cancelled = False
         while time.monotonic() < deadline:
@@ -896,7 +1014,7 @@ class MultisimClient:
             if cancel_requested is not None and cancel_requested():
                 cancelled = True
                 break
-            state = int(self.circuit.SimulationState)
+            state = int(_read_when_busy(lambda: self.circuit.SimulationState))
             if state == 0:
                 break
         timed_out = state != 0 and not cancelled

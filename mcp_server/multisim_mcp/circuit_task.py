@@ -161,7 +161,8 @@ def run_task(*, project_path: str | None, netlist: str | None, probe_net: str | 
         except RuntimeError as exc:
             # Only retry a rejected, read-only export. A lost RPC is never replayed.
             info = error_diagnostic(exc) or {}
-            if info.get("stage") != "GetCircuitImage" or info.get("reason") != "busy" or image.exists():
+            if (info.get("stage") != "GetCircuitImage" or info.get("reason") != "busy"
+                    or info.get("retry") == "exhausted" or image.exists()):
                 raise
             time.sleep(0.1)
             _binding(client.circuit_info(), design)
