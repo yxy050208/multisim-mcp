@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import nullcontext
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -65,6 +66,39 @@ def initialize_multisim(worker: Path | None) -> None:
         print("Multisim template setup deferred until first native use.", file=sys.stderr)
 
 
+def _local_wheel(python: Path, work: Path) -> Path | None:
+    """Stage only backend metadata. Failed builds cannot pollute pip's fallback."""
+    direct = work / "direct"
+    direct.mkdir()
+    try:
+        subprocess.run(
+            [str(python), "-B", str(ROOT / "tools/install_runtime.py"), "--stream-wheel", str(direct)],
+            cwd=PACKAGE, check=True, capture_output=True, timeout=60,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        wheels = list(direct.glob("multisim_mcp-*-py3-none-any.whl"))
+        if len(wheels) == 1:
+            return wheels[0]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    print("Using the standard pip build.", file=sys.stderr)
+    return None
+
+
+def _install_local(command: list[str], wheel: Path, same_version: bool) -> None:
+    """Avoid a direct_url.json pointing pip freeze at a deleted temporary file."""
+    from packaging.utils import parse_wheel_filename
+    name, version, _, _ = parse_wheel_filename(wheel.name)
+    digest = sha256(wheel.read_bytes()).hexdigest()
+    pinned = wheel.parent / "project.txt"
+    pinned.write_text(f"{name}=={version} --hash=sha256:{digest}\n", encoding="ascii")
+    # Even if pip has additional find-links configured, only this build is valid.
+    options = ["--force-reinstall"] if same_version else []
+    subprocess.run([*command, *options, "--no-deps", "--no-index", "--find-links", str(wheel.parent),
+                    "--require-hashes", "-r", str(pinned)], check=True,
+                   env=dict(os.environ, PIP_FIND_LINKS=wheel.parent.as_uri()))
+
+
 def install_runtimes(worker: Path | None, geometry: bool) -> None:
     """Check each environment independently. A universal wheel can serve both Python ABIs."""
     extras = ("pcb-geometry",) if geometry else ()
@@ -92,23 +126,32 @@ def install_runtimes(worker: Path | None, geometry: bool) -> None:
     # Only share a wheel built by this invocation. Never install a stale
     # artifact from an existing dist/ directory or the other runtime's deps.
     shared = len(pending) == 2
-    with tempfile.TemporaryDirectory(prefix="eda-mcp-wheel-") if shared else nullcontext() as tmp:
-        source = PACKAGE
-        if shared:
+    stream = pending[0][2].get("stream") is True and all(state.get("deps_ready") is True
+                                                        for _, _, state in pending)
+    with tempfile.TemporaryDirectory(prefix="eda-mcp-wheel-") if shared or stream else nullcontext() as tmp:
+        source = _local_wheel(pending[0][0], Path(tmp)) if stream else None
+        streamed = source is not None
+        if source is None and shared:
             subprocess.run([str(frontend), "-m", "pip", "wheel", "--no-deps", "--wheel-dir",
                             tmp, *build_flags, str(PACKAGE)], check=True)
             wheels = list(Path(tmp).glob("multisim_mcp-*-py3-none-any.whl"))
             if len(wheels) != 1:
                 raise OSError("Expected one portable Multisim MCP wheel")
             source = wheels[0]
+        if source is not None:
             build_flags = []
+        else:
+            source = PACKAGE
         for python, groups, state in pending:
             requirement = str(source) + (f"[{','.join(groups)}]" if groups else "")
             command = [str(python), "-m", "pip", "install"]
+            if streamed:
+                _install_local(command, source, state.get("same_version") is True)
+                continue
             # pip may silently skip a changed local wheel carrying an already
             # installed version. Resolve missing extras first, then replace
             # only our wheel, never force-reinstall the dependency graph.
-            replace = shared and state.get("same_version") is True
+            replace = source != PACKAGE and state.get("same_version") is True
             if not replace or state.get("deps_ready") is not True:
                 subprocess.run([*command, *build_flags, requirement], check=True)
             if replace:

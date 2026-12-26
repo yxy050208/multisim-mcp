@@ -7,11 +7,13 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -36,7 +38,7 @@ class RuntimeInstallTests(unittest.TestCase):
 
     @staticmethod
     def worker_probe(ready):
-        return subprocess.CompletedProcess([], 0, json.dumps({"ready": ready, "local_build": False}))
+        return subprocess.CompletedProcess([], 0, json.dumps({"ready": ready, "local_build": False, "deps_ready": True}))
 
     def test_dual_cold_start_builds_once_and_keeps_extras_on_frontend(self):
         commands = []
@@ -97,6 +99,105 @@ class RuntimeInstallTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 install(self.worker, False)
             run.assert_called_once()
+
+    def test_single_streamed_wheel_repairs_the_project_without_changing_dependencies(self):
+        self.inspect.return_value.update(stream=True, same_version=True, deps_ready=True)
+        commands = []
+
+        def run(args, **kwargs):
+            commands.append(args)
+            if "--stream-wheel" in args:
+                self.assertEqual(kwargs["cwd"], ROOT / "mcp_server")
+                (Path(args[-1]) / "multisim_mcp-1.3.3-py3-none-any.whl").touch()
+            else:
+                self.assertEqual(Path(args[-1]).read_text().strip(), "multisim-mcp==1.3.3 --hash=sha256:" +
+                                 sha256(b"").hexdigest())
+
+        with patch("subprocess.run", side_effect=run):
+            install(None, False)
+        self.assertEqual(len(commands), 2)
+        self.assertEqual(commands[1][:8], [self.python, "-m", "pip", "install", "--force-reinstall",
+                                           "--no-deps", "--no-index", "--find-links"])
+        self.assertIn("--require-hashes", commands[1])
+        self.assertFalse(Path(commands[1][-1]).parent.exists())
+
+    def test_unresolved_dependencies_keep_normal_pip_resolution(self):
+        self.inspect.return_value.update(stream=True, deps_ready=False)
+        with patch("subprocess.run") as run:
+            install(None, True)
+        run.assert_called_once_with([self.python, "-m", "pip", "install", "--no-build-isolation",
+                                     str(ROOT / "mcp_server") + "[pcb-geometry]"], check=True)
+
+    def test_failed_stream_leaves_no_partial_wheel_for_shared_build(self):
+        self.inspect.return_value.update(stream=True, deps_ready=True)
+        commands = []
+
+        def run(args, **kwargs):
+            commands.append(args)
+            if len(commands) == 1:
+                return self.worker_probe(False)
+            if "--stream-wheel" in args:
+                (Path(args[-1]) / "multisim_mcp-1.3.2-py3-none-any.whl").touch()
+                raise subprocess.CalledProcessError(1, args)
+            if "wheel" in args:
+                folder = Path(args[args.index("--wheel-dir") + 1])
+                (folder / "multisim_mcp-1.3.3-py3-none-any.whl").touch()
+
+        with patch("subprocess.run", side_effect=run), redirect_stderr(StringIO()):
+            install(self.worker, True)
+        self.assertEqual(len(commands), 5)
+        self.assertTrue(commands[3][-1].endswith("1.3.3-py3-none-any.whl[pcb-geometry]"))
+        self.assertTrue(commands[4][-1].endswith("1.3.3-py3-none-any.whl"))
+
+
+class BuildRecipeTests(unittest.TestCase):
+    def test_build_recipe_changes_disable_the_shortcut(self):
+        package = ROOT / "mcp_server"
+        config = runtime._config(package)
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertTrue(runtime._can_stream(package, config))
+            config["project"]["version"] = "1.3.4"
+            self.assertTrue(runtime._can_stream(package, config))
+            config["tool"]["setuptools"]["include-package-data"] = True
+            self.assertFalse(runtime._can_stream(package, config))
+
+    @unittest.skipUnless(runtime.dependencies_ready(["setuptools>=77"]), "Requires local setuptools>=77")
+    def test_streamed_wheel_matches_standard_wheel_with_entries_and_board_assets(self):
+        package = ROOT / "mcp_server"
+        config = runtime._config(package)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "mcp_server"
+            direct, standard = root / "direct", root / "standard"
+            direct.mkdir()
+            standard.mkdir()
+            # Build away from the checkout. No stale build/lib or local
+            # egg-info may influence either wheel or leak into the source.
+            shutil.copytree(package / "multisim_mcp", source / "multisim_mcp",
+                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.xml", "*.ms14"))
+            for filename in ("setup.py", "pyproject.toml", "README.md", "LICENSE", "MANIFEST.in"):
+                shutil.copyfile(package / filename, source / filename)
+            for path in runtime._inputs(package, config).values():
+                if not path.is_relative_to(package):
+                    dest = root / path.relative_to(ROOT)
+                    dest.parent.mkdir(exist_ok=True, parents=True)
+                    shutil.copyfile(path, dest)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("PIP_")}
+            for args in (
+                [str(ROOT / "tools/install_runtime.py"), "--stream-wheel", str(direct)],
+                ["-c", "from setuptools.build_meta import build_wheel; import sys; build_wheel(sys.argv[1])",
+                 str(standard)],
+            ):
+                subprocess.run([sys.executable, "-B", *args], cwd=source, check=True, env=env, capture_output=True)
+            wheel, = standard.glob("*.whl")
+            with ZipFile(wheel) as reference, ZipFile(direct / wheel.name) as actual:
+                self.assertCountEqual(actual.namelist(), reference.namelist())
+                for name in reference.namelist():
+                    expected, content = reference.read(name), actual.read(name)
+                    if name.endswith(".dist-info/RECORD"):
+                        self.assertCountEqual(content.splitlines(), expected.splitlines())
+                    else:
+                        self.assertEqual(content, expected, name)
 
 
 class SourceMatchTests(unittest.TestCase):
@@ -173,3 +274,9 @@ class SourceMatchTests(unittest.TestCase):
         self.assertFalse(runtime.dependencies_ready(["packaging>=9999"]))
         self.assertFalse(runtime.dependencies_ready(["packaging[extra-not-provided]"]))
         self.assertFalse(runtime.dependencies_ready(["malformed dependency()"]))
+
+    def test_cached_dependency_metadata_still_checks_each_version_constraint(self):
+        lookup = runtime.metadata.distribution
+        with patch.object(runtime.metadata, "distribution", wraps=lookup) as get_dist:
+            self.assertFalse(runtime.dependencies_ready(["Packaging>=9999", "packaging>=23"]))
+            self.assertEqual([call.args[0] for call in get_dist.call_args_list].count("packaging"), 1)
