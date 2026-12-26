@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -14,7 +15,9 @@ import tempfile
 ROOT = Path(__file__).resolve().parent
 PACKAGE = ROOT / "mcp_server"
 sys.path.insert(0, str(PACKAGE))
+sys.path.insert(0, str(ROOT / "tools"))
 
+import install_runtime
 from multisim_mcp.connections import CLIENTS, add_discovery_option, add_model_options, client_extension, render_client_config
 from multisim_mcp.platform_profiles import PLATFORM_PROFILES, connection_name, platform_environment
 
@@ -62,6 +65,56 @@ def initialize_multisim(worker: Path | None) -> None:
         print("Multisim template setup deferred until first native use.", file=sys.stderr)
 
 
+def install_runtimes(worker: Path | None, geometry: bool) -> None:
+    """Check each environment independently. A universal wheel can serve both Python ABIs."""
+    extras = ("pcb-geometry",) if geometry else ()
+    frontend = Path(sys.executable)
+    targets = [(frontend, extras, install_runtime.inspect_runtime(PACKAGE, extras))]
+    if worker:
+        # The script validates interpreter bitness and version before pip runs.
+        result = subprocess.run([str(worker), "-B", str(ROOT / "tools/install_runtime.py")],
+                                check=True, stdout=subprocess.PIPE, encoding="utf-8",
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if not worker.samefile(frontend):
+            try:
+                state = json.loads(result.stdout.splitlines()[-1])
+                if not all(type(state[key]) is bool for key in ("ready", "local_build")):
+                    raise ValueError("Invalid worker probe")
+            except (ValueError, TypeError, KeyError, IndexError):
+                raise OSError("Cannot verify the requested Multisim worker interpreter.") from None
+            targets.append((worker, (), state))
+    pending = [(python, groups, state) for python, groups, state in targets if not state["ready"]]
+    if len(pending) < len(targets):
+        print(f"Reusing {len(targets) - len(pending)} verified MCP installation(s).", file=sys.stderr)
+    if not pending:
+        return
+    build_flags = ["--no-build-isolation"] if pending[0][2]["local_build"] else []
+    # Only share a wheel built by this invocation. Never install a stale
+    # artifact from an existing dist/ directory or the other runtime's deps.
+    shared = len(pending) == 2
+    with tempfile.TemporaryDirectory(prefix="eda-mcp-wheel-") if shared else nullcontext() as tmp:
+        source = PACKAGE
+        if shared:
+            subprocess.run([str(frontend), "-m", "pip", "wheel", "--no-deps", "--wheel-dir",
+                            tmp, *build_flags, str(PACKAGE)], check=True)
+            wheels = list(Path(tmp).glob("multisim_mcp-*-py3-none-any.whl"))
+            if len(wheels) != 1:
+                raise OSError("Expected one portable Multisim MCP wheel")
+            source = wheels[0]
+            build_flags = []
+        for python, groups, state in pending:
+            requirement = str(source) + (f"[{','.join(groups)}]" if groups else "")
+            command = [str(python), "-m", "pip", "install"]
+            # pip may silently skip a changed local wheel carrying an already
+            # installed version. Resolve missing extras first, then replace
+            # only our wheel, never force-reinstall the dependency graph.
+            replace = shared and state.get("same_version") is True
+            if not replace or state.get("deps_ready") is not True:
+                subprocess.run([*command, *build_flags, requirement], check=True)
+            if replace:
+                subprocess.run([*command, "--force-reinstall", "--no-deps", str(source)], check=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     options = ("all", *PLATFORM_PROFILES)
@@ -102,18 +155,7 @@ def main(argv: list[str] | None = None) -> int:
         for path, content in snippets.items():
             if not args.force and path.exists() and path.read_text(encoding="utf-8") != content:
                 raise FileExistsError(f"Existing connection differs: {path}. Use --force to replace it.")
-        interpreters = [Path(sys.executable)]
-        if worker:
-            subprocess.run([str(worker), "-c",
-                            "import struct, sys; sys.exit(0 if struct.calcsize('P') == 4 and sys.version_info >= (3, 10) "
-                            "else 'The Multisim worker requires 32-bit Python 3.10 or newer.')"], check=True)
-            if not worker.samefile(sys.executable):
-                interpreters.append(worker)
-        for python in interpreters:
-            package = str(PACKAGE)
-            if python == interpreters[0] and "lceda-pro" in selected and sys.maxsize > 2**32:
-                package += "[pcb-geometry]"
-            subprocess.run([str(python), "-m", "pip", "install", package], check=True)
+        install_runtimes(worker, "lceda-pro" in selected and sys.maxsize > 2**32)
         for path, content in snippets.items():
             write_connection(path, content, args.force)
             print(path.resolve())

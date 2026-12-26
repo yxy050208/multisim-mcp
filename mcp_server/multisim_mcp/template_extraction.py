@@ -50,7 +50,21 @@ def extract_templates(
     kind: str,
     output_dir: Path,
 ) -> list[Path]:
+    return extract_sample_templates(source, [(refdes, kind)], output_dir)
+
+
+def extract_sample_templates(
+    source: Path, parts: list[tuple[str, str]], output_dir: Path,
+) -> list[Path]:
+    """Parse the sample once. Only copies of selected nodes are edited."""
     root = parse_native_xml(source).getroot()
+    return [path for refdes, kind in parts
+            for path in _extract_component(root, source, refdes, kind, output_dir)]
+
+
+def _extract_component(
+    root: ET.Element, source: Path, refdes: str, kind: str, output_dir: Path,
+) -> list[Path]:
     component_item: ET.Element | None = None
     component: ET.Element | None = None
     for item in root.iter("Item"):

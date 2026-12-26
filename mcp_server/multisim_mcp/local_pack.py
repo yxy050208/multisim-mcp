@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import shutil
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from .com_worker_client import MultisimWorkerProcess
 from .multisim_client import Ms14Codec
 from .template_extraction import (
     extract_structural_templates,
-    extract_templates,
+    extract_sample_templates,
     extract_probe_templates,
 )
 from .template_extensions import extend
@@ -67,6 +68,35 @@ EXTRACTIONS = (
 )
 
 
+def _extract_samples(samples_root: Path, output: Path, temp: Path, codec) -> tuple[Path, list[str]]:
+    """Overlap independent decodes only. Release each XML tree after its group."""
+    groups: dict[str, list[tuple[str, str]]] = {}
+    for item in EXTRACTIONS:
+        groups.setdefault(item.sample, []).append((item.refdes, item.kind))
+
+    def decode(index: int, sample: str) -> Path:
+        source = samples_root / sample
+        copy = temp / f"{index}-{source.name}"
+        shutil.copyfile(source, copy)
+        # parse_native_xml already handles the decoder's occasional trailing NUL.
+        return Path(codec.decode(str(copy))["xml"])
+
+    written = []
+    with ThreadPoolExecutor(max_workers=3, thread_name_prefix="multisim-sample") as pool:
+        tasks = {name: pool.submit(decode, i, name)
+                 for i, name in enumerate(dict.fromkeys([*groups, PROBE_SAMPLE]))}
+        try:
+            for name, parts in groups.items():
+                paths = extract_sample_templates(tasks[name].result(), parts, output)
+                written.extend(path.name for path in paths)
+            probe = tasks[PROBE_SAMPLE].result()
+            written.extend(path.name for path in extract_probe_templates(probe, output))
+            return tasks[RLC_SAMPLE].result(), written
+        finally:
+            for task in tasks.values():
+                task.cancel()
+
+
 def build_pack(samples_root: Path, output: Path, force: bool, *,
                worker: MultisimWorkerProcess | None = None, decoder=None) -> dict:
     samples_root = samples_root.expanduser().resolve()
@@ -90,42 +120,17 @@ def build_pack(samples_root: Path, output: Path, force: bool, *,
     output.mkdir(parents=True, exist_ok=True)
 
     codec = decoder or Ms14Codec()
-    written: list[str] = []
-    decoded_by_sample: dict[str, Path] = {}
     with tempfile.TemporaryDirectory(prefix="multisim-mcp-pack-") as temp:
         temp_root = Path(temp)
-        for item in EXTRACTIONS:
-            decoded = decoded_by_sample.get(item.sample)
-            if decoded is None:
-                source = samples_root / item.sample
-                local_copy = temp_root / source.name
-                # Same filenames in different folders are disambiguated by a stable index.
-                if local_copy.exists():
-                    local_copy = temp_root / f"{len(decoded_by_sample)}-{source.name}"
-                shutil.copy2(source, local_copy)
-                decoded = Path(codec.decode(str(local_copy))["xml"])
-                payload = decoded.read_bytes()
-                if b"\x00" in payload:
-                    # The third-party decoder occasionally emits a trailing NUL
-                    # for otherwise valid XML. Remove only that invalid byte.
-                    decoded.write_bytes(payload.replace(b"\x00", b""))
-                decoded_by_sample[item.sample] = decoded
-            for path in extract_templates(decoded, item.refdes, item.kind, output):
-                written.append(path.name)
-        probe_copy = temp_root / "probe-source.ms14"
-        shutil.copy2(samples_root / PROBE_SAMPLE, probe_copy)
-        probe_xml = Path(codec.decode(str(probe_copy))["xml"])
-        probe_xml.write_bytes(probe_xml.read_bytes().replace(b"\x00", b""))
-        written.extend(path.name for path in extract_probe_templates(probe_xml, output))
+        rlc, written = _extract_samples(samples_root, output, temp_root, codec)
         # Installed samples may retain a much older file format than the local
         # application. Generate a blank design through the licensed Automation
         # API so structural scaffolding always matches the installed Multisim.
         blank_ms14 = temp_root / "multisim-mcp-blank.ms14"
         owner = worker or MultisimWorkerProcess()
         try:
-            runtime = owner.diagnostics()
-            if not runtime.get("private_desktop") or not runtime.get("runtime_compatible"):
-                raise RuntimeError("无法确认 32 位独立桌面，未启动 Multisim。")
+            # The RPC verifies the private desktop and negotiated capability
+            # under the worker lock, including when routed through a task budget.
             connection = owner.call("system", "prepare_template_shell", str(blank_ms14),
                                     rpc_timeout=25.0)
             if not blank_ms14.is_file() or not blank_ms14.stat().st_size:
@@ -134,11 +139,8 @@ def build_pack(samples_root: Path, output: Path, force: bool, *,
             if worker is None:
                 owner.close()
         blank_xml = Path(codec.decode(str(blank_ms14))["xml"])
-        blank_payload = blank_xml.read_bytes()
-        if b"\x00" in blank_payload:
-            blank_xml.write_bytes(blank_payload.replace(b"\x00", b""))
         for path in extract_structural_templates(
-            decoded_by_sample[RLC_SAMPLE], output, minimal_source=blank_xml
+            rlc, output, minimal_source=blank_xml
         ):
             written.append(path.name)
 

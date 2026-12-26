@@ -20,6 +20,14 @@ python install.py kicad ngspice --client codex
 
 安装命令打印配置文件的路径。默认生成 Claude Desktop 的 `mcpServers` JSON，目录为 `.multisim-mcp/connections/claude-desktop/`。将所选文件里的条目加入客户端现有配置，重启客户端即可使用。`--client` 也支持 `codex`、`deepseek-harness`、`generic` 以及 [Qwen Code、Claude Code、Grok、WorkBuddy、混元与 CC Switch](MULTI_CLIENT_INSTALL.md)。通用连接名为 `eda`，各平台分别使用 `eda-kicad` 等名字。重复安装可以复用相同的配置。用 `--output-dir` 指定其他目录，或用 `--force` 更新安装器生成的片段。
 
+## 开发版 1.3.4 的重复安装
+
+首次安装会优先检查本机构建依赖。前端和 32 位 worker 均需更新时，共用本次构建的一份纯 Python wheel。各解释器仍独立安装自己的依赖，嘉立创的几何扩展只安装到 64 位前端。
+
+再次运行原命令时，安装器核对解释器、包版本、依赖版本约束、命令入口、项目源文件、附带的板卡资源和安装记录。看到 `Reusing` 表示对应环境可复用。无法确认时交给 pip 处理。同版本包内容变化也会触发重新安装。已有客户端配置继续受 `--force` 保护。
+
+初始化 Multisim 时每个核心样例仅解码一次。同一样例中的元件共享解析结果，最多并发执行三个独立解码任务。COM 调用仍由一个私有 worker 串行执行。MCP 握手和纯文件操作不触发原生建包。
+
 ## 复用本机软件
 
 - **Multisim** 接入使用 Windows 上的 32 位 COM worker。可直接用装有 pywin32 的 32 位 Python 运行安装命令。64 位前端可以用 `python install.py multisim --worker-python "C:\path\to\python32\python.exe"` 同时安装 worker 的 Python 包。配置会记录这个解释器的位置。1.3.4 开发版首次安装会尝试用本机授权的 14.3 样例与 ewd/ewe 自动初始化模板，暂时无法生成时保留安装和配置，首次原生生成时再试。[Multisim 安装说明](MULTI_CLIENT_INSTALL.md)

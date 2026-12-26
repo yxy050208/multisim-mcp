@@ -20,6 +20,14 @@ with patch.object(sys, "path", sys.path.copy()):
 
 
 class SourceInstallTest(unittest.TestCase):
+    def setUp(self):
+        # These tests cover the ordinary cold pip path regardless of whether
+        # the CI host already has an identical checkout installed.
+        probe = patch.object(install.__globals__["install_runtime"], "inspect_runtime",
+                             return_value={"ready": False, "local_build": False})
+        probe.start()
+        self.addCleanup(probe.stop)
+
     @unittest.skipUnless(os.name == "nt", "Windows source installer")
     def test_first_native_setup_is_optional_and_inherits_worker(self):
         with (tempfile.TemporaryDirectory() as tmp, patch("subprocess.run") as run,
