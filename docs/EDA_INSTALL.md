@@ -42,6 +42,16 @@ PyPI 稳定版可用 `python -m pip install "multisim-mcp==1.3.3"` 安装。运�
 
 DSH web profile 使用 `dsh plugin --profile web add "multisim-mcp-dsh-plugin@1.3.3"`。将 `MULTISIM_MCP_PYTHON` 指向安装了同版 Python 核心的解释器，重启 profile 后调用 `mcp__multisim__runtime_status`。默认工具配置为 `experiment`。[插件安装说明](../integrations/deepseek-harness/README.md)
 
+## 缩短安装和启动等待
+
+1.3.4 开发版在本机依赖已经满足、构建工具可用且打包规则匹配时，直接将源码和板卡资源写入临时 wheel，用本次构建的 SHA-256 限定 pip 安装。两个解释器可共用一次构建。缺依赖、构建配置变化或快速构建失败时继续走标准 pip 流程。复装仍会核对当前解释器、依赖、入口和文件内容。
+
+支持动态刷新工具列表的客户端可用 `python install.py multisim --on-demand` 生成按需连接。启动时先提供 `runtime_status` 和 `discover_tools`，查找工具时才生成所选页的参数定义。只在启动时获取一次工具列表的客户端请保留默认配置。已安装的客户端配置不会被自动覆盖。
+
+同一连接内请等待打开或切换工程完成后再读写。忙时遇到“未提交”可在确认目标工程后发起新请求。若操作已经发出且结果未知，先复核文件和仿真状态，避免重复提交。授权被明确拒绝时会释放当前受管会话，不修改 NI 授权或注册表。
+
+[维护者复测方法](MULTISIM_SOAK.md)覆盖原生连续仿真、跨工程切换、并发和 Token 计量。
+
 ## 本地升级与回退验证
 
 维护者可以在源码根目录用已有 Python 依赖和可信的本地 wheel 演练升级与回退。以下 PowerShell 示例使用两个历史包和一个开发包。将路径换成本机文件，临时目录需已存在。开发包与历史包即使版本号相同，也会核对包内容和安装文件。省略 `--template-dir` 可复测空模板环境。
