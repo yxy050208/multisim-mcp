@@ -16,6 +16,15 @@ from unittest.mock import patch
 
 
 class AgentConfigTest(unittest.TestCase):
+    def test_custom_decoder_and_first_pack_paths_are_forwarded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            values = {"MULTISIM_MCP_" + key: str(Path(tmp) / name)
+                      for key, name in (("EWD", "ewd.js"), ("EWE", "ewe.js"), ("PACK_HOME", "packs"))}
+            with patch.dict(os.environ, values):
+                env = build_config("qwen", sys.executable, tmp, tmp)["mcpServers"]["multisim"]["env"]
+            for key, value in values.items():
+                self.assertEqual(Path(env[key]), Path(value))
+
     @unittest.skipUnless(os.name == "nt" and shutil.which("powershell.exe"), "requires Windows PowerShell")
     def test_powershell_installer_detects_interpreter_word_size(self):
         installer = Path(__file__).resolve().parents[2] / "tools" / "install-agent.ps1"

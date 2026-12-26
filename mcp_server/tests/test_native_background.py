@@ -136,7 +136,8 @@ class NativeBackgroundTests(unittest.TestCase):
     def test_timeout_restarts_without_replay(self):
         code = """
 import os, json, sys, time
-print(json.dumps(dict(event="ready", protocol_version=PROTOCOL, diagnostics=dict(python_bits=32))))
+print(json.dumps(dict(event="ready", pid=os.getpid(), protocol_version=PROTOCOL,
+                      diagnostics=dict(python_bits=32, private_desktop=True))))
 for line in sys.stdin:
     req = json.loads(line)
     if req["method"] == "shutdown":

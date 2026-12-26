@@ -202,7 +202,11 @@ Linux/Docker 仅提供 MCP 工具发现和兼容性诊断，不能运行 Multisi
 
 **已有本机模板包的用户**使用开发版时，保留原来的 `MULTISIM_MCP_TEMPLATE_DIR` 即可。服务在后台检查 1.3.2 起已验证的 Multisim 14.3 本机包，离线补齐缺失的扩展，失败时继续使用原包。首次生成及缺少授权来源的处理见[本机模板维护](docs/NATIVE_COMPONENT_PROBING.md)。
 
-首次从源码安装并生成本地元件模板包可使用以下命令。
+**1.3.4 开发版首次安装**。Windows 上已有授权的 Multisim 14.3、随附样例、32 位 worker 和本机 ewd/ewe 时，运行 `python install.py multisim` 会尝试在独立桌面生成模板。pip、DSH 和通用安装在首次生成电路或显式执行 `python -m multisim_mcp doctor --connect` 时初始化。普通自检和 MCP 握手不会启动 Multisim。可设置 `MULTISIM_MCP_PACK_HOME` 将新包放到 D 盘，已有自定义模板路径始终优先。
+
+遇到授权或连接变化时，先看 `runtime_status` 的 `support_summary`。实验和按需模式默认返回摘要，传 `compact=false` 可看完整诊断。恢复仅限当前进程和独立 worker，系统注册表、授权与客户端配置保持原样。
+
+使用已发布版本或需要指定输出目录时，仍可从源码手动生成本地元件模板包。
 
 ```powershell
 cd mcp_server

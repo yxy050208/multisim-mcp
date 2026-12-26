@@ -144,7 +144,19 @@ The Windows source installer generates all client fragments in one Python
 process, preserves existing files unless `-Force` is specified and rolls back
 the batch on write errors.
 
-For a first installation, generate a local pack from your own installation.
+In the 1.3.4 development build on Windows, `python install.py multisim` attempts
+first-use setup with the licensed Multisim 14.3 samples, the 32-bit worker and
+local ewd/ewe. For pip, DSH or universal installs, the first schematic build or
+`python -m multisim_mcp doctor --connect` can initialize the same pack on a
+private desktop. Ordinary diagnostics and MCP initialization never activate
+Multisim. Set `MULTISIM_MCP_PACK_HOME` to choose an absolute parent directory.
+An explicit template directory always takes precedence.
+
+Experiment and on-demand profiles default to a compact `runtime_status`.
+Pass `compact=false` for the full details. Recovery is process-local and
+leaves system registration, license settings and client files untouched.
+
+For released versions or a custom output location, manual generation remains available.
 
 ```powershell
 $env:PYTHONPATH = (Resolve-Path .\mcp_server).Path

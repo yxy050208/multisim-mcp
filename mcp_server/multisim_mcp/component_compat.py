@@ -297,7 +297,7 @@ def build_component_mapping_matrix(
     }
 
 
-def detect_multisim_version() -> str:
+def detect_multisim_version(*, prepare_templates: bool = False) -> str:
     """Read the installed Multisim version through a short-lived Worker."""
     from .com_worker_client import MultisimWorkerProcess, WorkerMultisimClient
     worker = MultisimWorkerProcess()
@@ -306,6 +306,9 @@ def detect_multisim_version() -> str:
         version = str(result.get("version", "")).strip()
         if not version:
             raise RuntimeError("Multisim did not report a version")
+        if prepare_templates:
+            from .first_run import ensure_for_build
+            ensure_for_build(worker)
         return version.removeprefix("Multisim ").strip()
     finally:
         worker.close()

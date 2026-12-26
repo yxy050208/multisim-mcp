@@ -169,47 +169,8 @@ def _local_pack_status(paths: list[Path]) -> dict[str, Any]:
 
 
 def _com_registration() -> dict[str, Any]:
-    """Inspect the 32-bit COM registration without activating Multisim."""
-    if os.name != "nt":
-        return {"registered": False, "status": "skipped", "clsid": None}
-    prog_id = _load_module("multisim_mcp.multisim_client").PROG_ID
-    try:
-        import winreg
-    except ImportError:
-        return {
-            "registered": False,
-            "status": "unknown",
-            "clsid": None,
-            "error": "winreg is unavailable",
-        }
-
-    access_modes = [winreg.KEY_READ]
-    wow64_32 = getattr(winreg, "KEY_WOW64_32KEY", 0)
-    if wow64_32:
-        access_modes.insert(0, winreg.KEY_READ | wow64_32)
-    errors: list[str] = []
-    for access in access_modes:
-        try:
-            with winreg.OpenKey(
-                winreg.HKEY_CLASSES_ROOT,
-                rf"{prog_id}\CLSID",
-                0,
-                access,
-            ) as key:
-                clsid = str(winreg.QueryValue(key, None)).strip()
-            return {
-                "registered": bool(clsid),
-                "status": "registered" if clsid else "missing",
-                "clsid": clsid or None,
-            }
-        except OSError as exc:
-            errors.append(str(exc))
-    return {
-        "registered": False,
-        "status": "missing",
-        "clsid": None,
-        "error": errors[-1] if errors else "COM registration was not found",
-    }
+    from .native_diagnostics import com_registration
+    return com_registration()
 
 
 def _codec_diagnostics() -> dict[str, Any]:
@@ -236,7 +197,9 @@ def _activation_diagnostics() -> dict[str, Any]:
         details = client.connect()
         value = details.get("connected") if isinstance(details, dict) else None
         if value is True:
-            return {"checked": True, "ready": True, "details": details}
+            from .first_run import initialize
+            return {"checked": True, "ready": True, "details": details,
+                    "initialization": initialize(worker)}
         info = diagnostic("Connect", "connection_failed" if value is False else "unconfirmed")
         return {"checked": True, "ready": False if value is False else None,
                 "diagnostic": info, "error": describe(info)}
@@ -319,7 +282,7 @@ def collect_doctor_report(
         _check(
             "python.architecture",
             "pass" if bits_ok else "fail",
-            _message(
+            describe(runtime["worker_diagnostic"]) if not bits_ok and runtime.get("worker_diagnostic") else _message(
                 language,
                 f"Multisim worker 为 {runtime['python_bits']} 位；主进程可为 32/64 位。",
                 f"The Multisim worker is {runtime['python_bits']}-bit; the "
@@ -340,7 +303,7 @@ def collect_doctor_report(
         )
     )
     versions = runtime.get("worker_version_check", {})
-    if versions.get("status") in {"older", "newer"}:
+    if versions.get("status") in {"older", "newer"} and "worker_installed_version" not in runtime:
         worker_version, frontend = versions["worker_version"], versions["frontend_version"]
         checks.append(_check(
             "worker.package_version", "warn",
@@ -381,7 +344,8 @@ def collect_doctor_report(
         )
     )
 
-    com = _com_registration()
+    com = runtime.get("com_registration") or _com_registration()
+    runtime["com_registration"] = com
     if com["status"] == "skipped":
         com_status = "skipped"
     elif com["registered"]:
@@ -390,42 +354,27 @@ def collect_doctor_report(
         com_status = "warn"
     else:
         com_status = "fail"
+    com_messages = {
+        "registered": ("已找到 32 位 Multisim COM 组件。", "32-bit Multisim Automation was found."),
+        "curver": ("已为当前进程选用已验证的版本化 COM 注册，未修改注册表。",
+                   "Using the verified versioned COM registration for this process only."),
+        "skipped": ("非 Windows 环境，已跳过 COM 检查。", "Skipped outside Windows."),
+        "unknown": ("无法读取 COM 注册。", "COM registration could not be read."),
+        "wrong_view": ("仅找到 64 位 COM 注册。", "Only the 64-bit COM registration was found."),
+        "invalid_clsid": ("COM 类标识无效。", "Invalid COM class identifier."),
+        "missing_server": ("缺少 32 位 COM 服务注册。", "Missing 32-bit COM server registration."),
+        "missing_binary": ("32 位 COM 组件路径无效或文件缺失。", "Missing or invalid 32-bit COM server path."),
+    }
     checks.append(
         _check(
-            "multisim.com_registration",
-            com_status,
-            _message(
-                language,
-                (
-                    "已找到 Multisim COM 注册。"
-                    if com["registered"]
-                    else (
-                        "非 Windows 环境，已跳过 Multisim COM 注册检查。"
-                        if com_status == "skipped"
-                        else "未找到 Multisim COM 注册。"
-                    )
-                ),
-                (
-                    "Multisim COM registration was found."
-                    if com["registered"]
-                    else (
-                        "The Multisim COM registration check was skipped outside Windows."
-                        if com_status == "skipped"
-                        else "Multisim COM registration was not found."
-                    )
-                ),
-            ),
-            (
-                None
-                if com["registered"] or com_status == "skipped"
-                else _message(
-                    language,
-                    "确认已安装并授权 Multisim 14+，然后从当前 Windows 用户启动一次 Multisim。",
-                    "Verify that licensed Multisim 14+ is installed, then start "
-                    "it once as the current Windows user.",
-                )
-            ),
-            prog_id=prog_id,
+            "multisim.com_registration", com_status,
+            _message(language, *com_messages.get(
+                com["status"], ("未找到 Multisim COM 注册。", "Multisim COM registration was not found.")
+            )),
+            _message(language, "请用 NI 安装器修复 Multisim 自动化组件，当前无法判断许可状态。",
+                     "Repair Multisim Automation using the NI installer. License status is unknown.")
+            if com_status == "fail" else None,
+            prog_id=com.get("prog_id", prog_id),
             clsid=com.get("clsid"),
             registry_status=com["status"],
         )
@@ -496,6 +445,9 @@ def collect_doctor_report(
         if not any((path / name).is_file() for path in paths)
     ]
     local_pack = _local_pack_status(paths)
+    initialization = activation.get("initialization", {})
+    if initialization.get("state") in ("initialized", "deferred"):
+        local_pack["initialization"] = initialization
     maintenance = completeness.get("maintenance", {})
     if maintenance:
         local_pack["maintenance"] = maintenance
@@ -561,8 +513,18 @@ def collect_doctor_report(
             "检查本机 14.3 授权样例、ewd 和目录权限，再运行 doctor。自定义文件不会被覆盖。",
             "Check local licensed 14.3 samples, ewd and folder permissions, then rerun doctor. Custom files are preserved.",
         )
+    elif initialization.get("state") == "deferred":
+        template_repair = _message(
+            language, initialization["message_zh"],
+            f"Automatic initialization deferred ({initialization['reason']}). Check local samples, codecs and worker.",
+        )
     elif template_status == "pass":
         template_repair = None
+    elif maintenance.get("state") == "pending":
+        template_repair = _message(
+            language, "首次生成原理图或运行 doctor --connect 时会在隔离桌面自动初始化本机模板。",
+            "The first native build or doctor --connect will initialize templates on a private desktop.",
+        )
     elif incompatible_pack or missing_templates or core_missing:
         template_repair = _message(
             language,
@@ -673,8 +635,9 @@ def collect_doctor_report(
         "confirmed" if activation["ready"] else
         "failed" if activation["ready"] is False else "unconfirmed"
     )
-    support = support_summary(runtime, connection)
-    support["diagnostic"] = activation.get("diagnostic")
+    failure = activation.get("diagnostic") or initialization.get("diagnostic")
+    support = support_summary(runtime, connection, failure)
+    support["diagnostic"] = failure
     support["full_workflow_ready"] = full_workflow_ready
     support["warnings"] = [item["id"] for item in checks if item["status"] == "warn"]
     support["failed_checks"] = [item["id"] for item in checks if item["status"] == "fail"]

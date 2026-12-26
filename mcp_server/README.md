@@ -13,6 +13,8 @@ Multisim 执行实验，并导出 `.ms14`、原理图、raw、CSV、SVG 和 Mark
 
 This distribution carries EDA-mcp 1.3.3. Its existing `multisim-mcp` command and installed client configuration support in-place upgrades. The universal connection and each platform can be selected independently.
 
+**Development branch for 1.3.4**. Existing local 14.3 packs from 1.3.2 and 1.3.3 can be checked and extended without overwriting the originals. With no template path configured, a native build that opens the circuit or an explicit `python -m multisim_mcp doctor --connect` prepares a local pack from licensed samples on a private Windows desktop. This requires local ewd/ewe and a 32-bit worker. Set `MULTISIM_MCP_PACK_HOME` to choose the parent directory or `MULTISIM_MCP_TEMPLATE_AUTO_REPAIR=0` to opt out. Offline builds and normal startup do not activate Multisim.
+
 Upgrade the frontend and worker together. Regenerate the licensed Multisim template pack in a new directory and keep the old pack for rollback. The package provides the Python server, CLI and optional loopback APIs for local clients. Native Multisim operations require a licensed local installation and a 32-bit COM worker. The MCP frontend supports 32-bit or 64-bit Python. [PyPI](https://pypi.org/project/multisim-mcp/1.3.3/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.3) · [Documentation](https://github.com/yxy050208/multisim-mcp/tree/main/docs)
 
 Linux hosts with ngspice can run SPICE simulation, complete experiments,

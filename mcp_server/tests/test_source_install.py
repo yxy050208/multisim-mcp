@@ -20,6 +20,23 @@ with patch.object(sys, "path", sys.path.copy()):
 
 
 class SourceInstallTest(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows source installer")
+    def test_first_native_setup_is_optional_and_inherits_worker(self):
+        with (tempfile.TemporaryDirectory() as tmp, patch("subprocess.run") as run,
+              patch.dict(os.environ, {"MULTISIM_MCP_TEMPLATE_DIR": ""}),
+              redirect_stdout(StringIO()), redirect_stderr(StringIO())):
+            run.side_effect = [None, None, OSError("unavailable")]
+            args = ["multisim", "--worker-python", sys.executable, "--output-dir", tmp]
+            self.assertEqual(install(args), 0)
+            call = run.call_args_list[-1]
+            self.assertEqual(call.args[0][-1], "multisim_mcp.first_run")
+            self.assertEqual(call.kwargs["env"]["MULTISIM_MCP_WORKER_PYTHON"], str(Path(sys.executable).resolve()))
+            self.assertTrue((Path(tmp) / "eda-multisim.json").is_file())
+            run.reset_mock(side_effect=True)
+            with patch.dict(os.environ, {"MULTISIM_MCP_TEMPLATE_DIR": tmp}):
+                self.assertEqual(install(["multisim", "--output-dir", tmp, "--force"]), 0)
+            run.assert_called_once()
+
     def test_host_formats_and_aliases_follow_platform_selection(self):
         for name, suffix in (("Gork", "toml"), ("grok-ui", "json"), ("ccswitch", "json"),
                              ("hunyuan", "json"), ("workbody", "json"), ("claudecode", "json")):

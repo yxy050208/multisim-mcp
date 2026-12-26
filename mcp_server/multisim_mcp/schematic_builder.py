@@ -3106,6 +3106,10 @@ def template_completeness(
             missing_by_kind[kind] = absent
     core_missing = sorted(kind for kind in missing_by_kind if kind in CORE_TEMPLATE_KINDS)
     extended_missing = sorted(kind for kind in missing_by_kind if kind not in CORE_TEMPLATE_KINDS)
+    if core_missing and not maintenance:
+        from .first_run import pending
+        if pending():
+            maintenance = {"state": "pending"}
     return {
         "search_paths": search_paths,
         "component_kinds": len(COMPONENT_DEFINITIONS),

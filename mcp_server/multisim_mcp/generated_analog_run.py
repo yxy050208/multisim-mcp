@@ -367,6 +367,8 @@ def run_generated_analog_project(proposal: Mapping[str, Any], output: str, *, ex
     result.update(success=False,mode="execute",stage="build",verification_status="failed")
     try:
         if source is None:
+            from .first_run import ensure_for_build
+            ensure_for_build()
             build = build_schematic(plan["netlist"],root/"source.xml",probe_nets=plan["probe_nets"])
             _write(root/"build.json",build)
             if build["unsupported"] or build["layout_validation"]["status"]!="pass":

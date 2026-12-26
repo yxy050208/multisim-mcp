@@ -24,6 +24,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from multisim_mcp.dsh_schema import normalize_dsh_tool_schema
 from multisim_mcp import __version__
 from multisim_mcp.api_contract import build_capabilities
+from multisim_mcp.runtime_summary import compact_runtime_status
 from multisim_mcp.engineering_capabilities import (
     component_mapping_capabilities,
     engineering_runtime_readiness,
@@ -851,8 +852,12 @@ def _backend_status(service: EdaApplicationService, requirements: dict[str, Any]
 def runtime_status(
     target_version: str | None = None,
     backend_requirements: dict[str, Any] | None = None,
+    compact: bool | None = None,
 ) -> dict:
-    """Check local EDA runtime compatibility without starting Multisim."""
+    """Check EDA prerequisites without activating Multisim. Use compact=false for full diagnostics."""
+    if compact is None:
+        compact = (_TOOL_PROFILE == "experiment" or _WINDOW.active
+                   or os.environ.get("MULTISIM_MCP_COMPACT_TRANSIENT") == "1")
     profile = tool_profile_status(_TOOL_PROFILE)
     if _WINDOW.active:
         profile.update(on_demand=True, visible_count=len(_WINDOW.visible),
@@ -868,12 +873,13 @@ def runtime_status(
         requirements = backend_requirements
         if target_version and not (requirements or {}).get("engine_version"):
             requirements = {**(requirements or {}), "engine_version": target_version}
-        return {
+        result = {
             "platform": _PLATFORM_ID,
             "tool_profile": profile,
             "native_runtime": _PLATFORM.probe(),
             **_backend_status(_eda_application_service(), requirements),
         }
+        return compact_runtime_status(result) if compact else result
     contract = build_capabilities(
         server_version=__version__, tool_profile=profile,
         target_version=target_version,
@@ -907,12 +913,14 @@ def runtime_status(
         "environment_variable": EXPERIMENT_BACKEND_ENV,
         "default": "multisim",
     }
-    if missing:
+    if completeness.get("maintenance", {}).get("state") == "pending":
+        result["template_setup_hint"] = "First native build or doctor --connect will initialize local templates."
+    elif missing:
         result["template_setup_hint"] = (
             "Run tools/bootstrap_local_component_pack.py and set "
             "MULTISIM_MCP_TEMPLATE_DIR."
         )
-    return result
+    return compact_runtime_status(result) if compact else result
 
 
 @mcp.tool()
@@ -1618,6 +1626,8 @@ def schematic_component_catalog(target_version: str | None = None) -> dict:
         "template_setup_hint": (
             None
             if templates_ready
+            else "First native build or doctor --connect will initialize local templates."
+            if completeness.get("maintenance", {}).get("state") == "pending"
             else "Generate a local pack and set MULTISIM_MCP_TEMPLATE_DIR."
         ),
         "unavailable_kinds": completeness["unavailable_kinds"],
@@ -2623,6 +2633,11 @@ def _require_schematic_prerequisites(parsed: Any) -> None:
             problems.append(f"{tool}/ewe codec unavailable: {exc}")
             break
     if problems:
+        if completeness.get("maintenance", {}).get("state") == "pending":
+            raise RuntimeError(
+                "Schematic templates pending. Offline builds do not activate Multisim. "
+                "Run python -m multisim_mcp doctor --connect to initialize on a private desktop."
+            )
         raise RuntimeError(
             "Schematic prerequisites are not ready: "
             + "; ".join(problems)
@@ -2668,19 +2683,24 @@ def _create_schematic_impl(
     if not parsed.components:
         raise ValueError("The netlist contains no supported components")
 
-    _require_schematic_prerequisites(parsed)
-
     output_path = Path(output_ms14).expanduser().resolve()
     if output_path.suffix.lower() != ".ms14":
         raise ValueError("output_ms14 must end with .ms14")
     xml_path = Path(str(output_path) + ".xml")
     image = Path(image_path).expanduser().resolve() if image_path else None
-    preflight_paths = [output_path, xml_path]
+    layout_report_path = output_path.with_name(output_path.stem + ".layout-validation.json")
+    preflight_paths = [output_path, xml_path, layout_report_path]
     if image is not None:
         preflight_paths.append(image)
     for path in preflight_paths:
         if path.exists() and not overwrite:
             raise FileExistsError(f"Refusing to overwrite existing file: {path}")
+    if verify and (open_after_build or image_path):
+        from .first_run import ensure_for_build
+        # A standalone build can fail before open_circuit. Do not leave the
+        # long-lived server session holding the temporary blank design.
+        ensure_for_build(experiment_worker)
+    _require_schematic_prerequisites(parsed)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     selected_probes = probe_nets if include_experimental_probes else []
@@ -2695,7 +2715,6 @@ def _create_schematic_impl(
     )
     # Persist the deterministic geometry preflight next to the editable
     # schematic so later import/repair steps can inspect the exact build.
-    layout_report_path = output_path.with_name(output_path.stem + ".layout-validation.json")
     if layout_report_path.exists() and not overwrite:
         raise FileExistsError(f"Refusing to overwrite existing file: {layout_report_path}")
     layout_report_path.write_text(

@@ -25,6 +25,12 @@ def template_search_paths() -> list[Path]:
     override = os.environ.get(TEMPLATE_PACK_ENV)
     if override:
         root = Path(override).expanduser().resolve()
+    else:
+        from .first_run import managed_pack
+        root = managed_pack()
+        if root is not None and not (root / "local-pack-manifest.json").is_file():
+            root = None
+    if root is not None:
         paths.append(root)
         from .template_maintenance import maintain
         overlay = maintain(root).overlay
@@ -33,14 +39,15 @@ def template_search_paths() -> list[Path]:
     local_only = os.environ.get(TEMPLATE_ONLY_ENV, "").strip().lower() in {
         "1", "true", "yes", "on"
     }
-    if not (override and local_only):
+    if not (root is not None and local_only):
         paths.append(TEMPLATE_DIR)
     return paths
 
 
 def start_template_maintenance() -> None:
     """Warm the same lazy lookup used by CLI and builds, off the stdio handshake."""
-    if os.environ.get(TEMPLATE_PACK_ENV):
+    from .first_run import managed_pack
+    if os.environ.get(TEMPLATE_PACK_ENV) or managed_pack() is not None:
         import threading
         threading.Thread(target=template_search_paths, name="local-template-check", daemon=False).start()
 

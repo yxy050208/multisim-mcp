@@ -124,6 +124,8 @@ def run_benchmark(output: str | Path) -> dict[str, Any]:
                               "scope": "generated ideal divider and RC low-pass; native Multisim COM", "candidates": []}
     try:
         from .multisim_client import Ms14Codec
+        from .first_run import ensure_for_build
+        ensure_for_build()
         for name, netlist in (
             ("divider", "* Divider\nV1 in 0 DC 10\nR1 in out 1k\nR2 out 0 1k\n.end\n"),
             ("rc", "* RC low-pass\nV1 in 0 DC 1 AC 1 PULSE(0 1 100u 1u 1u 2m 4m)\nR1 in out 1k\nC1 out 0 100n\n.end\n"),

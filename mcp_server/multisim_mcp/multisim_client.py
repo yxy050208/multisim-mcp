@@ -29,14 +29,15 @@ pythoncom: Any = _pythoncom
 win32_client: Any = _win32_client
 
 from multisim_mcp import __version__
-from multisim_mcp.native_diagnostics import diagnostic, native_stage
+from multisim_mcp.native_diagnostics import (
+    PROG_ID, com_registration, diagnostic, native_stage, registration_failure,
+)
 from multisim_mcp.native_image import export_image
 from multisim_mcp.native_session import NativeSession
 from multisim_mcp.native_temperature import temperature_capability
 from multisim_mcp.safety import NPX_DOWNLOAD_ENV, env_flag
 
 
-PROG_ID = "MultisimInterface.MultisimApp"
 CODEC_PACKAGE = "electronics-workbench-decoder@0.2.0"
 
 
@@ -105,7 +106,7 @@ def runtime_diagnostics() -> dict:
         "runtime_compatible": runtime_compatible,
         "runtime_mode": "automation" if runtime_compatible else "introspection-only",
         "runtime_message": (
-            "Multisim automation is available."
+            "Worker dependencies are available. COM activation and licensing are unverified."
             if runtime_compatible
             else "MCP introspection is available, but Multisim automation requires "
             "32-bit Python with pywin32 on Windows and a licensed Multisim installation."
@@ -159,13 +160,17 @@ class MultisimClient:
         self._app: Any = None
         self._circuit: Any = None
         self._connected_by_client = False
+        self._prog_id = PROG_ID
 
     def _ensure_com(self) -> None:
         require_compatible_runtime()
-        try:
-            pythoncom.CoInitialize()
-        except Exception:
-            pass
+        if self._app is None:
+            registration = com_registration()
+            if not registration["registered"]:
+                with native_stage("Connect", registration_failure(registration)):
+                    raise RuntimeError("Cannot confirm the 32-bit Multisim COM registration")
+            self._prog_id = registration["prog_id"]
+        pythoncom.CoInitialize()
 
     def _ensure_app(self) -> Any:
         require_compatible_runtime()
@@ -175,7 +180,9 @@ class MultisimClient:
             # Each supervised worker has a private cache. Never delete another
             # program's pywin32 wrappers when recovering from a corrupt cache.
             try:
-                self._app = win32_client.gencache.EnsureDispatch(PROG_ID)
+                self._app = win32_client.gencache.EnsureDispatch(self._prog_id)
+            except PermissionError:
+                raise
             except (AttributeError, FileNotFoundError, OSError) as cache_exc:
                 # A stale/corrupt pywin32 gen_py cache can make EnsureDispatch
                 # fail before COM activation (for example, a generated module
@@ -183,7 +190,7 @@ class MultisimClient:
                 # by a crashed Multisim). Dynamic dispatch uses the same
                 # registered local COM server without depending on that cache.
                 try:
-                    self._app = win32_client.dynamic.Dispatch(PROG_ID)
+                    self._app = win32_client.dynamic.Dispatch(self._prog_id)
                 except Exception as dynamic_exc:
                     raise RuntimeError(
                         "Could not activate the Multisim Automation API. Verify that "
@@ -205,14 +212,20 @@ class MultisimClient:
                 app = self._ensure_app()
                 if not app.IsConnected:
                     self._circuit = None
+                    self._connected_by_client = False
                     app.Connect()
                     if not app.IsConnected:
                         raise RuntimeError("Multisim did not confirm the connection")
                     self._connected_by_client = True
                 return app
-            except Exception:
+            except Exception as exc:
                 self._circuit = None
-                if self._app is None:
+                # Discard a dead COM proxy or a failed, unowned activation.
+                # Never disconnect a session we did not establish or retry
+                # the operation that failed. The next explicit request binds anew.
+                if not self._connected_by_client or diagnostic("Connect", "failed", exc)["reason"] == "com_disconnected":
+                    self._app = None
+                    self._connected_by_client = False
                     self._session.release()
                 raise
 

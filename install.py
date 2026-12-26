@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -39,6 +40,26 @@ def write_connection(path: Path, content: str, replace: bool) -> None:
                 raise FileExistsError(f"Existing connection differs: {path}. Use --force to replace it.") from None
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def initialize_multisim(worker: Path | None) -> None:
+    """Use the newly installed runtime. Missing local prerequisites can be retried on first use."""
+    if os.name != "nt" or os.environ.get("MULTISIM_MCP_TEMPLATE_DIR"):
+        return
+    env = dict(os.environ, MULTISIM_MCP_PLATFORM="multisim", PYTHONUTF8="1")
+    if worker:
+        env["MULTISIM_MCP_WORKER_PYTHON"] = str(worker)
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-B", "-m", "multisim_mcp.first_run"],
+            cwd=ROOT, env=env, capture_output=True, encoding="utf-8",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=110, check=True,
+        )
+        status = json.loads(proc.stdout)
+        if status["state"] in ("initialized", "deferred"):
+            print("Multisim templates", status["state"], status.get("reason", status.get("files")), file=sys.stderr)
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
+        print("Multisim template setup deferred until first native use.", file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -96,6 +117,8 @@ def main(argv: list[str] | None = None) -> int:
         for path, content in snippets.items():
             write_connection(path, content, args.force)
             print(path.resolve())
+        if "multisim" in selected or worker is not None:
+            initialize_multisim(worker)
     except subprocess.CalledProcessError as exc:
         return exc.returncode
     except (OSError, UnicodeError) as exc:

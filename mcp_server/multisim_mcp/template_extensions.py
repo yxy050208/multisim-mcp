@@ -107,10 +107,11 @@ def _timer(stage: Path) -> str:
                 return "LM555CN"
         except (ValueError, KeyError, OSError, TypeError, AttributeError):
             continue
-    raise ValueError("缺少可校验的本机 LM555CN 授权模板")
+    raise ValueError(TIMER_SOURCE_UNAVAILABLE)
 
 
 EXTENSIONS = ("DFF8", "TIMER8", "SWB", "CD4017", "LF356BN")
+TIMER_SOURCE_UNAVAILABLE = "缺少可校验的本机 LM555CN 授权模板"
 
 
 def extension_files(kind: str) -> tuple[str, ...]:

@@ -39,7 +39,8 @@ def render_config(client: str, python32: str, repo: str, workdir: str | None, *,
         runtime_environment={
             "PYTHONPATH": str(Path(repo).resolve() / "mcp_server"),
             **{key: os.environ[key] for key in (
-                "MULTISIM_MCP_TEMPLATE_AUTO_REPAIR", "MULTISIM_MCP_SAMPLES_ROOT", "MULTISIM_MCP_LICENSED_PACK"
+                "MULTISIM_MCP_TEMPLATE_AUTO_REPAIR", "MULTISIM_MCP_SAMPLES_ROOT", "MULTISIM_MCP_LICENSED_PACK",
+                "MULTISIM_MCP_PACK_HOME", "MULTISIM_MCP_EWD", "MULTISIM_MCP_EWE",
             ) if os.environ.get(key)},
         },
     )

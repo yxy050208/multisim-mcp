@@ -7,7 +7,9 @@
 
 保留 `MULTISIM_MCP_TEMPLATE_DIR`。通用和 Multisim 连接启动时在后台预检，MCP 握手无需等待。首次用到模板时会等待本次校验完成。CLI 的 `doctor` 和直接生成电路也使用同一份校验结果。KiCad 等其他单平台连接不执行维护。
 
-- 支持本机 1.3.2、1.3.3 生成的 schema 2 包，要求保留本机清单、Multisim 14.3 的空白工程骨架及完整核心文件。首次安装、未知清单或核心文件损坏时，不会通过 COM 自动创建空白工程。
+- 支持本机 1.3.2、1.3.3 生成的 schema 2 包，要求保留本机清单、Multisim 14.3 的空白工程骨架及完整核心文件。自定义目录、未知清单或核心文件损坏时不会自动重建或覆盖。
+- Windows 首次使用且未指定模板目录时，`pending` 表示尚未生成。默认目标为 `%LOCALAPPDATA%\multisim-mcp\packs\multisim-14.3`，可把 `MULTISIM_MCP_PACK_HOME` 设为绝对目录，例如 `D:\EDA\packs`。设置 `MULTISIM_MCP_TEMPLATE_AUTO_REPAIR=0` 可同时禁用首次生成及自动补齐。
+- 明确安装 Multisim 接入（`python install.py multisim` 或指定 `--worker-python`）、首次生成原理图或执行 `python -m multisim_mcp doctor --connect --json` 时，使用已安装的 ewd/ewe 解码本机授权样例，由隔离的 32 位 worker 创建临时空白工程。验证清单、XML 和扩展摘要后才整体启用。无兼容 worker、样例不完整、超时或当前工程已绑定时，保留现有配置，下次显式使用时可重试。普通自检、预览、服务握手均不会为建包而激活 COM。
 - 自动检查只读本机模板及授权来源，不启动 Multisim，不下载模型或编解码器。默认查找公共文档中的 NI 14.3 样例，可用 `MULTISIM_MCP_SAMPLES_ROOT` 指向其他样例根目录。解码器可用 `MULTISIM_MCP_EWD` 指定。缺少可核验的 LM555CN 时单独列出 TIMER8 缺项。
 - 原目录始终优先。新增文件在同卷暂存，检查 XML、文件集合、用户覆盖记录和 SHA-256 后才整体启用。只在原目录旁写入 `.multisim-mcp-<摘要>` 缓存，不改原清单或配置。授权派生缓存请留在本机。旧版程序直接读取原包。
 - 通用连接在 `runtime_status.template_maintenance` 查看状态。Multisim 单平台连接在 `native_runtime.checks` 中查看 `schematic.template_pack` 的 `local_pack.maintenance`。也可运行 `python -m multisim_mcp doctor --lang zh --json` 查看同一项。

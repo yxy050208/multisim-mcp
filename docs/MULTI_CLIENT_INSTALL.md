@@ -14,6 +14,10 @@
 
 原有 Multisim 连接继续用已配置的模板目录。开发版后台维护的范围、缺项和回退见[本机模板维护](NATIVE_COMPONENT_PROBING.md)。
 
+1.3.4 开发版首次使用会在需要原生验证并打开工程时初始化本机模板。纯文件生成（`verify=false`）、只读检查和 MCP 握手不会为此激活 Multisim。若要在首次离线生成前准备模板，可执行 `python -m multisim_mcp doctor --connect`。实验和按需模式的 `runtime_status` 默认精简，传 `compact=false` 查看完整信息。
+
+升级或授权环境变化后，先看 `support_summary` 中的 COM 注册、worker 和连接状态。32 位 worker 可在当前进程加载前端随附的 Python 代码，沿用原解释器和 pywin32。仅在请求发送前意外退出时重试一次。若命令已发出，后续请求会创建新 worker，需重新确认工程绑定。只有 COM 明确返回授权拒绝才标为 `rejected`。确认缺失的 COM 注册或受损的安装文件需用 NI 安装程序修复。
+
 ## 快速诊断客户端
 
 在运行 EDA-mcp 的 Python 环境执行。第一条自动查找 WorkBuddy 的用户配置，第二条适合核对尚未导入的本地片段。
