@@ -22,7 +22,7 @@ python install.py kicad ngspice --client codex
 
 ## 复用本机软件
 
-- **Multisim** 接入使用 Windows 上的 32 位 COM worker。可直接用装有 pywin32 的 32 位 Python 运行安装命令。64 位前端可以用 `python install.py multisim --worker-python "C:\path\to\python32\python.exe"` 同时安装 worker 的 Python 包。配置会记录这个解释器的位置。需要生成原理图时，按原有流程从本机授权安装创建模板包。[Multisim 安装说明](MULTI_CLIENT_INSTALL.md)
+- **Multisim** 接入使用 Windows 上的 32 位 COM worker。可直接用装有 pywin32 的 32 位 Python 运行安装命令。64 位前端可以用 `python install.py multisim --worker-python "C:\path\to\python32\python.exe"` 同时安装 worker 的 Python 包。配置会记录这个解释器的位置。1.3.4 开发版首次安装会尝试用本机授权的 14.3 样例与 ewd/ewe 自动初始化模板，暂时无法生成时保留安装和配置，首次原生生成时再试。[Multisim 安装说明](MULTI_CLIENT_INSTALL.md)
 - **KiCad** 接入可在没有 CLI 时生成原理图。原生引脚、ERC、BOM 和 PDF 检查需要本机 `kicad-cli`。安装器识别显式设置的 `MULTISIM_MCP_KICAD_CLI`，服务也支持从 PATH 和常见安装目录查找。[KiCad 导出说明](KICAD_SCHEMATICS.md)
 - **ngspice** 接入使用 PATH 中的 `ngspice` 或 `MULTISIM_MCP_NGSPICE` 指向的可执行文件。该连接中的 `run_spice_netlist` 和 `run_circuit_experiment` 都使用 ngspice。[ngspice 实验说明](OPEN_EDA_BACKENDS.md)
 - **LTspice** 接入使用 Windows 上的 `LTspice.exe`。可通过 `MULTISIM_MCP_LTSPICE` 指定版本。运行 `runtime_status` 会用小型电路探测批处理求解器。[同网表对照](../examples/dual-acquisition/README.md#跨仿真器复算)
@@ -33,6 +33,21 @@ python install.py kicad ngspice --client codex
 PyPI 稳定版可用 `python -m pip install "multisim-mcp==1.3.3"` 安装。运行 `multisim-mcp serve --platform lceda-pro` 或将平台名换为 `multisim` 即可复用已有宿主。从源码运行上表的平台安装器可额外生成客户端配置片段。两个首次使用实例分别给出 Multisim 波形和嘉立创焊盘的复核方法。[复现实例](../examples/first-use/README.md)
 
 DSH web profile 使用 `dsh plugin --profile web add "multisim-mcp-dsh-plugin@1.3.3"`。将 `MULTISIM_MCP_PYTHON` 指向安装了同版 Python 核心的解释器，重启 profile 后调用 `mcp__multisim__runtime_status`。默认工具配置为 `experiment`。[插件安装说明](../integrations/deepseek-harness/README.md)
+
+## 本地升级与回退验证
+
+维护者可以在源码根目录用已有 Python 依赖和可信的本地 wheel 演练升级与回退。以下 PowerShell 示例使用两个历史包和一个开发包。将路径换成本机文件，临时目录需已存在。开发包与历史包即使版本号相同，也会核对包内容和安装文件。省略 `--template-dir` 可复测空模板环境。
+
+```powershell
+python tools/verify_local_upgrade.py --scratch D:\EDA\tmp `
+  --baseline D:\EDA\old\multisim_mcp-1.3.2-py3-none-any.whl `
+  --baseline D:\EDA\stable\multisim_mcp-1.3.3-py3-none-any.whl `
+  --candidate D:\EDA\dev\multisim_mcp-1.3.3-py3-none-any.whl `
+  --worker-python D:\EDA\worker32\Scripts\python.exe `
+  --template-dir D:\EDA\packs\original
+```
+
+脚本在临时虚拟环境中运行离线安装、两代 MCP 握手和普通自检，不激活 Multisim。提供模板时会复制原包，要求开发版能补齐全部必需文件，回退后核对工具清单和缺项是否恢复到对应历史版本的状态。客户端配置由脚本生成，不读取实际客户端配置。原生生成需另行复验。
 
 ## 单平台改版复核
 
