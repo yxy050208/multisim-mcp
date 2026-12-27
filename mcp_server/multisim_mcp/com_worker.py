@@ -18,8 +18,8 @@ import traceback
 from collections.abc import Callable, Mapping
 from typing import Any, Final, TextIO
 
-from .job_engine import _pid_alive
-from .native_diagnostics import describe, diagnostic, error_diagnostic
+from .process_liveness import _pid_alive
+from .native_diagnostics import com_registration, describe, diagnostic, error_diagnostic, native_stage
 from .multisim_client import Ms14Codec, MultisimClient, runtime_diagnostics
 from .worker_protocol import MAX_REQUEST_BYTES, PROTOCOL_VERSION
 
@@ -86,6 +86,30 @@ class _WorkerService:
         if not isinstance(args, list) or not isinstance(kwargs, dict):
             raise ValueError("Worker args must be a list and kwargs must be an object")
         if target == "system":
+            if method == "prepare_template_shell":
+                from pathlib import Path
+                from .native_desktop import desktop_name
+                if not desktop_name().startswith("EDA_MCP_"):
+                    raise RuntimeError("未确认独立桌面，取消模板初始化。")
+                if len(args) != 1 or kwargs or not isinstance(args[0], str):
+                    raise ValueError("A private blank design path is required")
+                path = Path(args[0])
+                if (not path.is_absolute() or path.name != "multisim-mcp-blank.ms14"
+                        or not path.parent.name.startswith("multisim-mcp-pack-")
+                        or path.exists() or path.is_symlink()):
+                    raise ValueError("Invalid temporary blank design path")
+                if self.client._circuit is not None:
+                    raise RuntimeError("当前工程已绑定，保留原会话，未创建空白工程。")
+                connection = self.client.connect()
+                if connection.get("connected") is not True or connection.get("version") != "Multisim 14.3":
+                    raise RuntimeError("未确认 Multisim 14.3 连接，已取消模板初始化。")
+                # The temporary object must never become the user's bound design.
+                with native_stage("NewFile"):
+                    blank = self.client._app.NewFile()
+                    blank.SaveAs(str(path))
+                return {"version": connection["version"]}
+            if method == "com_registration":
+                return com_registration()
             if method == "ping":
                 return {
                     "protocol_version": PROTOCOL_VERSION,
@@ -130,6 +154,12 @@ def _emit(stream: TextIO, lock: threading.Lock, payload: object) -> None:
 
 def _error_payload(request_id: str, exc: BaseException) -> dict[str, Any]:
     info = error_diagnostic(exc)
+    if not info:
+        # A late COM read (e.g. VersionInfo or EnumInputs) may be outside
+        # native_stage. Keep recognized HRESULTs, never their vendor text.
+        candidate = diagnostic("worker", "failed", exc)
+        if "hresult" in candidate and candidate["reason"] != "failed":
+            info = candidate
     if info and info["reason"] == "unbound":
         # A client may skip connect or discard its failure. Recheck only
         # passive facts in this worker; never reuse another request's error.
@@ -200,6 +230,25 @@ def _watch_parent(parent_pid: int) -> None:
             os._exit(70)
 
 
+def _installed_worker() -> dict[str, Any]:
+    """Compare the interpreter's installed package with the active supervised code."""
+    from importlib.metadata import PackageNotFoundError, distribution
+    from pathlib import Path
+    from . import __version__
+    try:
+        dist = distribution("multisim-mcp")
+        installed = Path(dist.locate_file("multisim_mcp"))
+        if not (installed / "__init__.py").is_file() or installed.resolve() == Path(__file__).resolve().parent:
+            return {}
+        if (dist.version != __version__ or not (installed / "native_desktop.py").is_file()
+                or not (installed / "first_run.py").is_file()):
+            return {"worker_installed_version": dist.version,
+                    "worker_recovery": {"reason": "worker_package", "action": "frontend_code", "attempts": 1}}
+    except (PackageNotFoundError, OSError, ValueError):
+        pass
+    return {}
+
+
 def run_worker(parent_pid: int = 0) -> int:
     """Serve requests until stdin closes, shutdown is requested, or parent exits."""
     protocol_output = sys.stdout
@@ -224,9 +273,16 @@ def run_worker(parent_pid: int = 0) -> int:
     ).start()
 
     diagnostics = runtime_diagnostics()
+    diagnostics.update(_installed_worker())
     if os.name == "nt":
         from .native_desktop import desktop_name
         diagnostics["private_desktop"] = desktop_name().startswith("EDA_MCP_")
+        if diagnostics["python_bits"] == 32:
+            # Expand ProgramFiles and resolve redirected system paths in the
+            # process that will activate COM, never in the 64-bit frontend.
+            diagnostics["com_registration"] = com_registration()
+        if diagnostics["private_desktop"] and diagnostics["runtime_compatible"]:
+            diagnostics["worker_capabilities"] = ["prepare_template_shell"]
     _emit(
         protocol_output,
         emit_lock,

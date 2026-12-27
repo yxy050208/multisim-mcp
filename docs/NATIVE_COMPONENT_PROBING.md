@@ -3,9 +3,22 @@
 本页记录课程设计从行为级参考走向原生 Multisim 器件时的安全边界。数据库路径只是
 本机 Multisim 14.3 的候选元数据，不包含、也不授权重新发布 NI 或第三方模型。
 
+## 本机模板维护（1.3.4 开发版）
+
+保留 `MULTISIM_MCP_TEMPLATE_DIR`。通用和 Multisim 连接启动时在后台预检，MCP 握手无需等待。首次用到模板时会等待本次校验完成。CLI 的 `doctor` 和直接生成电路也使用同一份校验结果。KiCad 等其他单平台连接不执行维护。
+
+- 支持本机 1.3.2、1.3.3 生成的 schema 2 包，要求保留本机清单、Multisim 14.3 的空白工程骨架及完整核心文件。自定义目录、未知清单或核心文件损坏时不会自动重建或覆盖。
+- Windows 首次使用且未指定模板目录时，`pending` 表示尚未生成。默认目标为 `%LOCALAPPDATA%\multisim-mcp\packs\multisim-14.3`，可把 `MULTISIM_MCP_PACK_HOME` 设为绝对目录，例如 `D:\EDA\packs`。设置 `MULTISIM_MCP_TEMPLATE_AUTO_REPAIR=0` 可同时禁用首次生成及自动补齐。
+- 明确安装 Multisim 接入（`python install.py multisim` 或指定 `--worker-python`）、首次生成原理图或执行 `python -m multisim_mcp doctor --connect --json` 时，使用已安装的 ewd/ewe 解码本机授权样例，由隔离的 32 位 worker 创建临时空白工程。验证清单、XML 和扩展摘要后才整体启用。无兼容 worker、样例不完整、超时或当前工程已绑定时，保留现有配置，下次显式使用时可重试。普通自检、预览、服务握手均不会为建包而激活 COM。
+- 自动检查只读本机模板及授权来源，不启动 Multisim，不下载模型或编解码器。默认查找公共文档中的 NI 14.3 样例，可用 `MULTISIM_MCP_SAMPLES_ROOT` 指向其他样例根目录。解码器可用 `MULTISIM_MCP_EWD` 指定。缺少可核验的 LM555CN 时单独列出 TIMER8 缺项。
+- 原目录始终优先。新增文件在同卷暂存，检查 XML、文件集合、用户覆盖记录和 SHA-256 后才整体启用。只在原目录旁写入 `.multisim-mcp-<摘要>` 缓存，不改原清单或配置。授权派生缓存请留在本机。旧版程序直接读取原包。
+- 通用连接在 `runtime_status.template_maintenance` 查看状态。Multisim 单平台连接在 `native_runtime.checks` 中查看 `schematic.template_pack` 的 `local_pack.maintenance`。也可运行 `python -m multisim_mcp doctor --lang zh --json` 查看同一项。
+- `ready` 表示原包齐备，`repaired` 表示本次已补齐可生成的文件，`cached` 表示复用校验过的缓存，`limited` 表示仅剩无法从本机授权来源生成的文件。判断所有系列是否可用时，请同时检查缺失系列和 `reason`，尤其是 `timer_source_unavailable`。
+- 缺少必要样例、解码超时、写入失败或校验冲突时保留原包并报告 `fallback`。先确认本机授权样例、解码器和父目录写权限。运行中的服务在下次检查时重试，最长缓存检查结果 60 秒。设置 `MULTISIM_MCP_TEMPLATE_AUTO_REPAIR=0` 并重启服务可停用自动维护并跳过缓存。
+
 ## 本机扩展模板
 
-新建本机包时自动尝试四个系列。旧的第二版清单支持离线补齐，运行时无需打开 Multisim。维护者在已配置 Python 与编解码器的源码目录中使用以下命令。不要将生成的 XML、工程、模型正文或本机清单加入 Git。
+新建本机包时自动尝试五个系列。维护者如需直接向原目录补写模板，可备份后在已配置 Python 与编解码器的源码目录中使用以下命令。不要将生成的 XML、工程、模型正文或本机清单加入 Git。
 
 ```powershell
 python tools/bootstrap_local_component_pack.py --repair-extensions --output "$env:MULTISIM_MCP_TEMPLATE_DIR"
@@ -17,6 +30,7 @@ python tools/bootstrap_local_component_pack.py --repair-extensions --output "$en
 | TIMER8 | 从带有本机来源记录和 SHA-256 的 LM555CN 模板包导入。优先检查 `MULTISIM_MCP_LICENSED_PACK`，再检查指定模板目录和本机课程包。仅对已识别的旧宏恢复换行。 |
 | SWB | 复用本机四端载体，按主端正、主端负、控制正、控制负绑定。采用理想电压控制开关，未模拟触点抖动。 |
 | CD4017 | 采用 5 V 功能模型。网表顺序为 CP0、INH、MR、VDD、VSS、Q0 至 Q9、CO。报告中的 R1A 至 R8A、R8B 至 R1B 按此顺序映射。未验证厂商传播延迟、驱动或功耗。 |
+| LF356BN | 从已授权的 PhaseControlledRectifier 样例提取 U1，核对 LF256 子电路和七个引脚，包括两个调零端。 |
 
 缺少授权材料时只报告缺项。已有完整系列保持原样，与已有部分文件冲突时跳过该系列。清单的 `extensions` 记录本次生成的型号、哈希或不可用原因。模板齐备、能重开、节点正确和波形验证是不同的检查。
 

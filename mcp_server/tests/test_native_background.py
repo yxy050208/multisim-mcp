@@ -136,7 +136,8 @@ class NativeBackgroundTests(unittest.TestCase):
     def test_timeout_restarts_without_replay(self):
         code = """
 import os, json, sys, time
-print(json.dumps(dict(event="ready", protocol_version=PROTOCOL, diagnostics=dict(python_bits=32))))
+print(json.dumps(dict(event="ready", pid=os.getpid(), protocol_version=PROTOCOL,
+                      diagnostics=dict(python_bits=32, private_desktop=True))))
 for line in sys.stdin:
     req = json.loads(line)
     if req["method"] == "shutdown":
@@ -151,6 +152,7 @@ for line in sys.stdin:
             path = Path(root) / "calls"
             worker = MultisimWorkerProcess([sys.executable, "-u", "-c", code, str(path)])
             try:
+                worker.diagnostics()  # Exercise a submitted hang, not cold startup.
                 with self.assertRaises(TimeoutError) as caught:
                     worker.call("client", "hang", rpc_timeout=0.2)
                 self.assertEqual(error_diagnostic(caught.exception)["reason"], "worker_timeout")

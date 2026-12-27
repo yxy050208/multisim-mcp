@@ -6,8 +6,10 @@ import json
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -20,6 +22,64 @@ with patch.object(sys, "path", sys.path.copy()):
 
 
 class SourceInstallTest(unittest.TestCase):
+    def setUp(self):
+        # These tests cover the ordinary cold pip path regardless of whether
+        # the CI host already has an identical checkout installed.
+        probe = patch.object(install.__globals__["install_runtime"], "inspect_runtime",
+                             return_value={"ready": False, "local_build": False})
+        probe.start()
+        self.addCleanup(probe.stop)
+
+    def test_worker_connections_render_before_pip_installs_dependencies(self):
+        # Exercise the source checkout without user, system or venv site-packages.
+        script = """
+import json, runpy, sys
+render = runpy.run_path(sys.argv[1])["render_client_config"]
+for platform in ("all", "multisim"):
+    config = json.loads(render("generic", platform=platform, worker_python=sys.argv[2]))
+    assert config["env"]["MULTISIM_MCP_WORKER_PYTHON"] == sys.argv[2]
+assert "multisim_mcp.com_worker_client" not in sys.modules
+"""
+        subprocess.run([sys.executable, "-I", "-S", "-B", "-c", script,
+                        str(ROOT / "install.py"), str(Path(sys.executable).resolve())], check=True)
+
+    def test_first_setup_distinguishes_limited_from_complete_templates(self):
+        initialize = install.__globals__["initialize_multisim"]
+        for count, missing in ((207, ["TIMER8"]), (217, [])):
+            result = {"state": "initialized", "files": count, "missing": missing}
+            with (self.subTest(missing=missing), redirect_stderr(StringIO()) as status,
+                  patch.dict(install.__globals__, os=SimpleNamespace(name="nt", environ={})),
+                  patch("subprocess.run", return_value=subprocess.CompletedProcess(
+                      [], 0, stdout=json.dumps(result))) as setup):
+                initialize(None)
+                setup.assert_called_once()
+                message = status.getvalue()
+                if missing:
+                    self.assertIn("limited 207", message)
+                    self.assertIn("TIMER8", message)
+                    self.assertIn("LM555CN", message)
+                    self.assertIn("MULTISIM_MCP_LICENSED_PACK", message)
+                    self.assertNotIn("initialized", message)
+                else:
+                    self.assertEqual(message.strip(), "Multisim templates initialized 217")
+
+    @unittest.skipUnless(os.name == "nt", "Windows source installer")
+    def test_first_native_setup_is_optional_and_inherits_worker(self):
+        with (tempfile.TemporaryDirectory() as tmp, patch("subprocess.run") as run,
+              patch.dict(os.environ, {"MULTISIM_MCP_TEMPLATE_DIR": ""}),
+              redirect_stdout(StringIO()), redirect_stderr(StringIO())):
+            run.side_effect = [None, None, OSError("unavailable")]
+            args = ["multisim", "--worker-python", sys.executable, "--output-dir", tmp]
+            self.assertEqual(install(args), 0)
+            call = run.call_args_list[-1]
+            self.assertEqual(call.args[0][-1], "multisim_mcp.first_run")
+            self.assertEqual(call.kwargs["env"]["MULTISIM_MCP_WORKER_PYTHON"], str(Path(sys.executable).resolve()))
+            self.assertTrue((Path(tmp) / "eda-multisim.json").is_file())
+            run.reset_mock(side_effect=True)
+            with patch.dict(os.environ, {"MULTISIM_MCP_TEMPLATE_DIR": tmp}):
+                self.assertEqual(install(["multisim", "--output-dir", tmp, "--force"]), 0)
+            run.assert_called_once()
+
     def test_host_formats_and_aliases_follow_platform_selection(self):
         for name, suffix in (("Gork", "toml"), ("grok-ui", "json"), ("ccswitch", "json"),
                              ("hunyuan", "json"), ("workbody", "json"), ("claudecode", "json")):

@@ -7,11 +7,16 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 
-_VERSION_RE = re.compile(r"(?P<major>\d+)(?:\.(?P<minor>\d+))?(?:\.(?P<patch>\d+))?")
+_VERSION_RE = re.compile(
+    r"(?:NI\s+)?(?:Multisim\s+)?(?P<major>[1-9]\d*)(?:\.(?P<minor>\d+))?(?:\.(?P<patch>\d+))?",
+    re.I | re.ASCII,
+)
 
 
 def parse_multisim_version(value: str) -> tuple[int, int, int]:
-    match = _VERSION_RE.search(str(value or ""))
+    """Never truncate a build or interpret another product's version as Multisim."""
+    text = str(value or "").strip()
+    match = _VERSION_RE.fullmatch(text) if len(text) <= 64 else None
     if not match:
         return (0, 0, 0)
     return tuple(int(match.group(name) or 0) for name in ("major", "minor", "patch"))
@@ -56,6 +61,21 @@ def select_analysis_backend(version: str, *, direct_output_error: bool = False) 
     return "native-com"
 
 
+def complete_api_probe(api: Mapping[str, Any]) -> bool:
+    """Check the full blank-circuit probe before recording or replaying it."""
+    from .multisim_client import native_capability_flags
+
+    if api.get("blank_circuit_created") is not True or not all(
+        isinstance(api.get(key), list) and api[key]
+        and all(isinstance(name, str) and name.strip() for name in api[key])
+        for key in ("app_members", "circuit_members")
+    ):
+        return False
+    observed = api.get("capabilities")
+    expected = native_capability_flags(api["circuit_members"])
+    return observed == expected and all(type(observed[k]) is type(v) for k, v in expected.items())
+
+
 def compatibility_matrix_entry(
     target_version: str,
     *,
@@ -78,14 +98,20 @@ def compatibility_matrix_entry(
     detected_tuple = parse_multisim_version(detected_text)
     target_known = target_tuple[0] > 0
     same_version = bool(target_known and detected_tuple[0] > 0 and target_tuple == detected_tuple)
-    has_probe = isinstance(native_probe, Mapping)
+    observed = native_probe.get("capabilities") if isinstance(native_probe, Mapping) else None
+    has_probe = (
+        isinstance(observed, Mapping) and bool(observed)
+        and ("version" not in native_probe or parse_multisim_version(native_probe["version"]) == detected_tuple)
+        and all(native_probe.get(key, True) for key in ("app_members", "circuit_members"))
+        and ("blank_circuit_created" not in native_probe or complete_api_probe(native_probe))
+    )
     if not target_known:
         status = "unsupported"
     elif same_version and has_probe:
         status = "api-verified"
     else:
         status = "unverified"
-    capabilities = dict(native_probe.get("capabilities", {})) if has_probe else {}
+    capabilities = dict(observed) if has_probe else {}
     return {
         "schema_version": 1,
         "target_version": target_text,
@@ -148,6 +174,7 @@ def build_compatibility_matrix(
 __all__ = [
     "build_compatibility_matrix",
     "capability_profile",
+    "complete_api_probe",
     "compatibility_matrix_entry",
     "parse_multisim_version",
     "select_analysis_backend",

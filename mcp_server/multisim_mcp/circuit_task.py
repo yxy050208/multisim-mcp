@@ -28,7 +28,8 @@ class _Budget:
     def call(self, *args, rpc_timeout=None, **kwargs):
         remaining = self.seconds - (time.monotonic() - self.started)
         if remaining <= 0:
-            raise TimeoutError("Circuit task deadline exceeded")
+            with native_stage("worker", "not_dispatched"):
+                raise TimeoutError("Circuit task deadline exceeded")
         limit = min(remaining, rpc_timeout) if rpc_timeout is not None else remaining
         return self.worker.call(*args, rpc_timeout=limit, **kwargs)
 
@@ -161,7 +162,8 @@ def run_task(*, project_path: str | None, netlist: str | None, probe_net: str | 
         except RuntimeError as exc:
             # Only retry a rejected, read-only export. A lost RPC is never replayed.
             info = error_diagnostic(exc) or {}
-            if info.get("stage") != "GetCircuitImage" or info.get("reason") != "busy" or image.exists():
+            if (info.get("stage") != "GetCircuitImage" or info.get("reason") != "busy"
+                    or info.get("retry") == "exhausted" or image.exists()):
                 raise
             time.sleep(0.1)
             _binding(client.circuit_info(), design)
@@ -198,6 +200,8 @@ def run_task(*, project_path: str | None, netlist: str | None, probe_net: str | 
         result.update(stage=stage, message=describe(info) if info else _HINTS[stage])
         if info:
             result["diagnostic"] = info
+            if stage == "simulate" and info["reason"] == "not_dispatched":
+                result["simulation"] = "not_started"
             if info["reason"] in ("ambiguous", "missing_output"):
                 result["simulation"] = "not_started"
                 # The private binding disappears on exit. Return a short list now.

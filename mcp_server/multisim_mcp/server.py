@@ -21,9 +21,10 @@ from typing import Any, Callable
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from multisim_mcp.dsh_schema import normalize_dsh_tool_schema
+from multisim_mcp.tool_payloads import compact_json_response, discovery_entry
 from multisim_mcp import __version__
 from multisim_mcp.api_contract import build_capabilities
+from multisim_mcp.runtime_summary import compact_runtime_status
 from multisim_mcp.engineering_capabilities import (
     component_mapping_capabilities,
     engineering_runtime_readiness,
@@ -176,7 +177,6 @@ from multisim_mcp.com_worker_client import (
     WorkerMultisimClient,
     worker_runtime_diagnostics,
 )
-from multisim_mcp.multisim_client import Ms14Codec
 from multisim_mcp.multisim_catalog import NATIVE_OPAMP_MODELS
 from multisim_mcp.native_diagnostics import describe, error_diagnostic, support_summary
 from multisim_mcp.multisim_backend import MultisimBackend
@@ -247,12 +247,25 @@ _WORKER_EXECUTOR = ThreadPoolExecutor(
 )
 _SUBMISSION_LOCK = threading.RLock()
 _PENDING_CALLS = 0
+_MAX_PENDING_CALLS = 16
+_BINDING_PENDING = False
+_CHANGES_BINDING = frozenset({
+    "connect", "disconnect", "open_circuit", "new_circuit", "save_circuit",
+    "create_schematic_from_netlist", "apply_native_sweep_patch_to_copy", "do_command_line",
+})
+_STATEFUL = _CHANGES_BINDING | {
+    "run_transient", "run_dc_operating_point", "run_ac_sweep", "run_ac_single_frequency",
+    "run_native_parameter_sweep", "stop_simulation", "set_input_data_sampled",
+    "set_input_data_raw", "clear_input_data", "set_output_request", "set_rlc_value",
+}
 
 
-def _call_finished(_future: Any) -> None:
-    global _PENDING_CALLS
+def _call_finished(_future: Any, *, binding: bool) -> None:
+    global _PENDING_CALLS, _BINDING_PENDING
     with _SUBMISSION_LOCK:
         _PENDING_CALLS -= 1
+        if binding:
+            _BINDING_PENDING = False
 
 
 _TOOL_PROFILE = selected_tool_profile()
@@ -299,6 +312,17 @@ def _invoke_tool_on_worker_thread(function: Any, args: tuple, kwargs: dict) -> A
 class MultisimMCPServer(MCPServer):
     """MCPServer that serializes calls to the isolated Multisim worker."""
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._deferred: dict[str, Callable[[], Any]] = {}
+        super().__init__(*args, **kwargs)
+
+    def register_visible(self, names: list[str]) -> None:
+        """Compile validated schemas only for pages selected on this stdio connection."""
+        for name in names:
+            if name in _WINDOW.visible and name in self._deferred:
+                self._deferred[name]()
+                del self._deferred[name]
+
     def resource(self, uri: str, **kwargs: Any) -> Any:
         if _PLATFORM and not (_PLATFORM.supports_experiments and uri.startswith("multisim://experiments/")):
             return lambda function: function
@@ -325,15 +349,18 @@ class MultisimMCPServer(MCPServer):
                         context: Context | None = None) -> Any:
         if _WINDOW.active and name not in _WINDOW.visible:
             raise ToolError("Tool unavailable. Use discover_tools and refresh tools/list.")
-        return await super().call_tool(name, arguments, context)
+        result = await super().call_tool(name, arguments, context)
+        if (arguments.get("compact") is False or arguments.get("include_aligned_frames")
+                or name in {"get_output_data", "read_experiment_artifact"}
+                or (name not in _WINDOW.allowed and name != "discover_tools")):
+            return result
+        return compact_json_response(result)
 
     async def list_tools(self) -> list[Any]:
         """List tools with schemas normalized for the DSH registration subset."""
         tools = await super().list_tools()
         return [
-            tool.model_copy(
-                update={"input_schema": normalize_dsh_tool_schema(tool.input_schema)}
-            )
+            discovery_entry(tool)
             for tool in tools if not _WINDOW.active or tool.name in _WINDOW.visible
         ]
 
@@ -348,8 +375,15 @@ class MultisimMCPServer(MCPServer):
                 # tests while omitting it from MCP tools/list for this process.
                 return function
             reporting = _wrap_with_tool_error_reporting(function)
+
+            def publish(handler: Any) -> None:
+                if _WINDOW.active and name not in _WINDOW.visible:
+                    self._deferred[name] = functools.partial(register, handler)
+                else:
+                    register(handler)
+
             if not com_serialized:
-                register(reporting)
+                publish(reporting)
                 return function
 
             @functools.wraps(reporting)
@@ -361,22 +395,22 @@ class MultisimMCPServer(MCPServer):
                     args,
                     kwargs,
                 )
-                global _PENDING_CALLS
+                global _PENDING_CALLS, _BINDING_PENDING
                 with _SUBMISSION_LOCK:
-                    ac_args = {"run_ac_single_frequency": 4, "run_ac_sweep": 7}
-                    gain_task = name in ac_args and (
-                        len(args) > ac_args[name] or kwargs.get("project_path") is not None
-                        or kwargs.get("active_filter") is not None
-                    )
-                    if _PENDING_CALLS and (name == "run_transient" or gain_task):
-                        raise ToolError("后台任务忙，未提交仿真。Worker busy. Simulation not queued.")
+                    # Never queue writes across a project change, even after
+                    # cancellation of the client that requested the switch.
+                    if (_BINDING_PENDING or _PENDING_CALLS >= _MAX_PENDING_CALLS
+                            or (_PENDING_CALLS and name in _STATEFUL)):
+                        raise ToolError("后台任务忙，本次请求未提交。Worker busy. Request not queued.")
+                    binding = name in _CHANGES_BINDING
                     pending = _WORKER_EXECUTOR.submit(invoke)
                     _PENDING_CALLS += 1
+                    _BINDING_PENDING = binding
                     # A cancelled client must not unlock an active COM operation.
-                    pending.add_done_callback(_call_finished)
+                    pending.add_done_callback(functools.partial(_call_finished, binding=binding))
                 return await asyncio.wrap_future(pending, loop=loop)
 
-            register(serialized)
+            publish(serialized)
             # Direct imports and unit tests retain the original synchronous API.
             return function
 
@@ -438,6 +472,9 @@ if _WINDOW.active:
             result = _WINDOW.search(query, offset)
         except ValueError as exc:
             raise ToolError(str(exc)) from exc
+        # Complete registration synchronously before notifying a client that
+        # may immediately call the selected tool without another tools/list.
+        mcp.register_visible(result["tools"])
         if result["changed"]:
             if ctx.protocol_version in MODERN_PROTOCOL_VERSIONS:
                 await ctx.notify_tools_changed()
@@ -851,8 +888,12 @@ def _backend_status(service: EdaApplicationService, requirements: dict[str, Any]
 def runtime_status(
     target_version: str | None = None,
     backend_requirements: dict[str, Any] | None = None,
+    compact: bool | None = None,
 ) -> dict:
-    """Check local EDA runtime compatibility without starting Multisim."""
+    """Check EDA prerequisites without activating Multisim. Use compact=false for full diagnostics."""
+    if compact is None:
+        compact = (_TOOL_PROFILE == "experiment" or _WINDOW.active
+                   or os.environ.get("MULTISIM_MCP_COMPACT_TRANSIENT") == "1")
     profile = tool_profile_status(_TOOL_PROFILE)
     if _WINDOW.active:
         profile.update(on_demand=True, visible_count=len(_WINDOW.visible),
@@ -868,12 +909,17 @@ def runtime_status(
         requirements = backend_requirements
         if target_version and not (requirements or {}).get("engine_version"):
             requirements = {**(requirements or {}), "engine_version": target_version}
-        return {
+        result = {
             "platform": _PLATFORM_ID,
             "tool_profile": profile,
             "native_runtime": _PLATFORM.probe(),
             **_backend_status(_eda_application_service(), requirements),
         }
+        if _PLATFORM_ID == "multisim":
+            timing = _MULTISIM_WORKER.transient_timing()
+            if timing["completed"]:
+                result["transient_session"] = timing
+        return compact_runtime_status(result) if compact else result
     contract = build_capabilities(
         server_version=__version__, tool_profile=profile,
         target_version=target_version,
@@ -886,6 +932,8 @@ def runtime_status(
         name for name in required if not any((path / name).is_file() for path in paths)
     ]
     result["schematic_templates_ready"] = not missing and completeness["complete"]
+    if completeness.get("maintenance"):
+        result["template_maintenance"] = completeness["maintenance"]
     result["schematic_templates_status"] = (
         "fail" if missing else template_status(paths)
     )
@@ -905,12 +953,14 @@ def runtime_status(
         "environment_variable": EXPERIMENT_BACKEND_ENV,
         "default": "multisim",
     }
-    if missing:
+    if completeness.get("maintenance", {}).get("state") == "pending":
+        result["template_setup_hint"] = "First native build or doctor --connect will initialize local templates."
+    elif missing:
         result["template_setup_hint"] = (
             "Run tools/bootstrap_local_component_pack.py and set "
             "MULTISIM_MCP_TEMPLATE_DIR."
         )
-    return result
+    return compact_runtime_status(result) if compact else result
 
 
 @mcp.tool()
@@ -1606,15 +1656,18 @@ def schematic_component_catalog(target_version: str | None = None) -> dict:
         "versioned_components": mappings,
         "maturity_scope": "legacy-template-carrier-label; not version-specific native verification",
         "template_search_paths": [str(path) for path in search_paths],
+        "template_maintenance": completeness.get("maintenance", {}),
         "schematic_templates_ready": templates_ready,
         "schematic_templates_status": (
-            "fail" if completeness["core_missing_kinds"]
+            "fail" if completeness["core_missing_kinds"] or completeness.get("maintenance", {}).get("state") == "fallback"
             else "warn" if completeness["extended_missing_kinds"]
             else "pass"
         ),
         "template_setup_hint": (
             None
             if templates_ready
+            else "First native build or doctor --connect will initialize local templates."
+            if completeness.get("maintenance", {}).get("state") == "pending"
             else "Generate a local pack and set MULTISIM_MCP_TEMPLATE_DIR."
         ),
         "unavailable_kinds": completeness["unavailable_kinds"],
@@ -1737,6 +1790,7 @@ def run_transient(
     probe_net: str | None = None,
     output_dir: str | None = None,
     large_signal: dict | None = None,
+    batch: dict | None = None,
 ) -> dict:
     """Simulate the bound circuit once. Or verify a project_path copy or netlist + probe_net
     in a new output_dir with isolated PNG, transient, CSV and metrics. compact=false returns rows.
@@ -1744,6 +1798,16 @@ def run_transient(
     {"source":"V1","probes":["V(in)","V(out)","V(plus)","V(minus)"],"gain":3,"frequency_hz":1000,
     "amplitudes_vpk":[1,4,5],"required_vpk":4,"step_peak_v":1,"refine":2}. Optional load + loads_ohm.
     """
+    if batch is not None:
+        from .transient_batch import request
+
+        if not {"connect", "open_circuit", "circuit_info", "run_transient"}.issubset(_WINDOW.allowed):
+            raise ValueError("当前配置不允许批量打开工程。")
+        if (repeat_flag or compact is False or any(x is not None for x in
+                                                  (large_signal, project_path, netlist, probe_net))):
+            raise ValueError("批任务只处理独立工程副本，波形保存在本地。")
+        return request(_job_manager(), batch, output_dir, output_name, sample_rate, num_samples,
+                       duration, timeout, max_points)
     if large_signal is not None:
         from .native_large_signal import characterize
 
@@ -2613,6 +2677,7 @@ def _require_schematic_prerequisites(parsed: Any) -> None:
                 for kind in missing_used
             )
         )
+    from .multisim_client import Ms14Codec
     for tool in ("ewd", "ewe"):
         try:
             Ms14Codec._base_cmd(tool)
@@ -2620,6 +2685,11 @@ def _require_schematic_prerequisites(parsed: Any) -> None:
             problems.append(f"{tool}/ewe codec unavailable: {exc}")
             break
     if problems:
+        if completeness.get("maintenance", {}).get("state") == "pending":
+            raise RuntimeError(
+                "Schematic templates pending. Offline builds do not activate Multisim. "
+                "Run python -m multisim_mcp doctor --connect to initialize on a private desktop."
+            )
         raise RuntimeError(
             "Schematic prerequisites are not ready: "
             + "; ".join(problems)
@@ -2665,19 +2735,24 @@ def _create_schematic_impl(
     if not parsed.components:
         raise ValueError("The netlist contains no supported components")
 
-    _require_schematic_prerequisites(parsed)
-
     output_path = Path(output_ms14).expanduser().resolve()
     if output_path.suffix.lower() != ".ms14":
         raise ValueError("output_ms14 must end with .ms14")
     xml_path = Path(str(output_path) + ".xml")
     image = Path(image_path).expanduser().resolve() if image_path else None
-    preflight_paths = [output_path, xml_path]
+    layout_report_path = output_path.with_name(output_path.stem + ".layout-validation.json")
+    preflight_paths = [output_path, xml_path, layout_report_path]
     if image is not None:
         preflight_paths.append(image)
     for path in preflight_paths:
         if path.exists() and not overwrite:
             raise FileExistsError(f"Refusing to overwrite existing file: {path}")
+    if verify and (open_after_build or image_path):
+        from .first_run import ensure_for_build
+        # A standalone build can fail before open_circuit. Do not leave the
+        # long-lived server session holding the temporary blank design.
+        ensure_for_build(experiment_worker)
+    _require_schematic_prerequisites(parsed)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     selected_probes = probe_nets if include_experimental_probes else []
@@ -2692,7 +2767,6 @@ def _create_schematic_impl(
     )
     # Persist the deterministic geometry preflight next to the editable
     # schematic so later import/repair steps can inspect the exact build.
-    layout_report_path = output_path.with_name(output_path.stem + ".layout-validation.json")
     if layout_report_path.exists() and not overwrite:
         raise FileExistsError(f"Refusing to overwrite existing file: {layout_report_path}")
     layout_report_path.write_text(
@@ -5361,6 +5435,9 @@ def set_sheet_size(
 
 
 def main() -> None:
+    if _PLATFORM_ID in (None, "multisim"):
+        from .multisim_templates import start_template_maintenance
+        start_template_maintenance()
     mcp.run()
 
 

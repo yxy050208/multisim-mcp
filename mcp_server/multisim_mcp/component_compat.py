@@ -62,6 +62,8 @@ def resolve_component_mapping(
     """Select a version-compatible mapping and report its confidence."""
     checked = validate_component_manifest(manifest)
     target = parse_multisim_version(requested_version)
+    if not target[0]:
+        return {"status": "unavailable", "logical_family": logical_family, "requested_version": requested_version}
     candidates = [
         item for item in checked["components"]
         if str(item["logical_family"]).casefold() == logical_family.casefold()
@@ -140,7 +142,7 @@ def resolve_connector_mapping(
         if family not in {"connector", f"connector:{part.casefold()}"} and native_name != part.casefold() and part_number != part.casefold():
             continue
         versions = item.get("supported_versions") or [checked.get("multisim_version", "")]
-        if not any(parse_multisim_version(str(version)) == target for version in versions):
+        if not target[0] or not any(parse_multisim_version(str(version)) == target for version in versions):
             continue
         if [str(pin).casefold() for pin in item["pin_signature"]] != [pin.casefold() for pin in expected_pins]:
             continue
@@ -174,6 +176,8 @@ def load_component_manifest(path: str | Path) -> dict[str, Any]:
 def load_manifest_for_version(directory: str | Path, version: str) -> dict[str, Any]:
     """Load the exact versioned manifest; never silently fall back."""
     target = parse_multisim_version(version)
+    if not target[0]:
+        raise ValueError("unrecognized Multisim version")
     root = Path(directory).expanduser().resolve()
     for path in sorted(root.glob("components-*.json")):
         try:
@@ -252,6 +256,8 @@ def build_component_mapping_matrix(
         raw_mappings = []
         for item in manifest["components"]:
             versions = list(item.get("supported_versions") or [manifest.get("multisim_version", "")])
+            if not any(parse_multisim_version(version) == target_tuple for version in versions):
+                continue
             raw_mappings.append({
                 "logical_family": item["logical_family"],
                 "native_name": item["native_name"],
@@ -297,7 +303,7 @@ def build_component_mapping_matrix(
     }
 
 
-def detect_multisim_version() -> str:
+def detect_multisim_version(*, prepare_templates: bool = False) -> str:
     """Read the installed Multisim version through a short-lived Worker."""
     from .com_worker_client import MultisimWorkerProcess, WorkerMultisimClient
     worker = MultisimWorkerProcess()
@@ -306,6 +312,9 @@ def detect_multisim_version() -> str:
         version = str(result.get("version", "")).strip()
         if not version:
             raise RuntimeError("Multisim did not report a version")
+        if prepare_templates:
+            from .first_run import ensure_for_build
+            ensure_for_build(worker)
         return version.removeprefix("Multisim ").strip()
     finally:
         worker.close()

@@ -16,8 +16,8 @@ import venv
 import zipfile
 
 
-PUBLISHED_VERSION = "1.3.2"
-PUBLISHED_WHEEL_SHA256 = "0335a8d1cd96a96e09c0d8caabec9ce60e3a99825a618ee5c5fa710a3fa5eef0"
+PUBLISHED_VERSION = "1.3.3"
+PUBLISHED_WHEEL_SHA256 = "4acb4e63b65acffd129e8f60febc34c396db13b19b92671b24d10da563b25262"
 CHECK = Path(__file__).with_name("check_installed_upgrade.py").resolve()
 
 

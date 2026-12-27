@@ -1,5 +1,11 @@
 # 兼容性矩阵 / Compatibility matrix
 
+## 1.3.4 开发验证
+
+Windows 上的 Python 3.10.0、3.11.9、3.12.10、3.13.14、3.14.0 和 3.15.0 均通过两代 stdio 握手、通用工具发现和版本映射测试。3.12 使用 32 位解释器，其他前端使用 64 位。3.11、3.14 和 3.15 使用临时嵌入式环境，仅验证本地依赖、导入、协议与回放。以上结果不覆盖每种 Python 安装方式。
+
+本轮实机使用 Multisim 14.3 和 Python 3.12.10 32 位 worker。14.0、14.1、14.2、14.3.1、14.4 仅验证缺少匹配证据时的降级。历史测试记录单独列出。现场复测请保留采集目录和清单，再使用下方的离线核对命令。
+
 本表区分“协议可发现”“无 COM 测试”“真实 Multisim 打开/回导”“真实仿真”四个层级。
 `derived` 表示公开宏展开为已支持原语；它不等于 Multisim 数据库中的专用外观元件。
 数字器件的端口契约同时记录在 `compatibility/components-14.3.json`，并由复杂数字
@@ -62,14 +68,33 @@ silently treated as compatible with 14.3.
 
 ## Version-scoped native evidence
 
-Use the 32-bit Python worker to capture the installed Automation API and compare it
-with the versions that need support:
+### 在多个 Python 环境中离线复核
+
+在项目根目录用已装好项目依赖的解释器运行 `python tools/verify_version_matrix.py`。默认核对 14.0、14.1、14.2、14.3、14.3.1、14.4 的组件映射、引脚顺序与 MCP 目录是否一致。可重复传入 `--target-version` 选择其他版本。没有采集记录时，API 保留为 `unverified`。
+
+已有本地可信采集目录时，按下例指定 `--evidence`。脚本核对清单中三个文件的长度和 SHA-256，交叉检查 32 位运行环境与报告中的版本，按原始成员表重新计算 API 能力。清单可发现内容变化，其来源仍须由维护者确认。
+
+```powershell
+python tools/verify_version_matrix.py --evidence D:\EDA\captures\multisim-14.3
+```
+
+输出中的 `python` 与 `bits` 属于回放环境，`native_run=false` 表示未启动 Multisim。`recorded_api` 只描述此前采集到的 Automation API。`mapping_count` 是精确版本的映射条数，`recorded_verified_count` 是其中标有原生验证记录的条数。缺少对应清单时返回 `manifest-unavailable`。例如 14.3 的证据适用于 `NI Multisim 14.3.0`，不适用于 `14.3.1`。四段版本号或混合多个版本的字符串会被拒绝。
+
+如果已有多个独立版本的采集目录，可以重复传入 `--evidence`。每个版本只接受一份记录，14.3 与 14.3.0 视为重复。任一目录不完整、校验失败或明确记载运行环境异常，整次回放都会停止。回放不会检查当前授权。
+
+原生探测前后会核对同一后台进程、独立桌面及 32 位 COM 注册信息。检查失败时，`matrix.json` 记录 `capture_failure`，命令以非零状态退出，不生成有效的 `native-api.json`。运行期间遇到明确的 COM 授权拒绝时，插件释放自己管理的会话，保留失败信息，不重放操作。后续需重新绑定目标工程。普通访问拒绝保留授权状态为未知。
+
+### Capture a fresh Automation API record
+
+The capture command starts a supervised 32-bit Python worker on Windows. It checks
+worker isolation and the private desktop before requesting a blank circuit. Pick a
+new output directory for each capture.
 
 ```powershell
 py -3.12-32 tools/run_compatibility_matrix.py `
   --target-version "Multisim 14.3" `
   --target-version "Multisim 14.2" `
-  --output C:\Temp\multisim-compatibility
+  --output D:\EDA\captures\multisim-14.3
 ```
 
 The tool creates an unsaved blank circuit, writes `native-api.json`, and records
@@ -118,7 +143,7 @@ python tools/build_component_mapping_matrix.py `
   --output C:\Temp\component-mapping-matrix.json
 ```
 
-The current source matrix contains an exact `14.3` manifest with 15 component
-entries, 14 marked `native-verified`; `14.2` and `14.3.1` remain
+The current source matrix contains an exact `14.3` manifest with 18 component
+entries, 16 marked `native-verified`. Both `14.2` and `14.3.1` remain
 `manifest-unavailable` with empty mappings. This is a manifest evidence report,
 not a claim that the current machine can execute every listed component.

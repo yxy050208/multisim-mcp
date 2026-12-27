@@ -520,6 +520,17 @@ def parse_spice_value(token: str) -> tuple[float, str]:
     return number * scale, raw
 
 
+def plain_sine_parameters(expression: str) -> tuple[str, str, str] | None:
+    """Recognize only three scalar SIN arguments, leaving extended SPICE syntax intact."""
+    sine = re.fullmatch(r"(?i)SIN\s*\(([^()]*)\)", expression.strip())
+    if not sine:
+        return None
+    tokens = re.split(r"\s*,\s*|\s+", sine[1].strip())
+    if len(tokens) != 3 or not all(_VALUE_RE.fullmatch(v) for v in tokens):
+        return None
+    return tokens[0], tokens[1], tokens[2]
+
+
 def parse_netlist(text: str) -> ParsedNetlist:
     text = expand_component_adapters(text)
     parsed = ParsedNetlist()
@@ -604,7 +615,7 @@ def parse_netlist(text: str) -> ParsedNetlist:
         elif kind in {"V", "I"} and len(parts) >= 4:
             source_tokens = parts[3:]
             scalar_value: str | None = None
-            if len(source_tokens) == 1:
+            if len(source_tokens) == 1 and not (kind == "V" and plain_sine_parameters(source_tokens[0])):
                 scalar_value = source_tokens[0]
             elif len(source_tokens) == 2 and source_tokens[0].upper() == "DC":
                 scalar_value = source_tokens[1]

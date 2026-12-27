@@ -15,6 +15,41 @@ from multisim_mcp.schematic_builder import (
 
 
 class BuildTemplateTest(unittest.TestCase):
+    def test_native_sine_preserves_offset_and_does_not_shorten_extended_waveforms(self):
+        from multisim_mcp.schematic_builder import _native_sine
+
+        plain = _native_sine("SIN(-0.2 250m 2k)")
+        self.assertEqual(plain[1], "-0.2")
+        self.assertEqual(plain[4], "-0.2 250m 2k")
+        self.assertIsNone(_native_sine("SIN(0 1 1k 2u 0 45)"))
+        self.assertIsNone(_native_sine("SIN(0,,1,1k)"))
+        self.assertIsNone(_native_sine("PULSE(0 1 1u 1n 1n 10u 20u)"))
+
+    def test_plain_sine_uses_native_parameters_for_both_label_and_simulation(self):
+        from multisim_mcp.schematic_builder import _configure_component_semantics, voltage_pin_order
+
+        for model in ("SIN(0 1 1000)", "sin(0,1,1k)", "DC 0 SIN(0 1 1k)"):
+            with self.subTest(model=model):
+                spec = parse_netlist(f"V1 in 0 {model}\n.end").components[0]
+                element = ET.fromstring("""<Item><CiComponent>
+                    <Attributes><Item><CiaCollString><strings><Item/><Item Value="&amp;ASCAC_VOLTAGE"/>
+                    </strings></CiaCollString></Item></Attributes>
+                    <CiaSpiceTmpltExprt/><CiaParamList><doubles/><parameters/></CiaParamList>
+                    </CiComponent></Item>""")
+                for row in ("doubles", "parameters"):
+                    for _ in range(24):
+                        ET.SubElement(element.find(".//" + row), "Item", Value="stale")
+                _configure_component_semantics(element, spec)
+                self.assertEqual(voltage_pin_order(spec), [1, 2])
+                self.assertEqual(spec.model, model)
+                card = element.find(".//CiaSpiceTmpltExprt").get("String")
+                self.assertIn("%t1 %t2 dc #3 ac #13 #15 sin(#3 #1 #5 #7 #9 #11)", card)
+                params = element.findall(".//parameters/Item")
+                doubles = element.findall(".//doubles/Item")
+                self.assertIn(params[5].get("Value"), ("&ASC1k", "&ASC1000"))
+                self.assertEqual([float(doubles[i].get("Value")) for i in (3, 1, 5, 7, 9, 11, 13, 15)],
+                                 [0, 1, 1000, 0, 0, 0, 0, 0])
+
     def test_builds_reread_the_pack_and_return_independent_elements(self):
         import os
         from pathlib import Path
@@ -351,7 +386,8 @@ T1 in 0 out 0 Z0=50 TD=10n
             ["V", "I", "T", "GND"],
         )
         self.assertEqual(result["unsupported"], [])
-        self.assertIn("v%p %t2 %t1 SIN(0 1 1k)", generated)
+        self.assertIn("v%p %t1 %t2 dc #3 ac #13 #15 sin(#3 #1 #5 #7 #9 #11)", generated)
+        self.assertNotIn('Value="&amp;ASC5k"', generated)
         self.assertIn("i%p %t2 %t1 PULSE(0 1m 1u 1n 1n 5u 10u)", generated)
         self.assertIn("t%p %tD %tG %tS %tSUB Z0=50 TD=10n", generated)
 

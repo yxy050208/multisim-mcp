@@ -280,6 +280,8 @@ time.sleep(60)
             require_32bit=False,
         )
         try:
+            # Time an in-flight RPC, not interpreter startup on loaded hosts.
+            worker.diagnostics()
             with self.assertRaisesRegex(TimeoutError, "timed out"):
                 worker.call("system", "ping", rpc_timeout=0.2)
             self.assertIsNone(worker._process)
@@ -314,10 +316,10 @@ print(json.dumps({
             require_32bit=False,
         )
         try:
+            # Exercise in-flight cancellation after the dispatch check.
+            checks = iter([False, True])
             result = worker.call(
-                "client",
-                "run_command_file",
-                cancel_requested=lambda: True,
+                "client", "run_command_file", cancel_requested=lambda: next(checks, True),
             )
             self.assertEqual(result, {"cancelled": True})
         finally:

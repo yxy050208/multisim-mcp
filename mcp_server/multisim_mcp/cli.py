@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
-from multisim_mcp import __version__, cli_boards, cli_capabilities, cli_doctor, cli_experiments, cli_projects
+from multisim_mcp import __version__, cli_capabilities, cli_doctor
 from multisim_mcp.cli_common import SCHEMA_VERSION, _cli_error, _load_module
 # Retain the Python diagnostics interface exposed by earlier CLI versions.
 from multisim_mcp.cli_doctor import (
@@ -124,7 +124,7 @@ def _patch_verification_arguments(command: argparse.ArgumentParser) -> None:
     )
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(*, launch_only: bool = False) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="multisim-mcp",
         description="NI Multisim MCP server, diagnostics, and client configuration",
@@ -141,6 +141,11 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--platform", choices=("all", *PLATFORM_PROFILES), help="select the EDA connection")
 
     add_discovery_option(serve)
+    if launch_only:
+        # A stdio launch never needs the engineering CLI's argument trees.
+        return parser
+
+    from . import cli_boards, cli_experiments, cli_projects
     cli_capabilities.register_parser(subparsers)
 
     cli_projects.register_engineering_parsers(subparsers)
@@ -1072,7 +1077,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not arguments:
         _run_server()
         return 0
-    parser = build_parser()
+    parser = build_parser(launch_only=arguments[0] == "serve")
     args = parser.parse_args(arguments)
     json_output = bool(
         getattr(args, "json_global", False) or getattr(args, "json_command", False)
@@ -1093,6 +1098,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cli_capabilities.run(args, json_output)
     if args.command == "doctor":
         return cli_doctor.run(args, json_output)
+    from . import cli_boards, cli_experiments, cli_projects
     if args.command == "board":
         return cli_boards.run(args, json_output)
     project_command = cli_projects.COMMANDS.get(args.command)

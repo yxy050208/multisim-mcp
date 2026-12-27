@@ -59,6 +59,8 @@ class PublicAssetBoundaryTest(unittest.TestCase):
             "proprietary/evaluation.json", "agensi-products/free/README.md",
             "release/free.zip", "paid-bundle.7z", "bundle.RAR", "bundle.tar.gz",
             "commercial/", "mcp_server\\private\\model.py",
+            "user/.multisim-mcp-1234/repair.json", ".mcp-repair-id/pack/swb_element.xml",
+            "generated-config/grok.toml", "output/.eda-config-test/qwen.json.bak",
         ):
             with self.subTest(path=path):
                 self.assertTrue(audit.is_forbidden_asset(path))

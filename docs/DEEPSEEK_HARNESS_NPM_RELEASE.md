@@ -4,7 +4,7 @@
 包、MCP Registry 和该 bundle 是三个独立发布物；版本当前保持同步，但不能由同一个
 上传步骤隐式联动。
 
-> 发行目标为 `multisim-mcp-dsh-plugin@1.3.3`。从包名安装并核对版本的方法见[插件使用说明](../integrations/deepseek-harness/README.md)。
+> 本地候选版本为 `multisim-mcp-dsh-plugin@1.3.4`。已发布版本的安装命令见[插件使用说明](../integrations/deepseek-harness/README.md)。
 
 ## 安全边界
 
@@ -19,7 +19,7 @@
 
 ```powershell
 python tools/check_dsh_plugin_release.py `
-  --expected-version 1.3.3 `
+  --expected-version 1.3.4 `
   --check-registry `
   --json
 npm pack .\integrations\deepseek-harness --dry-run --json --ignore-scripts

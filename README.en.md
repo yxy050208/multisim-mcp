@@ -135,7 +135,39 @@ a separate redistribution review. The public repository should contain the
 extractor, manifest, code, tests, and documentation—not extracted samples,
 decoded designs, type-library dumps, experiment output, or development wheels.
 
-Users generate a local component pack from their own installation:
+The development build checks existing Multisim 14.3 packs from 1.3.2 and
+1.3.3 in the background. Keep `MULTISIM_MCP_TEMPLATE_DIR` unchanged. Missing
+extensions are derived from licensed local sources into a separate cache.
+The original files stay first in the search order. Set
+`MULTISIM_MCP_TEMPLATE_AUTO_REPAIR=0` to use the original directory alone.
+The Windows source installer generates all client fragments in one Python
+process, preserves existing files unless `-Force` is specified and rolls back
+the batch on write errors.
+
+In the 1.3.4 development build on Windows, `python install.py multisim` attempts
+first-use setup with the licensed Multisim 14.3 samples, the 32-bit worker and
+local ewd/ewe. For pip, DSH or universal installs, the first schematic build or
+`python -m multisim_mcp doctor --connect` can initialize the same pack on a
+private desktop. Ordinary diagnostics and MCP initialization never activate
+Multisim. Set `MULTISIM_MCP_PACK_HOME` to choose an absolute parent directory.
+An explicit template directory always takes precedence.
+
+The development source installer verifies the active interpreter, dependencies,
+launcher, installed files and board resources before skipping pip. A frontend
+and worker that both need installation share one freshly built Python wheel.
+Their binary dependencies stay separate. For an offline upgrade rehearsal,
+see [the local wheel verifier](tools/verify_local_upgrade.py).
+
+On Multisim 14.3 a successful SaveAs can leave the original circuit active.
+When the new copy, original binding and idle state can all be confirmed, the
+worker opens the new copy once and verifies its path. It also validates image
+exports in a staging directory. An uncertain save or simulation is never replayed.
+
+Experiment and on-demand profiles default to a compact `runtime_status`.
+Pass `compact=false` for the full details. Recovery is process-local and
+leaves system registration, license settings and client files untouched.
+
+For released versions or a custom output location, manual generation remains available.
 
 ```powershell
 $env:PYTHONPATH = (Resolve-Path .\mcp_server).Path

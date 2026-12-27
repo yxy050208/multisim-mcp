@@ -12,6 +12,22 @@ import sys
 import uuid
 
 
+def package_bootstrap() -> str:
+    """Bind only the reviewed Python package, never the frontend's native dependencies.
+
+    A saved worker interpreter can still have a pre-isolation package after a
+    frontend upgrade. The supervisor and desktop child must use the same code.
+    Keep pywin32 and every other binary dependency local to the 32-bit worker.
+    """
+    init = Path(__file__).resolve().with_name("__init__.py")
+    return (
+        "import sys;sys.path[:]=[p for p in sys.path if p];import importlib.util;"
+        f"s=importlib.util.spec_from_file_location('multisim_mcp',{str(init)!r});"
+        "m=importlib.util.module_from_spec(s);sys.modules[s.name]=m;"
+        "s.loader.exec_module(m);"
+    )
+
+
 def desktop_name() -> str:
     """Read only this thread's desktop. No access to the user's input desktop."""
     if os.name != "nt":
@@ -69,10 +85,10 @@ def launch() -> int:
     startup.hStdInput = win32api.GetStdHandle(-10)
     startup.hStdOutput = win32api.GetStdHandle(-11)
     startup.hStdError = win32api.GetStdHandle(-12)
-    root = str(Path(__file__).resolve().parents[1])
-    code = (f"import sys;sys.path.insert(0,{root!r});"
-            f"from multisim_mcp.native_desktop import run_isolated;sys.exit(run_isolated({desktop_name!r}))")
-    args = [sys.executable, "-c", code, *sys.argv[1:]]
+    code = package_bootstrap() + (
+        f"from multisim_mcp.native_desktop import run_isolated;sys.exit(run_isolated({desktop_name!r}))"
+    )
+    args = [sys.executable, "-B", "-X", "utf8", "-c", code, *sys.argv[1:]]
     process, thread, _, _ = win32process.CreateProcess(
         sys.executable, subprocess.list2cmdline(args), None, None, True,
         win32con.CREATE_SUSPENDED | subprocess.CREATE_NO_WINDOW, None, None, startup,

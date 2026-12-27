@@ -176,7 +176,7 @@ COM worker，服务重启后未完成任务会安全地重新排队。
   -Python32 C:\path\to\python32\python.exe
 ```
 
-配置会写入 `generated-config/`。将对应 JSON 的 `mcpServers.multisim` 节点复制到
+开发版一次启动 Python 即可生成 12 份配置。重复执行默认保留 `generated-config/` 中已有的文件，只补缺项。显式指定 `-Force` 才会替换，写入失败会回退本批改动。将对应 JSON 的 `mcpServers.multisim` 节点复制到
 Qwen、ChatGPT、DeepSeek 或其他支持 MCP 的 Agent 配置后重启客户端，再调用
 `runtime_status` 自检。完整边界见 [`多 Agent 安装说明`](docs/MULTI_CLIENT_INSTALL.md)。
 
@@ -200,7 +200,15 @@ Linux/Docker 仅提供 MCP 工具发现和兼容性诊断，不能运行 Multisi
 `runtime_status` 会返回 `introspection-only`；所有 COM 自动化能力仍要求上述 Windows
 环境。根目录 `Dockerfile` 用于 Glama 等目录验证 MCP 协议和工具定义。
 
-从源码安装并生成本地元件模板包：
+**已有本机模板包的用户**使用开发版时，保留原来的 `MULTISIM_MCP_TEMPLATE_DIR` 即可。服务在后台检查 1.3.2 起已验证的 Multisim 14.3 本机包，离线补齐缺失的扩展，失败时继续使用原包。首次生成及缺少授权来源的处理见[本机模板维护](docs/NATIVE_COMPONENT_PROBING.md)。
+
+**1.3.4 开发版首次安装**。Windows 上已有授权的 Multisim 14.3、随附样例、32 位 worker 和本机 ewd/ewe 时，运行 `python install.py multisim` 会尝试在独立桌面生成模板。pip、DSH 和通用安装在首次生成电路或显式执行 `python -m multisim_mcp doctor --connect` 时初始化。普通自检和 MCP 握手不会启动 Multisim。可设置 `MULTISIM_MCP_PACK_HOME` 将新包放到 D 盘，已有自定义模板路径始终优先。
+
+遇到授权或连接变化时，先看 `runtime_status` 的 `support_summary`。实验和按需模式默认返回摘要，传 `compact=false` 可看完整诊断。恢复仅限当前进程和独立 worker，系统注册表、授权与客户端配置保持原样。
+
+开发版重复安装会核对依赖、命令入口和项目文件，检查通过的环境会跳过 pip。前端与 worker 同时安装时共用一次构建。Multisim 14.3 另存后仍指向原件时，程序会核验新副本并在空闲时重新绑定。[安装复用与回退](docs/EDA_INSTALL.md) · [截图与仿真恢复](docs/MULTI_CLIENT_INSTALL.md) · [版本验证范围](docs/COMPATIBILITY.md)
+
+使用已发布版本或需要指定输出目录时，仍可从源码手动生成本地元件模板包。
 
 ```powershell
 cd mcp_server

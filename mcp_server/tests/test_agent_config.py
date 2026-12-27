@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import shutil
@@ -8,22 +9,42 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tools import generate_agent_config
 from tools.generate_agent_config import build_config, render_config
 from multisim_mcp.cli import client_extension, render_client_config
 from unittest.mock import patch
 
 
 class AgentConfigTest(unittest.TestCase):
+    def test_custom_decoder_and_first_pack_paths_are_forwarded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            values = {"MULTISIM_MCP_" + key: str(Path(tmp) / name)
+                      for key, name in (("EWD", "ewd.js"), ("EWE", "ewe.js"), ("PACK_HOME", "packs"))}
+            with patch.dict(os.environ, values):
+                env = build_config("qwen", sys.executable, tmp, tmp)["mcpServers"]["multisim"]["env"]
+            for key, value in values.items():
+                self.assertEqual(Path(env[key]), Path(value))
+
     @unittest.skipUnless(os.name == "nt" and shutil.which("powershell.exe"), "requires Windows PowerShell")
     def test_powershell_installer_detects_interpreter_word_size(self):
         installer = Path(__file__).resolve().parents[2] / "tools" / "install-agent.ps1"
         with tempfile.TemporaryDirectory(prefix="EDA agent ") as directory:
+            hook = Path(directory, "hooks")
+            hook.mkdir()
+            counter = hook / "starts"
+            (hook / "sitecustomize.py").write_text(
+                'from pathlib import Path\n'
+                'with Path(__file__).with_name("starts").open("a") as f: f.write("1")\n',
+                encoding="utf-8",
+            )
+            env = dict(os.environ, PYTHONPATH=str(hook) + os.pathsep + os.getenv("PYTHONPATH", ""))
+            output = Path(directory, "new configs")
             result = subprocess.run(
                 ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(installer),
-                 "-Client", "all", "-Python32", sys.executable, "-Output", directory],
-                capture_output=True, text=True, errors="replace", timeout=30,
+                 "-Client", "all", "-Python32", sys.executable, "-Output", str(output)],
+                capture_output=True, text=True, errors="replace", timeout=30, env=env,
             )
-            output = Path(directory)
+            self.assertEqual(counter.read_text(), "1", result.stderr)
             if struct.calcsize("P") == 4:
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual({p.stem for p in output.glob("*.json")},
@@ -37,7 +58,86 @@ class AgentConfigTest(unittest.TestCase):
             else:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("detected 64", result.stderr)
-                self.assertEqual(list(output.iterdir()), [])
+                self.assertFalse(output.exists())
+
+    def test_upgrade_keeps_existing_fragments_and_repairs_missing_ones(self):
+        with tempfile.TemporaryDirectory() as directory, patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            root = Path(directory)
+            custom = root / "qwen.json"
+            custom.write_bytes(b'\xef\xbb\xbf{"other": true}\r\n')
+            (root / "grok.toml").write_bytes(b"# custom\r\n")
+            args = ["--client", "all", "--output-dir", directory, "--python32", "worker",
+                    "--python", "frontend", "--on-demand"]
+            self.assertEqual(generate_agent_config.main(args), 0)
+            self.assertEqual(custom.read_bytes(), b'\xef\xbb\xbf{"other": true}\r\n')
+            self.assertEqual((root / "grok.toml").read_bytes(), b"# custom\r\n")
+            self.assertIn("qwen.json", stdout.getvalue())
+            self.assertEqual(len(list(root.iterdir())), 12)
+            new = json.loads((root / "workbody.json").read_text("utf-8"))["mcpServers"]["multisim"]
+            self.assertEqual(new["command"], os.path.abspath("frontend"))
+            self.assertEqual(new["env"]["MULTISIM_MCP_ON_DEMAND"], "1")
+            self.assertEqual(new["env"]["MULTISIM_MCP_WORKER_PYTHON"], os.path.abspath("worker"))
+            before = {p: p.stat().st_mtime_ns for p in root.iterdir()}
+            self.assertEqual(generate_agent_config.main(args), 0)
+            self.assertEqual({p: p.stat().st_mtime_ns for p in root.iterdir()}, before)
+            self.assertEqual(generate_agent_config.main(
+                ["--client", "gork", "--output-dir", directory, "--force"]), 0)
+            self.assertIn("[mcp_servers.multisim]", (root / "gork.toml").read_text("utf-8"))
+            self.assertEqual(generate_agent_config.main(args + ["--force"]), 0)
+            self.assertIn("mcpServers", json.loads(custom.read_text("utf-8")))
+
+    def test_rollback_restores_custom_bytes_and_removes_only_own_additions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            # The generator resolves --output-dir, including Windows short names.
+            root = Path(directory).resolve()
+            old = b'\xef\xbb\xbf{"custom": true}\r\n'
+            (root / "qwen.json").write_bytes(old)
+            (root / "clawcode.json").write_bytes(b"locked")
+            original_replace = os.replace
+
+            def fail_one(source, dest):
+                if Path(dest) == root / "clawcode.json":
+                    raise PermissionError("locked")
+                return original_replace(source, dest)
+
+            with patch("os.replace", side_effect=fail_one), patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                with self.assertRaises(SystemExit):
+                    generate_agent_config.main(["--client", "all", "--output-dir", directory, "--force"])
+                self.assertIn("locked", stderr.getvalue())
+            self.assertEqual({p.name: p.read_bytes() for p in root.iterdir()},
+                             {"qwen.json": old, "clawcode.json": b"locked"})
+
+    def test_single_file_generator_still_requires_force_on_conflict(self):
+        with tempfile.TemporaryDirectory() as directory, patch("sys.stderr", new_callable=io.StringIO):
+            path = Path(directory, "custom.json")
+            path.write_text("custom", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                generate_agent_config.main(["--client", "qwen", "--output", str(path)])
+            self.assertEqual(path.read_bytes(), b"custom")
+
+    def test_rollback_preserves_concurrent_edits_and_reports_backup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            first = root / "qwen.json"
+            second = root / "chatgpt.json"
+            first.write_bytes(b"custom")
+            second.write_bytes(b"locked")
+            original_replace = os.replace
+
+            def edit_and_fail(source, dest):
+                if Path(dest) == second:
+                    first.write_bytes(b"concurrent edit")
+                    raise PermissionError("locked")
+                return original_replace(source, dest)
+
+            with patch("os.replace", side_effect=edit_and_fail), patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                with self.assertRaises(SystemExit):
+                    generate_agent_config.main(["--client", "all", "--output-dir", directory, "--force"])
+            self.assertEqual(first.read_bytes(), b"concurrent edit")
+            self.assertEqual(second.read_bytes(), b"locked")
+            recovery, = root.glob(".eda-config-*")
+            self.assertIn(str(recovery), stderr.getvalue())
+            self.assertEqual((recovery / "qwen.json.bak").read_bytes(), b"custom")
 
     def test_source_and_installed_configs_use_separate_args_and_worker(self):
         for name in ("qwen", "chatgpt", "clawcode", "workbody", "deepseek", "grok-ui", "cc-switch"):
