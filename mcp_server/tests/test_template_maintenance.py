@@ -71,17 +71,138 @@ class TemplateMaintenanceTest(unittest.TestCase):
             self.assertFalse(packs.diagnostics([self.root]))
         self.assertEqual(self.snapshot(), before)
 
-    def test_complete_custom_pack_needs_no_write_or_decoder(self):
+    def _custom_pack(self):
         custom = self.root / "swb_element.xml"
         custom.write_bytes(b"<Item><CiComponent marker='mine'/></Item>")
         self.meta["overlays"] = [{"files": [{"path": custom.name, "sha256": packs._sha(custom)}]}]
         self.meta["generator"]["version"] = "1.3.3"
         self.save()
-        with patch.object(extensions, "extend", side_effect=AssertionError):
-            self.assertEqual(packs.maintain(self.root).state, "ready")
-            self.assertEqual(load_template(custom.name).find("CiComponent").get("marker"), "mine")
+        self.start(patch.object(extensions, "extend", side_effect=AssertionError))
+        return custom
+
+    def _check_with_fixed_directory_time(self):
+        # Set the same representable timestamp before BOTH checks. Never wait
+        # for the filesystem clock or the 60-second maintenance TTL to advance.
+        stamp = 1_700_000_000_000_000_000
+        os.utime(self.root, ns=(stamp, stamp))
+        self.assertEqual(self.root.stat().st_mtime_ns, stamp)
+        return packs.maintain(self.root)
+
+    def test_complete_custom_pack_needs_no_write_or_decoder(self):
+        custom = self._custom_pack()
+        before = self.snapshot()
+        self.assertEqual(packs.maintain(self.root).state, "ready")
+        self.assertEqual(load_template(custom.name).find("CiComponent").get("marker"), "mine")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_deleted_user_overlay_with_unchanged_directory_time(self):
+        custom = self._custom_pack()
+        self.assertEqual(self._check_with_fixed_directory_time().state, "ready")
         custom.unlink()
-        self.assertEqual(packs.maintain(self.root).reason, "missing_user_overlay")
+        result = self._check_with_fixed_directory_time()
+        self.assertEqual(result.report(), {"state": "fallback", "reason": "missing_user_overlay"})
+        self.assertIsNone(result.overlay)
+        self.assertFalse(custom.exists())
+
+    def test_restored_user_overlay_with_unchanged_directory_time(self):
+        custom = self._custom_pack()
+        original = custom.read_bytes()
+        custom.unlink()
+        self.assertEqual(self._check_with_fixed_directory_time().reason, "missing_user_overlay")
+        custom.write_bytes(original)
+        self.assertEqual(self._check_with_fixed_directory_time().state, "ready")
+        self.assertEqual(packs.diagnostics([self.root]), {"state": "ready"})
+
+    def test_modified_user_overlay_with_unchanged_directory_time(self):
+        custom = self._custom_pack()
+        original = custom.read_bytes()
+        os.utime(custom, (1_700_000_000, 1_700_000_000))
+        self.assertEqual(self._check_with_fixed_directory_time().state, "ready")
+        # Same length, valid XML, different file timestamp and digest.
+        custom.write_bytes(original.replace(b"mine", b"edit"))
+        os.utime(custom, (1_700_000_002, 1_700_000_002))
+        self.assertEqual(self._check_with_fixed_directory_time().reason, "modified_template")
+        custom.write_bytes(original)
+        os.utime(custom, (1_700_000_004, 1_700_000_004))
+        self.assertEqual(self._check_with_fixed_directory_time().state, "ready")
+
+    def test_deleted_custom_core_invalidates_generated_overlay(self):
+        self.meta["overlays"] = [{"files": [{"path": self.core.name, "sha256": packs._sha(self.core)}]}]
+        self.save()
+        original = self.core.read_bytes()
+        repaired = self._check_with_fixed_directory_time()
+        self.assertEqual(repaired.state, "repaired")
+        self.core.unlink()
+        missing = self._check_with_fixed_directory_time()
+        self.assertEqual(missing.reason, "missing_user_overlay")
+        self.assertIsNone(missing.overlay)
+        self.core.write_bytes(original)
+        self.assertEqual(self._check_with_fixed_directory_time().overlay, repaired.overlay)
+
+    def test_replaced_manifest_with_unchanged_file_and_directory_times(self):
+        custom = self.root / "swb_element.xml"
+        custom.write_bytes(b"<Item><CiComponent/></Item>")
+        stamp = self.manifest.stat().st_mtime_ns
+        self.assertEqual(self._check_with_fixed_directory_time().state, "ready")
+        self.meta["overlays"] = [{"files": [{"path": custom.name, "sha256": "different"}]}]
+        temp = self.manifest.with_suffix(".tmp")
+        temp.write_text(json.dumps(self.meta), encoding="utf8")
+        os.utime(temp, ns=(stamp, stamp))
+        temp.replace(self.manifest)
+        self.assertEqual(self.manifest.stat().st_mtime_ns, stamp)
+        self.assertEqual(self._check_with_fixed_directory_time().reason, "modified_template")
+
+    def test_overlay_changed_during_validation_is_not_published(self):
+        custom = self._custom_pack()
+        validate = packs._validate_xml
+
+        def replace_after_validation(path):
+            validate(path)
+            if path == custom:
+                custom.write_bytes(b"<Item><CiComponent/></Item>")
+
+        with patch.object(packs, "_validate_xml", side_effect=replace_after_validation):
+            self.assertEqual(self._check_with_fixed_directory_time().reason, "source_changed")
+        self.assertEqual(self._check_with_fixed_directory_time().reason, "modified_template")
+
+    def test_overlay_access_returns_without_waiting_for_cache_expiry(self):
+        custom = self._custom_pack()
+        lstat = Path.lstat
+
+        def denied(path):
+            if path == custom:
+                raise PermissionError
+            return lstat(path)
+
+        with patch.object(Path, "lstat", denied):
+            self.assertEqual(self._check_with_fixed_directory_time().reason, "local_io")
+            with patch.object(packs, "_upgrade", side_effect=AssertionError):
+                self.assertEqual(self._check_with_fixed_directory_time().reason, "local_io")
+        self.assertEqual(self._check_with_fixed_directory_time().state, "ready")
+
+    def test_warm_overlay_checks_only_declared_catalog_file_metadata(self):
+        custom = self.root / "swb_element.xml"
+        custom.write_bytes(b"<Item><CiComponent/></Item>")
+        self.meta["overlays"] = [{"files": [
+            {"path": custom.name, "sha256": packs._sha(custom)},
+            {"path": "../outside.xml", "sha256": "untrusted"},
+        ]}]
+        self.save()
+        with patch.object(packs, "_overlay_stamp", wraps=packs._overlay_stamp) as observe:
+            self.assertEqual(packs.maintain(self.root).state, "ready")
+            self.assertEqual([call.args[0] for call in observe.call_args_list], [custom, custom])
+            observe.reset_mock()
+            with patch.object(packs, "_upgrade", side_effect=AssertionError), \
+                    patch.object(Path, "iterdir", side_effect=AssertionError), \
+                    patch.object(Path, "read_bytes", side_effect=AssertionError):
+                self.assertEqual(packs.maintain(self.root).state, "ready")
+            observe.assert_called_once_with(custom)
+
+    def test_no_overlay_does_not_scan_catalog_on_cache_hit(self):
+        self.assertEqual(packs.maintain(self.root).state, "repaired")
+        with patch.object(packs, "_upgrade", side_effect=AssertionError), \
+                patch.object(packs, "_overlay_stamp", side_effect=AssertionError):
+            self.assertEqual(packs.maintain(self.root).state, "repaired")
 
     def test_corrupt_cache_is_never_loaded_or_overwritten(self):
         first = packs.maintain(self.root).overlay
