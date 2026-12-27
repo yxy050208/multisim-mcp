@@ -305,8 +305,11 @@ class DurableJobStateTest(unittest.TestCase):
                 job_engine._atomic_json(path, record)
                 return False
 
-            with patch.object(job_engine, "_live_lease", side_effect=finish):
+            with patch.object(job_engine, "_live_lease", side_effect=finish) as lease, \
+                    patch.object(job_engine, "_read_json", wraps=job_engine._read_json,
+                                 side_effect=[DEFAULT, PermissionError(), DEFAULT]):
                 self.assertEqual(manager.get(job)["state"], "succeeded")
+                lease.assert_called_once()
             self.assertEqual(job_engine._read_json(path), record)
             manager.shutdown()
 
@@ -337,6 +340,41 @@ class DurableJobStateTest(unittest.TestCase):
             cancelled = manager.cancel(job)
             self.assertEqual(manager.retry(job)["job_id"], job)
             self.assertEqual(manager.get(job), cancelled)
+            manager.shutdown()
+
+    def test_shared_record_read_recovers_without_replaying_cached_job(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(subprocess, "Popen") as start:
+            root = Path(tmp)
+            reader = ExperimentJobManager(root, start=False)
+            writer = ExperimentJobManager(root, start=False)
+            for error in (PermissionError(), FileNotFoundError()):
+                job = reader.submit(_spec(str(root / type(error).__name__)))["job_id"]
+                writer.cancel(job)
+                with patch.object(job_engine, "_read_json", wraps=job_engine._read_json,
+                                  side_effect=[error, DEFAULT]) as read:
+                    self.assertEqual(reader.get(job)["state"], "cancelled")
+                    self.assertEqual(read.call_count, 2)
+                reader._run_one(job)
+                start.assert_not_called()
+            reader.shutdown()
+            writer.shutdown()
+
+    def test_persistent_sharing_error_never_authorizes_cached_job(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(subprocess, "Popen") as start:
+            root = Path(tmp)
+            manager = ExperimentJobManager(root, start=False)
+            job = manager.submit(_spec(str(root / "out"), job_kind="transient_batch"))["job_id"]
+            original = manager._record_path(job).read_bytes()
+            with patch.object(job_engine, "_read_json", side_effect=PermissionError()), \
+                    patch.object(job_engine.time, "sleep") as delay:
+                with self.assertRaises(KeyError):
+                    manager.get_transient_batch(job, cancel=True)
+                self.assertGreater(delay.call_count, 0)
+                self.assertLessEqual(sum(c.args[0] for c in delay.call_args_list), 0.2)
+                manager._run_one(job)
+            start.assert_not_called()
+            self.assertFalse((manager.runtime_dir / f"{job}.cancel").exists())
+            self.assertEqual(manager._record_path(job).read_bytes(), original)
             manager.shutdown()
 
     def test_unreadable_record_does_not_authorize_cached_batch_or_dispatch(self) -> None:

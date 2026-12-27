@@ -282,20 +282,34 @@ class ExperimentJobManager:
         """Use the durable verdict, never a stale in-memory entry, before dispatch or cancellation."""
         job_id = path.stem
 
-        def read() -> dict[str, Any]:
-            item = _read_json(path)
+        def read(*, known: bool) -> dict[str, Any]:
+            # Windows may deny a simultaneous read during another manager's
+            # atomic replace. Retry only the read, never a state transition.
+            for attempt in range(6):
+                try:
+                    item = _read_json(path)
+                    break
+                except OSError as exc:
+                    transient = (
+                        isinstance(exc, PermissionError)
+                        or getattr(exc, "winerror", None) in {5, 32, 33}
+                        or (known and isinstance(exc, FileNotFoundError))
+                    )
+                    if not transient or attempt == 5:
+                        raise
+                    time.sleep(0.005 * 2**attempt)
             if (not _valid_record_shape(item) or item["job_id"] != job_id
                     or (batch_only and item["spec"].get("job_kind") != "transient_batch")):
                 raise ValueError("Invalid job record")
             return item
 
         try:
-            record = read()
+            record = read(known=job_id in self._records)
             recovered = record["state"] == "queued" and record.get("stage") == "recovered"
             if recovered or record["state"] in {"running", "cancelling"}:
                 if not _live_lease(self.runtime_dir / f"{job_id}.lease"):
                     # Completion may have been published between read and lease check.
-                    latest = read()
+                    latest = read(known=True)
                     if latest != record:
                         record = latest
                     else:
