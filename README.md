@@ -21,15 +21,15 @@
 
 ## 开源发布状态
 
-EDA-mcp 1.3.3 增加 Multisim 会话隔离、工程绑定、失败诊断和工程副本验收。原有客户端配置可以沿用。升级前端和 32 位 worker 后，请在新目录重新生成本地模板，保留原目录供回退。C11 仅供实验。[中英文发布说明](docs/RELEASE_NOTES_v1.3.3.md)
+EDA-mcp 1.3.4 支持 Multisim 后台模板维护和已保存工程的分批仿真。请同步升级前端和 32 位 worker，保留原有客户端配置及模板目录。系统会检查支持的 14.3 模板包，并从本机授权来源补齐缺项，原包可供回退。C11 仅供实验。
 
-安装 Python 核心用 `python -m pip install --upgrade "multisim-mcp==1.3.3"`。GitHub Release 提供 wheel、源码包、DSH 插件和 SHA-256 清单。[GitHub Release](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.3) · [PyPI](https://pypi.org/project/multisim-mcp/1.3.3/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.3)
+安装 Python 核心用 `python -m pip install --upgrade "multisim-mcp==1.3.4"`。GitHub Release 提供 wheel、源码包、DSH 插件和 SHA-256 清单。[GitHub Release 与发布说明](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.4) · [PyPI](https://pypi.org/project/multisim-mcp/1.3.4/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.4)
 
 主干已验证 Multisim 14.3 的原生保存重开、分层电路的 ngspice 仿真，以及 KiCad 9.0.9 和 10.0.8 的可编辑原理图。两款移位寄存器另有整板 DRC 与时序样例。其他 Multisim 版本按操作分别记录支持范围。[文档导航](docs/README.md) · [兼容矩阵](docs/EDA_COMPATIBILITY.md) · [整板样例](examples/kicad/shift-register-board/README.md) · [开发路线图](docs/ROADMAP_TO_2.0.md)
 
 GNUCAP 是第四个 EDA 后端，可在 Linux 上求解分层线性电路的直流工作点。传感器电桥样例使用同一份设计，跨工具复核毫伏级输出、输入负载、滤波带宽和原理图引脚。[测量桥与复测命令](examples/sensor-bridge/README.md)
 
-本项目由社区独立维护。Multisim 原生操作需要本机授权安装，COM 在独立的 32 位 Python worker 中运行，MCP 前端可用 32 或 64 位 Python。通过 `tools/bootstrap_local_component_pack.py` 从自己的安装生成模板包。NI 模板、原始工程与实验输出保存在本地。[公开工件范围](docs/OPEN_SOURCE_SCOPE.md) · [发布流程](docs/PUBLISHING.md)
+本项目由社区独立维护。Multisim 原生操作需要本机授权安装，COM 在独立的 32 位 Python worker 中运行，MCP 前端可用 32 或 64 位 Python。所需模板从本机授权样例生成。NI 模板、原始工程与实验输出保存在本地。[公开工件范围](docs/OPEN_SOURCE_SCOPE.md) · [发布流程](docs/PUBLISHING.md)
 
 开发分支新增只读的 `review_design_requirements` 需求契约审查：在基线实验前区分硬约束、
 软目标、偏好和假设，并拦截同一信号上的明显冲突。接口说明见
@@ -183,7 +183,7 @@ Qwen、ChatGPT、DeepSeek 或其他支持 MCP 的 Agent 配置后重启客户端
 最简单的兼容部署仍是直接安装到 32 位 Python：
 
 ```powershell
-C:\path\to\python32\python.exe -m pip install "multisim-mcp==1.3.3"
+C:\path\to\python32\python.exe -m pip install "multisim-mcp==1.3.4"
 C:\path\to\python32\Scripts\multisim-mcp.exe
 ```
 
@@ -200,15 +200,15 @@ Linux/Docker 仅提供 MCP 工具发现和兼容性诊断，不能运行 Multisi
 `runtime_status` 会返回 `introspection-only`；所有 COM 自动化能力仍要求上述 Windows
 环境。根目录 `Dockerfile` 用于 Glama 等目录验证 MCP 协议和工具定义。
 
-**已有本机模板包的用户**使用开发版时，保留原来的 `MULTISIM_MCP_TEMPLATE_DIR` 即可。服务在后台检查 1.3.2 起已验证的 Multisim 14.3 本机包，离线补齐缺失的扩展，失败时继续使用原包。首次生成及缺少授权来源的处理见[本机模板维护](docs/NATIVE_COMPONENT_PROBING.md)。
+**已有本机模板包的用户**请保留原来的 `MULTISIM_MCP_TEMPLATE_DIR`。服务在后台检查 1.3.2 起已验证的 Multisim 14.3 本机包，离线补齐缺失的扩展，失败时继续使用原包。首次生成及缺少授权来源的处理见[本机模板维护](docs/NATIVE_COMPONENT_PROBING.md)。
 
-**1.3.4 开发版首次安装**。Windows 上已有授权的 Multisim 14.3、随附样例、32 位 worker 和本机 ewd/ewe 时，运行 `python install.py multisim` 会尝试在独立桌面生成模板。pip、DSH 和通用安装在首次生成电路或显式执行 `python -m multisim_mcp doctor --connect` 时初始化。普通自检和 MCP 握手不会启动 Multisim。可设置 `MULTISIM_MCP_PACK_HOME` 将新包放到 D 盘，已有自定义模板路径始终优先。
+**首次安装 1.3.4**。Windows 上已有授权的 Multisim 14.3、随附样例、32 位 worker 和本机 ewd/ewe 时，运行 `python install.py multisim` 会尝试在独立桌面生成模板。pip、DSH 和通用安装在首次生成电路或显式执行 `python -m multisim_mcp doctor --connect` 时初始化。普通自检和 MCP 握手不会启动 Multisim。可设置 `MULTISIM_MCP_PACK_HOME` 将新包放到 D 盘，已有自定义模板路径始终优先。
 
 遇到授权或连接变化时，先看 `runtime_status` 的 `support_summary`。实验和按需模式默认返回摘要，传 `compact=false` 可看完整诊断。恢复仅限当前进程和独立 worker，系统注册表、授权与客户端配置保持原样。
 
-开发版重复安装会核对依赖、命令入口和项目文件，检查通过的环境会跳过 pip。前端与 worker 同时安装时共用一次构建。Multisim 14.3 另存后仍指向原件时，程序会核验新副本并在空闲时重新绑定。[安装复用与回退](docs/EDA_INSTALL.md) · [截图与仿真恢复](docs/MULTI_CLIENT_INSTALL.md) · [版本验证范围](docs/COMPATIBILITY.md)
+重复安装时，安装器会核对依赖、命令入口和项目文件，检查通过的环境会跳过 pip。前端与 worker 同时安装时共用一次构建。Multisim 14.3 另存后仍指向原件时，程序会核验新副本并在空闲时重新绑定。[安装复用与回退](docs/EDA_INSTALL.md) · [截图与仿真恢复](docs/MULTI_CLIENT_INSTALL.md) · [版本验证范围](docs/COMPATIBILITY.md)
 
-使用已发布版本或需要指定输出目录时，仍可从源码手动生成本地元件模板包。
+如需指定输出目录，可从源码手动生成本地元件模板包。
 
 ```powershell
 cd mcp_server
@@ -330,9 +330,9 @@ OpenAI-compatible 服务；默认只预览，`--apply` 才原子写入，`--prob
 仓库维护者可用 `python tools/check_deepseek_harness_compat.py --json` 验证固定的
 Harness 本地契约；版本与上游检查细节见适配说明。
 DSH 插件沿用 npm 包名 `multisim-mcp-dsh-plugin`。固定版本安装命令是
-`dsh plugin --profile web add multisim-mcp-dsh-plugin@1.3.3`。也可下载同版
-`.tgz`，核对 SHA-256，再运行 `dsh plugin --profile web add ./multisim-mcp-dsh-plugin-1.3.3.tgz`。
-安装后重启 web profile。[插件下载](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.3) · [发布手册](docs/DEEPSEEK_HARNESS_NPM_RELEASE.md)
+`dsh plugin --profile web add multisim-mcp-dsh-plugin@1.3.4`。也可下载同版
+`.tgz`，核对 SHA-256，再运行 `dsh plugin --profile web add ./multisim-mcp-dsh-plugin-1.3.4.tgz`。
+安装后重启 web profile。[插件下载](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.4) · [发布手册](docs/DEEPSEEK_HARNESS_NPM_RELEASE.md)
 
 手工 MCP 客户端配置：
 

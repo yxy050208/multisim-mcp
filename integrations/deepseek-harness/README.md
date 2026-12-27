@@ -2,29 +2,29 @@
 
 DSH 通过 stdio 调用 Python 核心，默认以 `experiment` 配置注册 `mcp__multisim__*` 工具。
 
-当前源码对应 1.3.4 候选版。离线验证时可将同一提交构建的 Python wheel 和插件 tgz 安装到独立环境。
+使用同版的 Python 核心和 DSH 插件。离线安装可从同一 GitHub Release 下载 wheel 和插件 tgz。
 
-## 从 PyPI 和 npm 安装已发布的 1.3.3
+## 从 PyPI 和 npm 安装已发布的 1.3.4
 
-升级时同时更新前端和 32 位 worker，在新目录生成本地模板并保留旧目录供回退。
+请同步升级前端和 32 位 worker。保留原有模板目录，1.3.4 会在后台检查支持的 Multisim 14.3 模板包，从本机授权来源补齐缺项，并保留原包供回退。
 
 在已装 Multisim 的 Windows 主机上，下例使用已准备好的 32 位 Python 环境。把解释器路径替换为本机路径，在同一个 PowerShell 窗口启动或重启 web profile。
 
 ```powershell
 $env:MULTISIM_MCP_PYTHON = "C:\path\to\python32\python.exe"
-& $env:MULTISIM_MCP_PYTHON -m pip install "multisim-mcp==1.3.3"
-dsh plugin --profile web add "multisim-mcp-dsh-plugin@1.3.3"
+& $env:MULTISIM_MCP_PYTHON -m pip install "multisim-mcp==1.3.4"
+dsh plugin --profile web add "multisim-mcp-dsh-plugin@1.3.4"
 dsh web --dump-config
 dsh web
 ```
 
-在该 profile 中调用 `mcp__multisim__runtime_status`，核对 `api_contract.server_version` 与 `multisim_mcp` 均为 `1.3.3`，并确认 `worker_version_check.status` 为 `match`。使用 64 位前端时，另以 `MULTISIM_MCP_WORKER_PYTHON` 指定安装同版核心的 32 位解释器。
+在该 profile 中调用 `mcp__multisim__runtime_status`，核对 `api_contract.server_version` 与 `multisim_mcp` 均为 `1.3.4`，并确认 `worker_version_check.status` 为 `match`。使用 64 位前端时，另以 `MULTISIM_MCP_WORKER_PYTHON` 指定安装同版核心的 32 位解释器。
 
-也可从同一 [GitHub Release](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.3) 下载 wheel、插件归档与 SHA-256 清单，在本地校验后从文件安装。
+也可从同一 [GitHub Release](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.4) 下载 wheel、插件归档与 SHA-256 清单，在本地校验后从文件安装。
 
 ```powershell
-& $env:MULTISIM_MCP_PYTHON -m pip install .\multisim_mcp-1.3.3-py3-none-any.whl
-dsh plugin --profile web add (Resolve-Path .\multisim-mcp-dsh-plugin-1.3.3.tgz).Path
+& $env:MULTISIM_MCP_PYTHON -m pip install .\multisim_mcp-1.3.4-py3-none-any.whl
+dsh plugin --profile web add (Resolve-Path .\multisim-mcp-dsh-plugin-1.3.4.tgz).Path
 ```
 
 ### 安装陷阱（实测记录，务必逐条核对）
@@ -86,8 +86,8 @@ OIDC 暂存并由维护者 2FA 审批。完整步骤见
   `compare_design_variants` 时选择 `optimization`（或 `full`）；
   `evaluate_design_patch` 在 `experiment`、`optimization` 和 `full` 中可用；
   `diagnose_design` 在四种 profile 中均可用；
-- `MULTISIM_MCP_TEMPLATE_DIR` 指向原有本机模板目录。1.3.4 开发版会在后台检查支持的 14.3 本机包。运行 `runtime_status` 可查看 `template_maintenance`。
-- 1.3.4 开发版未设置模板目录时，首次生成电路可用本机授权样例和 ewd/ewe 在隔离桌面自动初始化，`MULTISIM_MCP_PACK_HOME` 可指定存放目录。实验模式默认返回精简诊断，传 `compact=false` 获取完整结果。
+- `MULTISIM_MCP_TEMPLATE_DIR` 指向原有本机模板目录。1.3.4 会在后台检查支持的 14.3 本机包。运行 `runtime_status` 可查看 `template_maintenance`。
+- 未设置模板目录时，首次生成电路可用本机授权样例和 ewd/ewe 在隔离桌面自动初始化，`MULTISIM_MCP_PACK_HOME` 可指定存放目录。实验模式默认返回精简诊断，传 `compact=false` 获取完整结果。
 - `MULTISIM_MCP_TEMPLATE_AUTO_REPAIR=0` 可关闭自动补齐。自定义目录可设置 `MULTISIM_MCP_SAMPLES_ROOT` 和 `MULTISIM_MCP_LICENSED_PACK`。编解码器可通过 `MULTISIM_MCP_EWD`、`MULTISIM_MCP_EWE` 指定。详见[本机模板维护](../../docs/NATIVE_COMPONENT_PROBING.md)。
 - `MULTISIM_MCP_WORKDIR`：实验工作目录；
 - `MULTISIM_MCP_ARTIFACT_EXPORT_DIR`：允许导出产物的根目录。
@@ -115,9 +115,9 @@ MCP 服务器命令在 agent 沙箱之外执行，应当只安装可信发布物
 ## English summary
 
 This package is an installable DeepSeek Harness bundle for Multisim MCP. Install
-it with `dsh plugin --profile web add multisim-mcp-dsh-plugin@1.3.3`, set
-`MULTISIM_MCP_PYTHON` to the 32-bit Python interpreter containing the compatible
-`multisim-mcp` release, and restart the profile. Model credentials remain in
+it with `dsh plugin --profile web add multisim-mcp-dsh-plugin@1.3.4`, set
+`MULTISIM_MCP_PYTHON` to the 32-bit Python interpreter containing the matching
+`multisim-mcp==1.3.4` release, and restart the profile. Model credentials remain in
 Harness and are never forwarded to the MCP child process. Maintainer release
 instructions are in `docs/DEEPSEEK_HARNESS_NPM_RELEASE.md`.
 

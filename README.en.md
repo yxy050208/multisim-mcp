@@ -19,11 +19,13 @@ The development checkout supports [offline BOM screening](docs/PART_SOURCING.md)
 
 From a source checkout, run `python install.py` for the universal connection. Use `python install.py lceda-pro` for EasyEDA Pro, or select `kicad`, `multisim`, `ngspice`, `gnucap` or `ltspice`. To set up two connections, run `python install.py kicad ngspice --client codex` and add the printed snippets to your MCP client. Each connection uses your existing EDA installation. [Platform setup](docs/EDA_INSTALL.md) · [First run with a 1 kHz Multisim circuit or an EasyEDA Pro board revision](examples/first-use/README.md)
 
-EDA-mcp **1.3.3** adds Multisim session isolation, design binding, diagnostics and acceptance on project copies. After upgrading the frontend and 32-bit worker, regenerate the licensed template pack in a separate directory and keep the old pack for rollback. C11 is experimental. Existing client configurations carry forward. Install the Python core with `python -m pip install --upgrade "multisim-mcp==1.3.3"`. The GitHub release includes the DSH bundle and checksums. [Release](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.3) · [PyPI](https://pypi.org/project/multisim-mcp/1.3.3/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.3) · [Release notes](docs/RELEASE_NOTES_v1.3.3.md#english)
+EDA-mcp **1.3.4** adds background template maintenance and batched simulation of saved Multisim projects. Upgrade the frontend and the 32-bit worker together. Keep the existing client configuration and template directory. Supported Multisim 14.3 packs can be extended from licensed local sources while preserving the originals for rollback. C11 remains experimental.
+
+Install the Python core with `python -m pip install --upgrade "multisim-mcp==1.3.4"`. The GitHub release includes the wheel, source archive, DSH bundle and SHA-256 checksums. [Release notes and downloads](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.4) · [PyPI](https://pypi.org/project/multisim-mcp/1.3.4/) · [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.yxy050208%2Fmultisim-mcp/versions/1.3.4)
 
 The current source supports native Multisim 14.3 schematic round trips, hierarchical ngspice simulation, and editable schematics in KiCad 9.0.9 and 10.0.8. The SN74HC595/165 example includes a routed board, native DRC and digital timing checks. The full MCP profile exposes 128 tools. Generate and verify an editable bridge, dual-channel SAR acquisition or shift-register PCB with `multisim-mcp board design`, or review board BOM and pin-net changes across six file formats with `multisim-mcp board compare`. [Board workflows](docs/FUNCTIONAL_BOARDS.md). All five platform connections can add an instrumentation amplifier to a bridge and calculate gain, headroom and the DC error budget. [Amplified bridge](examples/sensor-bridge/README.md#三运放前置放大器) · [Documentation index](docs/README.md) · [Compatibility by operation](docs/EDA_COMPATIBILITY.md) · [Board and timing example](examples/kicad/shift-register-board/README.md) · [Development roadmap](docs/ROADMAP_TO_2.0.md)
 
-Native Multisim operations require a licensed local installation. An isolated 32-bit Python worker owns COM. The MCP frontend can run on 32-bit or 64-bit Python. Generate the local component pack from your own installation before building a Multisim schematic. [Setup and asset policy](#public-release-asset-policy)
+Native Multisim operations require a licensed local installation. An isolated 32-bit Python worker owns COM. The MCP frontend can run on 32-bit or 64-bit Python. Template setup uses samples from your licensed local installation. [Setup and asset policy](#public-release-asset-policy)
 
 ## End-to-end workflow
 
@@ -135,7 +137,7 @@ a separate redistribution review. The public repository should contain the
 extractor, manifest, code, tests, and documentation—not extracted samples,
 decoded designs, type-library dumps, experiment output, or development wheels.
 
-The development build checks existing Multisim 14.3 packs from 1.3.2 and
+Version 1.3.4 checks existing Multisim 14.3 packs from 1.3.2 and
 1.3.3 in the background. Keep `MULTISIM_MCP_TEMPLATE_DIR` unchanged. Missing
 extensions are derived from licensed local sources into a separate cache.
 The original files stay first in the search order. Set
@@ -144,7 +146,7 @@ The Windows source installer generates all client fragments in one Python
 process, preserves existing files unless `-Force` is specified and rolls back
 the batch on write errors.
 
-In the 1.3.4 development build on Windows, `python install.py multisim` attempts
+On Windows, `python install.py multisim` attempts
 first-use setup with the licensed Multisim 14.3 samples, the 32-bit worker and
 local ewd/ewe. For pip, DSH or universal installs, the first schematic build or
 `python -m multisim_mcp doctor --connect` can initialize the same pack on a
@@ -152,7 +154,7 @@ private desktop. Ordinary diagnostics and MCP initialization never activate
 Multisim. Set `MULTISIM_MCP_PACK_HOME` to choose an absolute parent directory.
 An explicit template directory always takes precedence.
 
-The development source installer verifies the active interpreter, dependencies,
+The source installer verifies the active interpreter, dependencies,
 launcher, installed files and board resources before skipping pip. A frontend
 and worker that both need installation share one freshly built Python wheel.
 Their binary dependencies stay separate. For an offline upgrade rehearsal,
@@ -167,7 +169,7 @@ Experiment and on-demand profiles default to a compact `runtime_status`.
 Pass `compact=false` for the full details. Recovery is process-local and
 leaves system registration, license settings and client files untouched.
 
-For released versions or a custom output location, manual generation remains available.
+To choose a specific output directory, you can also generate the pack manually from the source tree.
 
 ```powershell
 $env:PYTHONPATH = (Resolve-Path .\mcp_server).Path
@@ -189,7 +191,7 @@ See the [publishing guide](docs/PUBLISHING.md) and
 The simplest compatible deployment still installs into 32-bit Python:
 
 ```powershell
-C:\path\to\python32\python.exe -m pip install "multisim-mcp==1.3.3"
+C:\path\to\python32\python.exe -m pip install "multisim-mcp==1.3.4"
 C:\path\to\python32\Scripts\multisim-mcp.exe
 ```
 
@@ -369,10 +371,10 @@ or safely parsed SPICE; it cannot simulate or mutate a design. See the
 Repository maintainers can validate the pinned local Harness contract with
 `python tools/check_deepseek_harness_compat.py --json`.
 The DSH bundle keeps the npm name `multisim-mcp-dsh-plugin`. Install the pinned
-version with `dsh plugin --profile web add multisim-mcp-dsh-plugin@1.3.3`.
+version with `dsh plugin --profile web add multisim-mcp-dsh-plugin@1.3.4`.
 You can also download the release tarball, verify its SHA-256, and run
-`dsh plugin --profile web add ./multisim-mcp-dsh-plugin-1.3.3.tgz`.
-Restart the web profile after installation. [Download](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.3) · [Publishing guide](docs/DEEPSEEK_HARNESS_NPM_RELEASE.md)
+`dsh plugin --profile web add ./multisim-mcp-dsh-plugin-1.3.4.tgz`.
+Restart the web profile after installation. [Download](https://github.com/yxy050208/multisim-mcp/releases/tag/v1.3.4) · [Publishing guide](docs/DEEPSEEK_HARNESS_NPM_RELEASE.md)
 
 Manual MCP client configuration:
 

@@ -4,7 +4,7 @@
 
 ## Windows 源码安装与升级
 
-开发版可在仓库根目录用 Windows PowerShell 5.1 一次生成全部 12 份客户端配置。只需一个客户端时可把 `all` 改为其名称。保留已有的 `-FrontendPython`、`-Output` 和 `-OnDemand` 用法。
+可在仓库根目录用 Windows PowerShell 5.1 一次生成全部 12 份客户端配置。只需一个客户端时可把 `all` 改为其名称。保留已有的 `-FrontendPython`、`-Output` 和 `-OnDemand` 用法。
 
 ```powershell
 .\tools\install-agent.ps1 -Client all -Python32 "$env:MULTISIM_MCP_WORKER_PYTHON"
@@ -12,15 +12,15 @@
 
 32 位检查与全部片段生成共用一个 Python 进程。默认在 `generated-config` 补齐缺少的文件。已有文件按原字节保留，不改宿主设置。需要重新生成已有配置时先检查输出位置，再显式传入 `-Force`。写入失败会撤回本次新增并恢复已替换的片段。若有其他程序同时修改文件，会保留对方的内容并提示本地备份位置。直接使用 Python 生成器的单文件 `--output` 仍会拒绝覆盖冲突。
 
-原有 Multisim 连接继续用已配置的模板目录。开发版后台维护的范围、缺项和回退见[本机模板维护](NATIVE_COMPONENT_PROBING.md)。
+原有 Multisim 连接继续用已配置的模板目录。后台维护的范围、缺项和回退见[本机模板维护](NATIVE_COMPONENT_PROBING.md)。
 
-开发版在发布截图前核对当前工程、文件格式和图像解码结果。文件尚未写完时只检查新建的暂存文件。若 COM 明确拒绝只读导出且原工程仍匹配，可再试一次。工程切换或失败不会用半成品覆盖原截图。
+服务在发布截图前核对当前工程、文件格式和图像解码结果。文件尚未写完时只检查新建的暂存文件。若 COM 明确拒绝只读导出且原工程仍匹配，可再试一次。工程切换或失败不会用半成品覆盖原截图。
 
 Multisim 14.3 另存工程后有时仍返回原路径。仅当返回路径、新文件和原绑定都可核实且仿真空闲，才会打开一次新副本并核对绑定。无法确认时清除绑定。仿真启动或保存结果不明时不重放命令。
 
 用 `run_transient` 一次完成网表生成、导图和仿真。打开副本复验时，可把上一次摘要的 `metrics.output` 用作 `output_name`。同时有电压和电流输出时，未指定通道会返回候选项并停止。默认只返回摘要，原始数据写入本地 CSV，需要在响应中查看时传 `compact=false`。
 
-1.3.4 开发版首次使用会在需要原生验证并打开工程时初始化本机模板。纯文件生成（`verify=false`）、只读检查和 MCP 握手不会为此激活 Multisim。若要在首次离线生成前准备模板，可执行 `python -m multisim_mcp doctor --connect`。实验和按需模式的 `runtime_status` 默认精简，传 `compact=false` 查看完整信息。
+1.3.4 首次使用会在需要原生验证并打开工程时初始化本机模板。纯文件生成（`verify=false`）、只读检查和 MCP 握手不会为此激活 Multisim。若要在首次离线生成前准备模板，可执行 `python -m multisim_mcp doctor --connect`。实验和按需模式的 `runtime_status` 默认精简，传 `compact=false` 查看完整信息。
 
 升级或授权环境变化后，先看 `support_summary` 中的 COM 注册、worker 和连接状态。32 位 worker 可在当前进程加载前端随附的 Python 代码，沿用原解释器和 pywin32。仅在请求发送前意外退出时重试一次。若命令已发出，后续请求会创建新 worker，需重新确认工程绑定。只有 COM 明确返回授权拒绝才标为 `rejected`。确认缺失的 COM 注册或受损的安装文件需用 NI 安装程序修复。
 
