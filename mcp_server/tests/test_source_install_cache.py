@@ -25,6 +25,9 @@ install = entry["install_runtimes"]
 
 class RuntimeInstallTests(unittest.TestCase):
     def setUp(self):
+        env = patch.dict(os.environ, {k: v for k, v in os.environ.items() if not k.startswith("PIP_")}, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
@@ -42,25 +45,48 @@ class RuntimeInstallTests(unittest.TestCase):
 
     def test_dual_cold_start_builds_once_and_keeps_extras_on_frontend(self):
         commands = []
+        project = runtime._config(ROOT / "mcp_server")["project"]
 
         def run(args, **kwargs):
             commands.append(args)
             if len(commands) == 1:
                 self.assertEqual(args[0], str(self.worker))
-                return self.worker_probe(False)
+                return subprocess.CompletedProcess(args, 0, json.dumps({"ready": False, "local_build": False}))
             if "wheel" in args:
                 folder = Path(args[args.index("--wheel-dir") + 1])
                 (folder / "multisim_mcp-1.3.3-py3-none-any.whl").touch()
+            elif "--require-hashes" in args:
+                pin = Path(args[-1])
+                self.assertEqual(pin.read_text().strip(), "multisim-mcp==1.3.3 --hash=sha256:" +
+                                 sha256(b"").hexdigest())
+                self.assertEqual(kwargs["env"]["PIP_FIND_LINKS"], pin.parent.as_uri())
+            else:
+                self.assertEqual(kwargs.get("env", os.environ)["PIP_FIND_LINKS"], "offline")
 
-        with patch("subprocess.run", side_effect=run):
+        with patch.dict(os.environ, PIP_FIND_LINKS="offline"), patch("subprocess.run", side_effect=run):
             install(self.worker, True)
-        self.assertEqual(len(commands), 4)
+        self.assertEqual(len(commands), 6)
         self.assertIn("--no-build-isolation", commands[1])
         self.assertIn("--no-deps", commands[1])
-        self.assertEqual(commands[2][:4], [self.python, "-m", "pip", "install"])
-        self.assertEqual(commands[3][:4], [str(self.worker), "-m", "pip", "install"])
-        self.assertEqual(commands[2][-1], commands[3][-1] + "[pcb-geometry]")
+        for index, python in ((2, self.python), (4, str(self.worker))):
+            extras = project["optional-dependencies"]["pcb-geometry"] if index == 2 else []
+            self.assertEqual(commands[index], [python, "-m", "pip", "install", *project["dependencies"], *extras])
+            self.assertEqual(commands[index + 1][:7], [python, "-m", "pip", "install", "--no-deps", "--no-index",
+                                                       "--find-links"])
+            self.assertIn("--require-hashes", commands[index + 1])
+        self.assertEqual(commands[3][-1], commands[5][-1])
         self.assertFalse(Path(commands[3][-1]).parent.exists())
+
+    def test_custom_pip_constraints_and_no_deps_keep_per_interpreter_resolution(self):
+        for option in ("PIP_CONSTRAINT", "PIP_NO_DEPS"):
+            with (self.subTest(option=option), patch.dict(os.environ, {option: "1"}),
+                  patch("subprocess.run", return_value=self.worker_probe(False)) as run):
+                install(self.worker, True)
+                self.assertEqual(run.call_count, 3)
+                source = str(ROOT / "mcp_server")
+                self.assertEqual(run.call_args_list[1].args[0], [self.python, "-m", "pip", "install",
+                                                                 "--no-build-isolation", source + "[pcb-geometry]"])
+                self.assertEqual(run.call_args_list[2].args[0], [str(self.worker), "-m", "pip", "install", source])
 
     def test_warm_installer_skips_only_verified_environments(self):
         self.inspect.return_value = {"ready": True, "local_build": False}
@@ -89,10 +115,10 @@ class RuntimeInstallTests(unittest.TestCase):
             install(self.worker, True)
         self.assertEqual(len(commands), 5)
         self.assertNotIn("--force-reinstall", commands[2])
-        self.assertTrue(commands[2][-1].endswith(".whl[pcb-geometry]"))
+        self.assertIn("shapely>=2.1,<3", commands[2])
         for command, python in zip(commands[3:], (self.python, str(self.worker))):
-            self.assertEqual(command[:-1], [python, "-m", "pip", "install", "--force-reinstall", "--no-deps"])
-            self.assertTrue(command[-1].endswith(".whl"))
+            self.assertEqual(command[:6], [python, "-m", "pip", "install", "--force-reinstall", "--no-deps"])
+            self.assertIn("--require-hashes", command)
 
     def test_bad_worker_never_installs_frontend(self):
         with patch("subprocess.run", side_effect=subprocess.CalledProcessError(1, "worker")) as run:
@@ -142,12 +168,14 @@ class RuntimeInstallTests(unittest.TestCase):
             if "wheel" in args:
                 folder = Path(args[args.index("--wheel-dir") + 1])
                 (folder / "multisim_mcp-1.3.3-py3-none-any.whl").touch()
+            else:
+                self.assertTrue(Path(args[-1]).read_text().startswith("multisim-mcp==1.3.3 "))
 
         with patch("subprocess.run", side_effect=run), redirect_stderr(StringIO()):
             install(self.worker, True)
         self.assertEqual(len(commands), 5)
-        self.assertTrue(commands[3][-1].endswith("1.3.3-py3-none-any.whl[pcb-geometry]"))
-        self.assertTrue(commands[4][-1].endswith("1.3.3-py3-none-any.whl"))
+        self.assertIn("--require-hashes", commands[3])
+        self.assertIn("--require-hashes", commands[4])
 
 
 class BuildRecipeTests(unittest.TestCase):

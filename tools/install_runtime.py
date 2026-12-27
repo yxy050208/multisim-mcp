@@ -100,6 +100,24 @@ def _can_stream(package: Path, config: dict) -> bool:
         "bf293df07c0aad438c9c346c72fc28a3ff5b31dd20743775e8e5564f664c5e6f")
 
 
+def shared_project(package: Path) -> dict | None:
+    """Only split out dependencies for the audited static project and ordinary pip installs."""
+    try:
+        config = _config(package)
+        if not os.environ.get("PIP_NO_DEPS") and _can_stream(package, config):
+            return config["project"]
+    except (ImportError, OSError, TypeError, ValueError, KeyError):
+        pass
+    return None
+
+
+def requirements(project: dict, extras: tuple[str, ...]) -> list[str]:
+    needed = list(project["dependencies"])
+    for group in extras:
+        needed.extend(project["optional-dependencies"][group])
+    return needed
+
+
 def _stream_wheel(package: Path, directory: Path) -> None:
     """Use the build backend's metadata and wheel writer without two staging copies."""
     from setuptools import Distribution
@@ -221,10 +239,7 @@ def inspect_runtime(package: Path, extras: tuple[str, ...] = ()) -> dict[str, bo
             local_build = dependencies_ready(config["build-system"]["requires"])
             stream = local_build and _can_stream(package, config)
         if not ready and (same_version or stream):
-            needs = list(project["dependencies"])
-            for group in extras:
-                needs.extend(project["optional-dependencies"][group])
-            deps_ready = dependencies_ready(needs)
+            deps_ready = dependencies_ready(requirements(project, extras))
     except (ImportError, OSError, StopIteration, TypeError, ValueError, KeyError, AttributeError, csv.Error):
         pass
     return {"ready": ready, "local_build": local_build, "same_version": same_version,

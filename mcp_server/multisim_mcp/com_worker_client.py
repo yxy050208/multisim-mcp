@@ -28,10 +28,9 @@ from .native_diagnostics import (
     checked_diagnostic, com_registration, describe, diagnostic, error_diagnostic, native_stage,
     registration_failure,
 )
-from .worker_protocol import PROTOCOL_VERSION
+from .worker_protocol import PROTOCOL_VERSION, WORKER_PYTHON_ENV
 
 
-WORKER_PYTHON_ENV: Final = "MULTISIM_MCP_WORKER_PYTHON"
 WORKER_TIMEOUT_ENV: Final = "MULTISIM_MCP_WORKER_RPC_TIMEOUT"
 
 

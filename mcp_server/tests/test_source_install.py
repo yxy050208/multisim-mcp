@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -27,6 +28,19 @@ class SourceInstallTest(unittest.TestCase):
                              return_value={"ready": False, "local_build": False})
         probe.start()
         self.addCleanup(probe.stop)
+
+    def test_worker_connections_render_before_pip_installs_dependencies(self):
+        # Exercise the source checkout without user, system or venv site-packages.
+        script = """
+import json, runpy, sys
+render = runpy.run_path(sys.argv[1])["render_client_config"]
+for platform in ("all", "multisim"):
+    config = json.loads(render("generic", platform=platform, worker_python=sys.argv[2]))
+    assert config["env"]["MULTISIM_MCP_WORKER_PYTHON"] == sys.argv[2]
+assert "multisim_mcp.com_worker_client" not in sys.modules
+"""
+        subprocess.run([sys.executable, "-I", "-S", "-B", "-c", script,
+                        str(ROOT / "install.py"), str(Path(sys.executable).resolve())], check=True)
 
     @unittest.skipUnless(os.name == "nt", "Windows source installer")
     def test_first_native_setup_is_optional_and_inherits_worker(self):

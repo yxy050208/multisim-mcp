@@ -9,6 +9,8 @@ from pathlib import Path
 import sys
 from typing import Any
 
+from .worker_protocol import WORKER_PYTHON_ENV
+
 
 PLATFORM_ENV = "MULTISIM_MCP_PLATFORM"
 MULTISIM_GUIDANCE = (
@@ -130,7 +132,7 @@ PLATFORM_PROFILES = {
             "set_input_data_sampled", "set_input_data_raw", "clear_input_data", "stop_simulation",
         },
         _multisim_runtime,
-        ("MULTISIM_MCP_WORKER_PYTHON", "MULTISIM_MCP_TEMPLATE_DIR", "MULTISIM_MCP_EWD", "MULTISIM_MCP_EWE",
+        (WORKER_PYTHON_ENV, "MULTISIM_MCP_TEMPLATE_DIR", "MULTISIM_MCP_EWD", "MULTISIM_MCP_EWE",
          "MULTISIM_MCP_TEMPLATE_AUTO_REPAIR", "MULTISIM_MCP_SAMPLES_ROOT", "MULTISIM_MCP_LICENSED_PACK",
          "MULTISIM_MCP_PACK_HOME"),
     ),
@@ -197,8 +199,6 @@ def build_launch(
     if compact and native:
         environment["MULTISIM_MCP_COMPACT_TRANSIENT"] = "1"
     if native and worker_python:
-        from .com_worker_client import WORKER_PYTHON_ENV
-
         environment[WORKER_PYTHON_ENV] = normalize(worker_python)
     if native and template_dir:
         environment["MULTISIM_MCP_TEMPLATE_DIR"] = normalize(template_dir)

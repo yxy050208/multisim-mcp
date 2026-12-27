@@ -87,7 +87,10 @@ def _local_wheel(python: Path, work: Path) -> Path | None:
 
 def _install_local(command: list[str], wheel: Path, same_version: bool) -> None:
     """Avoid a direct_url.json pointing pip freeze at a deleted temporary file."""
-    from packaging.utils import parse_wheel_filename
+    try:
+        from packaging.utils import parse_wheel_filename
+    except ImportError:  # pip may have created a user site outside this process's sys.path.
+        from pip._vendor.packaging.utils import parse_wheel_filename
     name, version, _, _ = parse_wheel_filename(wheel.name)
     digest = sha256(wheel.read_bytes()).hexdigest()
     pinned = wheel.parent / "project.txt"
@@ -122,40 +125,33 @@ def install_runtimes(worker: Path | None, geometry: bool) -> None:
         print(f"Reusing {len(targets) - len(pending)} verified MCP installation(s).", file=sys.stderr)
     if not pending:
         return
-    build_flags = ["--no-build-isolation"] if pending[0][2]["local_build"] else []
     # Only share a wheel built by this invocation. Never install a stale
     # artifact from an existing dist/ directory or the other runtime's deps.
-    shared = len(pending) == 2
+    shared = install_runtime.shared_project(PACKAGE) if len(pending) == 2 else None
     stream = pending[0][2].get("stream") is True and all(state.get("deps_ready") is True
                                                         for _, _, state in pending)
     with tempfile.TemporaryDirectory(prefix="eda-mcp-wheel-") if shared or stream else nullcontext() as tmp:
         source = _local_wheel(pending[0][0], Path(tmp)) if stream else None
-        streamed = source is not None
         if source is None and shared:
+            build_flags = ["--no-build-isolation"] if pending[0][2]["local_build"] else []
             subprocess.run([str(frontend), "-m", "pip", "wheel", "--no-deps", "--wheel-dir",
                             tmp, *build_flags, str(PACKAGE)], check=True)
             wheels = list(Path(tmp).glob("multisim_mcp-*-py3-none-any.whl"))
             if len(wheels) != 1:
                 raise OSError("Expected one portable Multisim MCP wheel")
             source = wheels[0]
-        if source is not None:
-            build_flags = []
-        else:
-            source = PACKAGE
         for python, groups, state in pending:
-            requirement = str(source) + (f"[{','.join(groups)}]" if groups else "")
             command = [str(python), "-m", "pip", "install"]
-            if streamed:
-                _install_local(command, source, state.get("same_version") is True)
-                continue
-            # pip may silently skip a changed local wheel carrying an already
-            # installed version. Resolve missing extras first, then replace
-            # only our wheel, never force-reinstall the dependency graph.
-            replace = source != PACKAGE and state.get("same_version") is True
-            if not replace or state.get("deps_ready") is not True:
+            if source is None:
+                requirement = str(PACKAGE) + (f"[{','.join(groups)}]" if groups else "")
+                build_flags = ["--no-build-isolation"] if state["local_build"] else []
                 subprocess.run([*command, *build_flags, requirement], check=True)
-            if replace:
-                subprocess.run([*command, "--force-reinstall", "--no-deps", str(source)], check=True)
+                continue
+            # Keep pip's configured dependency sources and evaluate markers in
+            # each target interpreter. Only the project uses the temporary wheel.
+            if shared and state.get("deps_ready") is not True:
+                subprocess.run([*command, *install_runtime.requirements(shared, groups)], check=True)
+            _install_local(command, source, state.get("same_version") is True)
 
 
 def main(argv: list[str] | None = None) -> int:
