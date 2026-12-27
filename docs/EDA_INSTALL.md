@@ -28,6 +28,8 @@ python install.py kicad ngspice --client codex
 
 初始化 Multisim 时每个核心样例仅解码一次。同一样例中的元件共享解析结果，最多并发执行三个独立解码任务。COM 调用仍由一个私有 worker 串行执行。MCP 握手和纯文件操作不触发原生建包。
 
+初次安装若显示 `Multisim templates limited 207`，已生成的模板仍可用，缺少独立授权来源的 `TIMER8` 暂不可用。只有需要该器件时，才需要把 `MULTISIM_MCP_LICENSED_PACK` 指向本机包含可核验 LM555CN 来源和清单的授权模板包。使用同一环境运行 `python -m multisim_mcp doctor` 复核缺项，保留原有模板目录。
+
 ## 复用本机软件
 
 - **Multisim** 接入使用 Windows 上的 32 位 COM worker。可直接用装有 pywin32 的 32 位 Python 运行安装命令。64 位前端可以用 `python install.py multisim --worker-python "C:\path\to\python32\python.exe"` 同时安装 worker 的 Python 包。配置会记录这个解释器的位置。1.3.4 开发版首次安装会尝试用本机授权的 14.3 样例与 ewd/ewe 自动初始化模板，暂时无法生成时保留安装和配置，首次原生生成时再试。[Multisim 安装说明](MULTI_CLIENT_INSTALL.md)

@@ -60,7 +60,11 @@ def initialize_multisim(worker: Path | None) -> None:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=110, check=True,
         )
         status = json.loads(proc.stdout)
-        if status["state"] in ("initialized", "deferred"):
+        if status["state"] == "initialized" and "TIMER8" in (status.get("missing") or ()):
+            print(f"Multisim templates limited {status['files']}. TIMER8 暂不可用，缺少可核验的 "
+                  "LM555CN 授权模板。可将 MULTISIM_MCP_LICENSED_PACK 指向本机授权模板包。",
+                  file=sys.stderr)
+        elif status["state"] in ("initialized", "deferred"):
             print("Multisim templates", status["state"], status.get("reason", status.get("files")), file=sys.stderr)
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
         print("Multisim template setup deferred until first native use.", file=sys.stderr)

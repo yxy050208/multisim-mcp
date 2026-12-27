@@ -9,6 +9,7 @@ import runpy
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -41,6 +42,26 @@ assert "multisim_mcp.com_worker_client" not in sys.modules
 """
         subprocess.run([sys.executable, "-I", "-S", "-B", "-c", script,
                         str(ROOT / "install.py"), str(Path(sys.executable).resolve())], check=True)
+
+    def test_first_setup_distinguishes_limited_from_complete_templates(self):
+        initialize = install.__globals__["initialize_multisim"]
+        for count, missing in ((207, ["TIMER8"]), (217, [])):
+            result = {"state": "initialized", "files": count, "missing": missing}
+            with (self.subTest(missing=missing), redirect_stderr(StringIO()) as status,
+                  patch.dict(install.__globals__, os=SimpleNamespace(name="nt", environ={})),
+                  patch("subprocess.run", return_value=subprocess.CompletedProcess(
+                      [], 0, stdout=json.dumps(result))) as setup):
+                initialize(None)
+                setup.assert_called_once()
+                message = status.getvalue()
+                if missing:
+                    self.assertIn("limited 207", message)
+                    self.assertIn("TIMER8", message)
+                    self.assertIn("LM555CN", message)
+                    self.assertIn("MULTISIM_MCP_LICENSED_PACK", message)
+                    self.assertNotIn("initialized", message)
+                else:
+                    self.assertEqual(message.strip(), "Multisim templates initialized 217")
 
     @unittest.skipUnless(os.name == "nt", "Windows source installer")
     def test_first_native_setup_is_optional_and_inherits_worker(self):
