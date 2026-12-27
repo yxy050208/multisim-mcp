@@ -28,7 +28,7 @@ class InitializationTests(unittest.TestCase):
         self.build = stack.enter_context(patch("multisim_mcp.local_pack.build_pack", side_effect=self.make))
 
     def make(self, samples, stage, force, **kwargs):
-        self.assertEqual(samples, self.root)
+        self.assertTrue(samples.samefile(self.root), (samples, self.root))
         self.assertFalse(force)
         stage.mkdir()
         (stage / "test.xml").write_bytes(b"<Item><child/></Item>")

@@ -88,7 +88,8 @@ class AgentConfigTest(unittest.TestCase):
 
     def test_rollback_restores_custom_bytes_and_removes_only_own_additions(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            # The generator resolves --output-dir, including Windows short names.
+            root = Path(directory).resolve()
             old = b'\xef\xbb\xbf{"custom": true}\r\n'
             (root / "qwen.json").write_bytes(old)
             (root / "clawcode.json").write_bytes(b"locked")
@@ -116,7 +117,7 @@ class AgentConfigTest(unittest.TestCase):
 
     def test_rollback_preserves_concurrent_edits_and_reports_backup(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             first = root / "qwen.json"
             second = root / "chatgpt.json"
             first.write_bytes(b"custom")
