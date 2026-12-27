@@ -14,6 +14,7 @@ import re
 import uuid
 import xml.etree.ElementTree as ET
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,7 @@ from multisim_mcp.spice_parser import (
     normalize_net,
     parse_netlist,
     parse_spice_value,
+    plain_sine_parameters,
 )
 
 
@@ -380,11 +382,20 @@ def voltage_source_stem(spec: ComponentSpec) -> str:
     return "v"
 
 
+def _native_sine(model: str | None) -> re.Match[str] | None:
+    # Use the implicit DC offset of plain SIN for both pin order and native properties.
+    expression = model or ""
+    args = plain_sine_parameters(expression)
+    if args:
+        expression = f"DC {args[0]} SIN({' '.join(args)})"
+    return re.fullmatch(
+        r"(?i)DC\s+(\S+)(?:\s+AC\s+(\S+)(?:\s+(\S+))?)?\s+SIN\s*\(([^()]*)\)",
+        expression,
+    )
+
+
 def voltage_pin_order(spec: ComponentSpec) -> list[int]:
-    if re.fullmatch(
-        r"(?i)DC\s+\S+(?:\s+AC\s+\S+(?:\s+\S+)?)?\s+SIN\s*\([^()]*\)",
-        spec.model or "",
-    ):
+    if _native_sine(spec.model):
         return [1, 2]  # Native AC_VOLTAGE: top terminal is positive.
     return [1, 2] if voltage_source_stem(spec) in {"vdc", "vpulse"} else [2, 1]
 
@@ -631,13 +642,10 @@ def _configure_component_semantics(
             raise ValueError(f"Native carrier for {spec.kind} has no SPICE template")
         carrier_values = element_item.findall("./CiComponent/Attributes/Item/CiaCollString/strings/Item")
         carrier_identity = carrier_values[1].get("Value", "").removeprefix("&ASC") if len(carrier_values) > 1 else None
-        sine = re.fullmatch(
-            r"(?i)DC\s+(\S+)(?:\s+AC\s+(\S+)(?:\s+(\S+))?)?\s+SIN\s*\(([^()]*)\)",
-            spec.model or "",
-        )
+        sine = _native_sine(spec.model)
         if spec.kind == "V" and sine:
             from .linear_reference import validate_native_source
-            validate_native_source(spec)
+            validate_native_source(replace(spec, model=sine.string))
             if carrier_identity != "AC_VOLTAGE":
                 raise ValueError("SIN requires the local native AC_VOLTAGE carrier")
             param_list = element_item.find("./CiComponent//CiaParamList")
