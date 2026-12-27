@@ -123,7 +123,32 @@ class _LocalDecoder:
         return Ms14Codec().decode(source, local_only=True, timeout=6)
 
 
-def _upgrade(root: Path) -> Maintenance:
+_OverlayStamp = tuple[int, ...] | None
+_UNREADABLE: tuple[int, ...] = ()
+
+
+def _identity(info: os.stat_result) -> tuple[int, ...]:
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+            info.st_mode, getattr(info, "st_file_attributes", 0))
+
+
+def _overlay_stamp(path: Path) -> _OverlayStamp:
+    """Track declared local substitutes without opening or parsing their XML."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        # A persistent I/O error can be cached, but retry when access returns.
+        return _UNREADABLE
+    return _identity(info)
+
+
+def _overlays_match(files: tuple[tuple[Path, _OverlayStamp], ...]) -> bool:
+    return all(_overlay_stamp(path) == stamp for path, stamp in files)
+
+
+def _upgrade(root: Path, *, observed: dict[Path, _OverlayStamp] | None = None) -> Maintenance:
     from packaging.version import Version
     from .template_extensions import EXTENSIONS, extend, extension_files, timer_sources
 
@@ -145,7 +170,6 @@ def _upgrade(root: Path) -> Maintenance:
 
     core = _core_files(EXTENSIONS)
     required = {name for kind in EXTENSIONS for name in extension_files(kind)}
-    existing = {name for name in required | {"timer8_model.xml"} if (root / name).exists()}
     if not core.issubset(meta["files"]):
         return Maintenance("fallback", reason="incomplete_core")
 
@@ -154,13 +178,25 @@ def _upgrade(root: Path) -> Maintenance:
     expected = {}
     for record in meta.get("extensions", {}).values():
         expected.update(record.get("sha256", {}))
-    for overlay in meta.get("overlays", []):
-        expected.update({entry["path"]: entry["sha256"] for entry in overlay["files"]})
+    substitutes = {entry["path"]: entry["sha256"] for overlay in meta.get("overlays", [])
+                   for entry in overlay["files"]}
+    expected.update(substitutes)
     if "timer8_model.xml" in expected:
         required.add("timer8_model.xml")
+    # Only construct paths from catalog names. A missing file is also a snapshot
+    # so restoring the user's own file invalidates a cached fallback immediately.
+    custom = (core | required).intersection(substitutes)
+    stamps = {root / name: _overlay_stamp(root / name) for name in sorted(custom)}
+    if observed is not None:
+        observed.update(stamps)
+    if _UNREADABLE in stamps.values():
+        return Maintenance("fallback", reason="local_io")
+    if None in stamps.values():
+        return Maintenance("fallback", reason="missing_user_overlay")
+
+    existing = {name for name in required | {"timer8_model.xml"} if (root / name).exists()}
     missing = required - existing
-    if any(entry["path"] in missing for overlay in meta.get("overlays", [])
-           for entry in overlay["files"]):
+    if custom & missing:
         return Maintenance("fallback", reason="missing_user_overlay")
 
     hashes = {}
@@ -245,13 +281,17 @@ class _Check:
     result: Maintenance
     expires: float
     overlay_stamp: int | None
+    user_files: tuple[tuple[Path, _OverlayStamp], ...]
 
     def valid(self, key: tuple) -> bool:
         if self.key != key or time.monotonic() >= self.expires:
             return False
-        if not self.result.overlay:
-            return True
         try:
+            # Directory mtimes alone can miss removals within one filesystem tick.
+            if self.user_files and not _overlays_match(self.user_files):
+                return False
+            if not self.result.overlay:
+                return True
             return self.result.overlay.stat().st_mtime_ns == self.overlay_stamp
         except OSError:
             return False
@@ -275,21 +315,30 @@ def maintain(root: Path) -> Maintenance:
         try:
             if not manifest.is_file():
                 return Maintenance("unmanaged")
-            key = (root, manifest.stat().st_mtime_ns, root.stat().st_mtime_ns,
+            manifest_stamp = _identity(manifest.lstat())
+            key = (root, manifest_stamp, root.stat().st_mtime_ns,
                    os.environ.get(SAMPLES_ENV), os.environ.get("MULTISIM_MCP_LICENSED_PACK"))
             if _last and _last.valid(key):
                 return _last.result
+            observed: dict[Path, _OverlayStamp] = {}
             try:
-                result = _upgrade(root)
+                result = _upgrade(root, observed=observed)
             except subprocess.TimeoutExpired:
                 result = Maintenance("fallback", reason="decoder_timeout")
             except OSError:
                 result = Maintenance("fallback", reason="local_io")
             except (ValueError, KeyError, TypeError, AttributeError, IndexError, ParseError, RuntimeError):
                 result = Maintenance("fallback", reason="invalid_pack")
+            # Never publish a successful check if the manifest or a declared
+            # substitute changed while validation or generation was in progress.
+            files = tuple(observed.items())
+            if result.state != "fallback" and (
+                    _identity(manifest.lstat()) != manifest_stamp or not _overlays_match(files)):
+                result = Maintenance("fallback", reason="source_changed")
             # Limit retries on persistent errors; never retry once per XML file.
             stamp = result.overlay.stat().st_mtime_ns if result.overlay else None
-            _last = _Check(key, result, time.monotonic() + 60, stamp)
+            expires = 0.0 if result.reason == "source_changed" else time.monotonic() + 60
+            _last = _Check(key, result, expires, stamp, files)
             return result
         except OSError:
             _last = None
