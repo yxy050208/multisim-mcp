@@ -8,7 +8,7 @@ import time
 from .native_diagnostics import native_stage
 
 
-def _process_present(image: str) -> bool:
+def _process_ids(image: str) -> set[int]:
     """Check the process snapshot without starting a console or parsing localized text."""
     from ctypes import wintypes as w
 
@@ -38,17 +38,22 @@ def _process_present(image: str) -> bool:
         if not first(handle, ctypes.byref(row)):
             raise ctypes.WinError(ctypes.get_last_error())
         own_pid, seen_self = os.getpid(), False
+        found = set()
         while True:
             if row.image.casefold() == image.casefold():
-                return True
+                found.add(int(row.pid))
             seen_self |= row.pid == own_pid
             if not advance(handle, ctypes.byref(row)):
                 code = ctypes.get_last_error()
                 if code != 18 or not seen_self:  # ERROR_NO_MORE_FILES
                     raise RuntimeError("Incomplete process snapshot")
-                return False
+                return found
     finally:
         kernel.CloseHandle(handle)
+
+
+def _process_present(image: str) -> bool:
+    return bool(_process_ids(image))
 
 
 def _running() -> bool:

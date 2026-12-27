@@ -50,6 +50,23 @@ class PressureTest(unittest.TestCase):
         )
         self.addCleanup(self.worker.close)
 
+    def test_cancelled_in_queue_is_not_written_to_pipe(self):
+        self.worker.diagnostics()
+        with self.assertRaises(InterruptedError):
+            self.worker.call("client", "run_transient", cancel_requested=lambda: True)
+        self.assertFalse(self.log.exists())
+
+    def test_batch_worker_exit_rejects_waiters_without_starting_another_process(self):
+        self.worker = MultisimWorkerProcess(
+            [sys.executable, "-u", "-c", _CHILD, str(self.log), "normal", str(PROTOCOL_VERSION)],
+            single_session=True)
+        self.addCleanup(self.worker.close)
+        with self.assertRaises(WorkerUnavailableError):
+            self.worker.call("client", "interrupted")
+        with self.assertRaises(WorkerUnavailableError):
+            self.worker.call("client", "run_transient")
+        self.assertEqual(self.log.read_text().splitlines(), ["interrupted"])
+
     def test_queue_deadline_never_cancels_owner_or_dispatches_later(self):
         pid = self.worker.diagnostics()["worker_pid"]
         with ThreadPoolExecutor(max_workers=6) as pool:

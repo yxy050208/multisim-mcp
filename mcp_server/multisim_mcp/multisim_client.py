@@ -282,8 +282,13 @@ class MultisimClient:
                     self._circuit = None
                 raise
 
-    def connect(self) -> dict:
+    def connect(self, *, require_owned: bool = False) -> dict:
         app = self._connect_app()
+        # A competing activation can race the preflight process snapshot. A
+        # disposable batch must never open a file in a pre-connected session.
+        if require_owned and not self._connected_by_client:
+            with native_stage("Connect", "host_busy"):
+                raise RuntimeError("Cannot establish exclusive ownership of Multisim")
         with native_stage("Connect"):
             try:
                 return {"connected": True, "version": str(_read_when_busy(lambda: app.VersionInfo)),

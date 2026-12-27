@@ -915,6 +915,10 @@ def runtime_status(
             "native_runtime": _PLATFORM.probe(),
             **_backend_status(_eda_application_service(), requirements),
         }
+        if _PLATFORM_ID == "multisim":
+            timing = _MULTISIM_WORKER.transient_timing()
+            if timing["completed"]:
+                result["transient_session"] = timing
         return compact_runtime_status(result) if compact else result
     contract = build_capabilities(
         server_version=__version__, tool_profile=profile,
@@ -1786,6 +1790,7 @@ def run_transient(
     probe_net: str | None = None,
     output_dir: str | None = None,
     large_signal: dict | None = None,
+    batch: dict | None = None,
 ) -> dict:
     """Simulate the bound circuit once. Or verify a project_path copy or netlist + probe_net
     in a new output_dir with isolated PNG, transient, CSV and metrics. compact=false returns rows.
@@ -1793,6 +1798,16 @@ def run_transient(
     {"source":"V1","probes":["V(in)","V(out)","V(plus)","V(minus)"],"gain":3,"frequency_hz":1000,
     "amplitudes_vpk":[1,4,5],"required_vpk":4,"step_peak_v":1,"refine":2}. Optional load + loads_ohm.
     """
+    if batch is not None:
+        from .transient_batch import request
+
+        if not {"connect", "open_circuit", "circuit_info", "run_transient"}.issubset(_WINDOW.allowed):
+            raise ValueError("当前配置不允许批量打开工程。")
+        if (repeat_flag or compact is False or any(x is not None for x in
+                                                  (large_signal, project_path, netlist, probe_net))):
+            raise ValueError("批任务只处理独立工程副本，波形保存在本地。")
+        return request(_job_manager(), batch, output_dir, output_name, sample_rate, num_samples,
+                       duration, timeout, max_points)
     if large_signal is not None:
         from .native_large_signal import characterize
 

@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import uuid
+from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -108,6 +109,31 @@ def _remote_exception(error: object) -> BaseException:
     return exc
 
 
+class TransientTiming:
+    """Track bounded service times, excluding callers' queue wait. Never restart here."""
+
+    def __init__(self) -> None:
+        self.completed = 0
+        self._recent: deque[float] = deque(maxlen=32)
+        self._baseline = 0.
+
+    def record(self, seconds: float) -> None:
+        self.completed += 1
+        self._recent.append(seconds)
+        if self.completed == 32:
+            self._baseline = self._median()
+
+    def _median(self) -> float:
+        from statistics import median
+        return median(self._recent) if self._recent else 0.
+
+    def summary(self) -> dict[str, Any]:
+        recent = self._median()
+        return dict(completed=self.completed, recent_ms=round(1000 * recent, 2),
+                    baseline_ms=round(1000 * self._baseline, 2) if self.completed >= 32 else None,
+                    slow=self.completed >= 64 and recent > max(2 * self._baseline, self._baseline + .1))
+
+
 class MultisimWorkerProcess:
     """Own one lazy worker process and serialize stateful Automation calls."""
 
@@ -117,6 +143,7 @@ class MultisimWorkerProcess:
         *,
         require_32bit: bool = True,
         startup_timeout: float = 15.0,
+        single_session: bool = False,
     ) -> None:
         self._worker_command = list(worker_command) if worker_command else None
         self._require_32bit = require_32bit
@@ -128,6 +155,10 @@ class MultisimWorkerProcess:
         self._scratch: tempfile.TemporaryDirectory | None = None
         self._stderr_tail: list[str] = []
         self._restart_pending = False
+        self._single_session = single_session
+        self._started_once = False
+        self._failed = False
+        self._timing = TransientTiming()
 
     def _command(self) -> list[str]:
         return self._worker_command or _bootstrap_command(_python_prefix())
@@ -166,9 +197,13 @@ class MultisimWorkerProcess:
         return ": " + " | ".join(self._stderr_tail[-8:])[-4000:]
 
     def _start_locked(self, deadline: float | None = None) -> dict[str, Any]:
+        if self._single_session and self._failed:
+            raise WorkerUnavailableError("Batch stopped after an unconfirmed operation", "worker_lost")
         if self._process is not None and self._process.poll() is None:
             assert self._ready is not None
             return self._ready
+        if self._single_session and self._started_once:
+            raise WorkerUnavailableError("Batch worker exited; no actions replayed", "worker_lost")
         restarted = self._restart_pending or self._process is not None
         recovery = None
         try:
@@ -183,6 +218,8 @@ class MultisimWorkerProcess:
         if recovery:
             ready["diagnostics"]["worker_recovery"] = recovery
         self._restart_pending = False
+        self._started_once = True
+        self._timing = TransientTiming()
         return ready
 
     def _launch_locked(self, deadline: float | None) -> dict[str, Any]:
@@ -290,6 +327,11 @@ class MultisimWorkerProcess:
         self._ready = ready
         return ready
 
+    def transient_timing(self) -> dict[str, Any]:
+        """Read existing timings without starting a worker or activating COM."""
+        with self._call_lock:
+            return self._timing.summary()
+
     def diagnostics(self) -> dict[str, Any]:
         with self._call_lock:
             previous = self._ready
@@ -304,6 +346,8 @@ class MultisimWorkerProcess:
                 ready = self._ready
                 ready["diagnostics"]["com_registration"] = current
             diagnostics = dict(ready["diagnostics"])
+            if self._timing.completed:
+                diagnostics["transient_session"] = self._timing.summary()
             diagnostics.update(
                 worker_isolated=True,
                 worker_pid=int(ready["pid"]),
@@ -323,6 +367,10 @@ class MultisimWorkerProcess:
                 raise TimeoutError("Multisim worker timed out before dispatch")
         try:
             yield deadline
+        except BaseException:
+            if self._single_session:
+                self._failed = True
+            raise
         finally:
             self._call_lock.release()
 
@@ -363,7 +411,10 @@ class MultisimWorkerProcess:
                 "kwargs": kwargs,
             }
             line = json.dumps(request, ensure_ascii=False, separators=(",", ":")) + "\n"
-            if time.monotonic() >= deadline:
+            if cancel_requested is not None and cancel_requested():
+                raise InterruptedError("Cancelled before Multisim dispatch")
+            dispatched = time.monotonic()
+            if dispatched >= deadline:
                 with native_stage("worker", "not_dispatched"):
                     raise TimeoutError("Multisim worker timed out before dispatch")
             try:
@@ -420,7 +471,15 @@ class MultisimWorkerProcess:
                     self._terminate_locked()
                     raise WorkerUnavailableError("Invalid Multisim worker response", "worker_protocol")
                 if response.get("ok") is True:
-                    return response.get("result")
+                    result = response.get("result")
+                    if target == "client" and method == "run_transient":
+                        if isinstance(result, dict) and result.get("ready") is True and not result.get("timed_out"):
+                            self._timing.record(time.monotonic() - dispatched)
+                        elif self._single_session:
+                            self._failed = True
+                    elif target == "client" and method == "disconnect":
+                        self._timing = TransientTiming()
+                    return result
                 failure = _remote_exception(response.get("error"))
                 reason = (error_diagnostic(failure) or {}).get("reason")
                 if reason == "license_rejected":
@@ -471,6 +530,7 @@ class MultisimWorkerProcess:
                         pass
         self._process = None
         self._ready = None
+        self._timing = TransientTiming()
         self._messages = queue.Queue()
         if self._scratch is not None:
             self._scratch.cleanup()

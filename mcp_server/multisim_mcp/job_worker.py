@@ -70,7 +70,10 @@ def main() -> int:
             validate_simulation_plan_approval,
         )
 
-        if spec.get("job_kind") == "autonomous_correction":
+        if spec.get("job_kind") == "transient_batch":
+            from multisim_mcp.transient_batch import run
+            result = run(spec, checkpoint=checkpoint, cancelled=cancel_path.exists)
+        elif spec.get("job_kind") == "autonomous_correction":
             from multisim_mcp.autonomous_correction import (
                 AutonomousDesignCorrectionService,
                 ModelRepairPlanner,

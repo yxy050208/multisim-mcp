@@ -1,5 +1,27 @@
 # Multisim 连续运行与接口复测
 
+## 批量仿真已保存的工程
+
+1.3.4 候选版在 `run_transient` 中增加可选的 `batch`。把已保存的 .ms14 工程交给独立的后台任务，每个工程只打开一次副本，每个输出只请求一次。当前工程、未保存编辑、参数扫描和带连续状态的分析不参与自动回收。已有 Multisim 会话占用宿主时，任务不会尝试接管窗口或关闭原工程。
+
+下面是一次 MCP 调用的参数。客户端应保持服务在线，收到任务编号后按需查询。
+
+```json
+{
+  "batch": {"projects": ["D:/boards/a.ms14", "D:/boards/b.ms14"]},
+  "output_dir": "D:/results/rc-001",
+  "output_name": "V(OutProbe)",
+  "sample_rate": 1000000, "duration": 0.005, "num_samples": 5000,
+  "max_points": 20000
+}
+```
+
+长清单可改用 `"batch": {"file": "D:/boards/list.json"}`。文件内容是 UTF-8 JSON 数组，例如 `["a.ms14", {"path":"b.ms14","outputs":["V(OUT1)","V(OUT2)"]}]`。相对路径以清单所在目录为准。每组最多 1024 个不同文件，单文件至多 64 MiB，合计至多 1 GiB。每个工程 1–16 个不重复的输出，总计至多 4096 次分析。每路独立运行，不用于同帧联合测量。默认只返回精简状态，采样不足、波形抽稀、工程变动或执行结果不明都会中止任务。
+
+继续调用 `run_transient` 并传入 `{"batch":{"job_id":"返回的任务编号"}}` 查看进度，加入 `"cancel":true` 可请求取消。本地 `journal.jsonl` 记录派发意图、测量摘要和会话释放。各路波形存入 `run-0001/waveform.csv` 等文件。仅当任务状态为 `succeeded` 且日志出现 `finished` 才算整批完成。有意图无结果时，先核验现场，不能推断仿真未执行。输出目录必须是新目录，切勿为绕过保护而自动换目录重试。
+
+每个独立会话最多完成 288 次分析或打开 128 份工程副本。首 32 次成功请求的处理时间中位数作为参考，累计至少 64 次后，若最近 32 次中位数超过参考值两倍且多出 100 ms 以上，则在下一份工程前提前回收。处理时间不含排队，复杂度变化也可能触发此策略。切换前先核对当前绑定、空闲状态、原件和结果，释放后确认宿主退出，再启动下一代。旧请求不会自动重放。普通交互工程仅在 `runtime_status(compact=false)` 提供 `transient_session`，精简模式仅在变慢时提示。
+
 ## 原生压力测试
 
 在 Windows 上准备已授权的 Multisim、可用的本机模板或授权样例、编解码器和 32 位 worker。运行测试的前端也要有 pywin32，供只读检查前台进程。测试不接管正在运行的 Multisim，不向用户的工程写入文件。请为每次测试使用新目录。
@@ -7,7 +29,10 @@
 ```powershell
 python tools/soak_multisim.py --output .\local-soak --rounds 10 --callers 4
 python tools/soak_multisim.py --output .\local-hour --minutes 61 --callers 8
+python tools/soak_multisim.py --output .\local-batched --minutes 61 --callers 8 --batch-size 288
 ```
+
+省略 `--batch-size` 保留单会话对照。指定上限后，使用与后台批处理相同的副本和回收逻辑。每次故意并发提交相同测量用于压力测试。通过 `events.jsonl` 核对每代进程的连接和释放。负载时长包含中间切换和排队，分窗请求延迟不含打开工程和换代。
 
 按轮数和按时间运行二选一，默认运行 10 轮。范围为 1–2000 轮或 1–120 分钟，每个工程可同时提交 1–16 个请求。计时从准备工程和验证独占连接后开始，达到时长后跑完最后一轮。计时模式下，单个工程从打开到全部请求完成并核验绑定必须少于 60 秒，避免休眠或卡住后把空闲时间算成连续负载。
 

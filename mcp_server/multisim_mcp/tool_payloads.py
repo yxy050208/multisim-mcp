@@ -33,7 +33,8 @@ DESCRIPTIONS = {
     "export_kicad_schematic": "Export CircuitDesign v1/v2 to a new KiCad project. Check pins, sheets, ERC, BOM and PDF unless verify=false. engine_version must match exactly.",
     "run_transient": (
         "Simulate the bound circuit once. For PNG, CSV and metrics use new output_dir with a project_path copy or netlist + probe_net. "
-        "compact=false returns rows. large_signal on a copy takes source, probes, gain, frequency_hz, amplitudes_vpk, required_vpk and step_peak_v."
+        "compact=false returns rows. large_signal on a copy takes source, probes, gain, frequency_hz, amplitudes_vpk, required_vpk and step_peak_v. "
+        'Queue copies with batch={"projects":["a.ms14","b.ms14"]} + new output_dir. Poll batch={"job_id":"…"} or add cancel=true.'
     ),
     "run_ac_sweep": (
         'AC rows or project_path copy + new output_dir. For [Vin,Vout] log sweep try acceptance={"points":[{"hz":100,"gain":3,'

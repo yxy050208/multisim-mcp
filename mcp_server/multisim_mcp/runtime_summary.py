@@ -41,6 +41,8 @@ def compact_runtime_status(status: dict[str, Any]) -> dict[str, Any]:
     out["compact"] = True
     out["tool_profile"] = _pick(status["tool_profile"], "name", "tool_count", "native_tools",
                                 "on_demand", "visible_count", "visible_tools")
+    if status.get("transient_session", {}).get("slow"):
+        out["transient_session"] = _pick(status["transient_session"], "completed", "slow", "recent_ms")
     if "worker_version_check" in status:
         out["worker_version_check"] = _pick(status["worker_version_check"], "frontend_version",
                                             "worker_version", "status")

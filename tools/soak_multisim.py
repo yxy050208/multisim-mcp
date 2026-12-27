@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import hashlib
 import json
 import math
@@ -16,6 +17,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mcp_server"))
 from multisim_mcp.com_worker_client import MultisimWorkerProcess, WorkerMultisimClient
 from multisim_mcp.native_diagnostics import error_diagnostic
+from multisim_mcp.transient_session import TransientSessions
 
 
 def _check(condition, message):
@@ -115,25 +117,76 @@ def _latency(samples):
                 max_s=round(max(samples), 4))
 
 
-def exercise(folder, rounds, callers, report, stop, checkpoint, *, seconds=None):
-    paths = [folder / f"R{k}" / "circuit.ms14" for k in (1, 2, 3)]
-    original = _identity(paths)
+@contextmanager
+def _single(report):
+    """Preserve the original unrotated control, including its PID checks."""
     worker = MultisimWorkerProcess()
-    client = WorkerMultisimClient(worker)
-    started = time.monotonic()
-    latencies = []
     try:
+        client = WorkerMultisimClient(worker)
         initial = worker.diagnostics()
         _check(initial.get("private_desktop") and initial["python_bits"] == 32, "Isolation required")
         report["version"] = client.connect()["version"]
         _check_contention()
-        report.update(second_worker_rejected=True, completed=0, opens=0, max_relative_error=0.)
+        report.update(second_worker_rejected=True, sessions=1)
+
+        @contextmanager
+        def project(path, count, *, sha256):
+            _binding(client.open_circuit(str(path)), path)
+            yield client.run_transient
+            _binding(client.circuit_info(), path)
+
+        def verify():
+            current = worker.diagnostics()
+            _check(current["worker_pid"] == initial["worker_pid"] and current.get("private_desktop"),
+                   "Worker changed")
+
+        yield project, verify
+    finally:
+        worker.close()
+
+
+@contextmanager
+def _managed(folder, report, limit, stop):
+    with (folder / "events.jsonl").open("x", encoding="utf8") as records:
+        def event(item):
+            print(json.dumps(dict(item, at=time.time())), file=records, flush=True)
+            if item["event"] == "connected":
+                report["sessions"] = item["batch"]
+                if item["batch"] == 1:
+                    _check_contention()
+                    report["second_worker_rejected"] = True
+            elif item["event"] == "released":
+                report["released"] = item["batch"]
+
+        try:
+            with TransientSessions(limit=limit, event=event, cancelled=stop.is_set) as sessions:
+                def verify():
+                    report["version"] = sessions.version
+                    _check(report["completed"] == sessions.completed and report["opens"] == sessions.opens,
+                           "Managed count mismatch")
+                yield sessions.project, verify
+            _check(report["released"] == report["sessions"], "Incomplete session cleanup")
+        except BaseException:
+            event(dict(event="aborted"))
+            raise
+        event(dict(event="done"))
+
+
+def exercise(folder, rounds, callers, report, stop, checkpoint, *, seconds=None, batch_size=None):
+    _check((rounds is None) != (seconds is None), "Expected exactly one workload limit")
+    paths = [folder / f"R{k}" / "circuit.ms14" for k in (1, 2, 3)]
+    original = _identity(paths)
+    started = time.monotonic()
+    latencies = []
+    manager = _single(report) if batch_size is None else _managed(folder, report, batch_size, stop)
+    with manager as (project, verify):
+        report.update(batch_size=batch_size, completed=0, opens=0, max_relative_error=0.)
         start_runs = time.monotonic()
 
-        def run(k, barrier):
+        def run(k, barrier, simulate):
             barrier.wait(timeout=10)
             t = time.monotonic()
-            result = client.run_transient("V(OutProbe)", 1e6, 5000, .005, False, 20., 20000)
+            result = simulate("V(OutProbe)", 1e6, 5000, .005, False, 20., 20000)
             return _measure(result, k), time.monotonic() - t
 
         cycle = 0
@@ -145,26 +198,23 @@ def exercise(folder, rounds, callers, report, stop, checkpoint, *, seconds=None)
                 for k, path in enumerate(paths, start=1):
                     _check(not stop.is_set(), "Isolation check failed")
                     batch_start = time.monotonic()
-                    _binding(client.open_circuit(str(path)), path)
-                    report["opens"] += 1
-                    # A project change is a barrier, never concurrent with a running analysis.
-                    barrier = threading.Barrier(callers)
-                    jobs = [pool.submit(run, k, barrier) for _ in range(callers)]
-                    for job in jobs:
-                        error, elapsed = job.result()
-                        report["completed"] += 1
-                        report["max_relative_error"] = max(report["max_relative_error"], error)
-                        latencies.append(elapsed)
-                    _binding(client.circuit_info(), path)
+                    with project(path, callers, sha256=original[path.parent.name]) as simulate:
+                        report["opens"] += 1
+                        # A project change is a barrier, never concurrent with a running analysis.
+                        barrier = threading.Barrier(callers)
+                        jobs = [pool.submit(run, k, barrier, simulate) for _ in range(callers)]
+                        for job in jobs:
+                            error, elapsed = job.result()
+                            report["completed"] += 1
+                            report["max_relative_error"] = max(report["max_relative_error"], error)
+                            latencies.append(elapsed)
                     if seconds is not None:
                         _check(time.monotonic() - batch_start < 60, "Interrupted native workload")
                 cycle += 1
                 now = time.monotonic()
                 done = now - start_runs >= seconds if seconds is not None else cycle == rounds
                 if cycle == 1 or now - window_start >= 60 or done:
-                    current = worker.diagnostics()
-                    _check(current["worker_pid"] == initial["worker_pid"] and current.get("private_desktop"),
-                           "Worker changed")
+                    verify()
                     report.update(run_seconds=round(now - start_runs, 3), rounds=cycle)
                     segment = latencies[window_index:]
                     report["windows"].append(dict(end_s=report["run_seconds"], count=len(segment),
@@ -175,9 +225,7 @@ def exercise(folder, rounds, callers, report, stop, checkpoint, *, seconds=None)
                     break
         report.update(sources_unchanged=_identity(paths) == original, **_latency(latencies))
         _check(report["sources_unchanged"], "Source file changed")
-    finally:
-        worker.close()
-        report["elapsed_s"] = round(time.monotonic() - started, 3)
+    report["elapsed_s"] = round(time.monotonic() - started, 3)
 
 
 def main():
@@ -187,11 +235,14 @@ def main():
     limit.add_argument("--rounds", type=int, help="three projects per round (default: 10)")
     limit.add_argument("--minutes", type=int, help="minimum continuous workload, finish the last round")
     parser.add_argument("--callers", type=int, default=4, help="concurrent requests per project")
+    parser.add_argument("--batch-size", type=int, help="limit calls per owned session (omit for control)")
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("Requires Windows")
     try:
         rounds, seconds = _run_limits(args.rounds, args.minutes, args.callers)
+        if args.batch_size is not None and not args.callers <= args.batch_size <= 288:
+            raise ValueError("Choose callers <= batch-size <= 288")
     except ValueError as exc:
         parser.error(str(exc))
     import win32gui  # noqa: F401 - preflight the monitor before any native work
@@ -213,7 +264,8 @@ def main():
     watch.start()
     try:
         _generate(folder)
-        exercise(folder, rounds, args.callers, report, stop, checkpoint, seconds=seconds)
+        exercise(folder, rounds, args.callers, report, stop, checkpoint, seconds=seconds,
+                 batch_size=args.batch_size)
         _check(focus["samples"] and watch.is_alive() and not stop.is_set(), "Isolation unconfirmed")
         report["passed"] = True
     finally:
