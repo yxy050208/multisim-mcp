@@ -15,8 +15,10 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
+from multisim_mcp import __version__
 
 ROOT = Path(__file__).resolve().parents[2]
+WHEEL = f"multisim_mcp-{__version__}-py3-none-any.whl"
 with patch.object(sys, "path", sys.path.copy()):
     entry = runpy.run_path(str(ROOT / "install.py"))
 runtime = entry["install_runtime"]
@@ -54,10 +56,10 @@ class RuntimeInstallTests(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 0, json.dumps({"ready": False, "local_build": False}))
             if "wheel" in args:
                 folder = Path(args[args.index("--wheel-dir") + 1])
-                (folder / "multisim_mcp-1.3.3-py3-none-any.whl").touch()
+                (folder / WHEEL).touch()
             elif "--require-hashes" in args:
                 pin = Path(args[-1])
-                self.assertEqual(pin.read_text().strip(), "multisim-mcp==1.3.3 --hash=sha256:" +
+                self.assertEqual(pin.read_text().strip(), f"multisim-mcp=={__version__} --hash=sha256:" +
                                  sha256(b"").hexdigest())
                 self.assertEqual(kwargs["env"]["PIP_FIND_LINKS"], pin.parent.as_uri())
             else:
@@ -109,7 +111,7 @@ class RuntimeInstallTests(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 0, json.dumps({**self.inspect.return_value, "deps_ready": True}))
             if "wheel" in args:
                 folder = Path(args[args.index("--wheel-dir") + 1])
-                (folder / "multisim_mcp-1.3.3-py3-none-any.whl").touch()
+                (folder / WHEEL).touch()
 
         with patch("subprocess.run", side_effect=run):
             install(self.worker, True)
@@ -134,9 +136,9 @@ class RuntimeInstallTests(unittest.TestCase):
             commands.append(args)
             if "--stream-wheel" in args:
                 self.assertEqual(kwargs["cwd"], ROOT / "mcp_server")
-                (Path(args[-1]) / "multisim_mcp-1.3.3-py3-none-any.whl").touch()
+                (Path(args[-1]) / WHEEL).touch()
             else:
-                self.assertEqual(Path(args[-1]).read_text().strip(), "multisim-mcp==1.3.3 --hash=sha256:" +
+                self.assertEqual(Path(args[-1]).read_text().strip(), f"multisim-mcp=={__version__} --hash=sha256:" +
                                  sha256(b"").hexdigest())
 
         with patch("subprocess.run", side_effect=run):
@@ -167,9 +169,9 @@ class RuntimeInstallTests(unittest.TestCase):
                 raise subprocess.CalledProcessError(1, args)
             if "wheel" in args:
                 folder = Path(args[args.index("--wheel-dir") + 1])
-                (folder / "multisim_mcp-1.3.3-py3-none-any.whl").touch()
+                (folder / WHEEL).touch()
             else:
-                self.assertTrue(Path(args[-1]).read_text().startswith("multisim-mcp==1.3.3 "))
+                self.assertTrue(Path(args[-1]).read_text().startswith(f"multisim-mcp=={__version__} "))
 
         with patch("subprocess.run", side_effect=run), redirect_stderr(StringIO()):
             install(self.worker, True)
@@ -184,7 +186,7 @@ class BuildRecipeTests(unittest.TestCase):
         config = runtime._config(package)
         with patch.dict(os.environ, {}, clear=True):
             self.assertTrue(runtime._can_stream(package, config))
-            config["project"]["version"] = "1.3.4"
+            config["project"]["version"] = f"{__version__}.post1"
             self.assertTrue(runtime._can_stream(package, config))
             config["tool"]["setuptools"]["include-package-data"] = True
             self.assertFalse(runtime._can_stream(package, config))

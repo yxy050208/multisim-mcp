@@ -25,6 +25,16 @@ PACK_SPEC.loader.exec_module(pack_check)
 
 
 class CurrentInstallDocsTests(unittest.TestCase):
+    def test_candidate_versions_match_across_distribution_channels(self):
+        from multisim_mcp import __version__
+
+        server = json.loads((REPO_ROOT / "server.json").read_bytes())
+        package = next(p for p in server["packages"] if p["identifier"] == "multisim-mcp")
+        contract = json.loads((REPO_ROOT / "compatibility/deepseek-harness.json").read_bytes())["contract"]
+        self.assertEqual({BUNDLE_VERSION, server["version"], package["version"], contract["bundle_version"]},
+                         {__version__})
+        self.assertIn(__version__, contract["compatible_core_versions"])
+
     def test_public_install_examples_match_the_main_readme(self):
         # The root README declares the published stable version, including during development of a candidate.
         root_readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")

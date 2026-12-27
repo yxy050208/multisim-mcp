@@ -2,7 +2,9 @@
 
 DSH 通过 stdio 调用 Python 核心，默认以 `experiment` 配置注册 `mcp__multisim__*` 工具。
 
-## 从 PyPI 和 npm 安装 1.3.3
+当前源码对应 1.3.4 候选版。离线验证时可将同一提交构建的 Python wheel 和插件 tgz 安装到独立环境。
+
+## 从 PyPI 和 npm 安装已发布的 1.3.3
 
 升级时同时更新前端和 32 位 worker，在新目录生成本地模板并保留旧目录供回退。
 

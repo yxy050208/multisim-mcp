@@ -8,7 +8,8 @@ import unittest
 from unittest.mock import AsyncMock, patch
 from zipfile import ZipFile
 
-from tools import verify_local_upgrade as upgrade
+from multisim_mcp import __version__
+from tools import rehearse_package_upgrade, verify_local_upgrade as upgrade
 
 
 class LocalUpgradeTests(unittest.TestCase):
@@ -17,8 +18,8 @@ class LocalUpgradeTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
         self.old = self.wheel("old", "1.3.2")
-        self.stable = self.wheel("stable", "1.3.3")
-        self.candidate = self.wheel("candidate", "1.3.3")
+        self.stable = self.wheel("stable", rehearse_package_upgrade.PUBLISHED_VERSION)
+        self.candidate = self.wheel("candidate", __version__)
 
     def wheel(self, label, version):
         folder = self.root / label
@@ -29,10 +30,13 @@ class LocalUpgradeTests(unittest.TestCase):
         return path
 
     def test_one_environment_rewinds_every_baseline_even_when_versions_match(self):
-        sequence = upgrade._plan([self.old, self.stable], self.candidate)
-        self.assertEqual(sequence, [("install", self.old), ("upgrade", self.stable),
-                                    ("candidate", self.candidate), ("rollback", self.stable),
-                                    ("rollback", self.old)])
+        rebuilt = self.wheel("rebuilt", rehearse_package_upgrade.PUBLISHED_VERSION)
+        for candidate in (self.candidate, rebuilt):
+            with self.subTest(candidate=candidate):
+                sequence = upgrade._plan([self.old, self.stable], candidate)
+                self.assertEqual(sequence, [("install", self.old), ("upgrade", self.stable),
+                                            ("candidate", candidate), ("rollback", self.stable),
+                                            ("rollback", self.old)])
         for baselines, candidate in [([], self.candidate), ([self.stable], self.stable),
                                      ([self.stable, self.old], self.candidate)]:
             with self.subTest(baselines=baselines), self.assertRaises(ValueError):
