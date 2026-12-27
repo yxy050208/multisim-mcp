@@ -194,6 +194,7 @@ def _restore_result_resources(
         result["experiment_id"] = registered["experiment_id"]
         result["resources"] = registered["resources"]
     elif job_kind not in {
+        "transient_batch",
         "optimization",
         "global_optimization",
         "autonomous_correction",
@@ -242,7 +243,7 @@ class ExperimentJobManager:
             "-c",
             worker_bootstrap,
         ]
-        self._load_records()
+        self._refresh_records(restore_resources=True)
         self._thread: threading.Thread | None = None
         if start:
             self._thread = threading.Thread(
@@ -257,59 +258,69 @@ class ExperimentJobManager:
             raise ValueError("Invalid experiment job handle")
         return self.records_dir / f"{job_id}.json"
 
-    def _load_records(self) -> None:
-        for path in sorted(self.records_dir.glob("job-*.json")):
-            try:
-                record = _read_json(path)
-                job_id = str(record.get("job_id", ""))
-                if not _valid_record_shape(record):
-                    continue
-                state = str(record.get("state", ""))
-                lease = self.runtime_dir / f"{job_id}.lease"
-                if state in {"running", "cancelling"} and not _live_lease(lease):
-                    record.update(
-                        state="queued",
-                        stage="recovered",
-                        message="Recovered after the previous MCP worker stopped",
-                        updated_at=_utc_now(),
-                        recovery_count=int(record.get("recovery_count", 0)) + 1,
-                    )
-                    record["progress"] = 0
-                    self._persist(record)
-                self._records[job_id] = record
-                if state == "succeeded" and Path(str(record.get("output_dir", ""))).is_dir():
-                    try:
-                        if isinstance(record.get("result"), dict):
-                            _restore_result_resources(record["spec"], record["result"])
-                    except (KeyError, OSError, ValueError):
-                        pass
-            except (OSError, ValueError, TypeError, json.JSONDecodeError):
-                # A corrupt record is isolated; other durable jobs remain usable.
-                continue
+    def _prevent_replay(self, record: dict[str, Any]) -> bool:
+        """Only a pristine, never-dispatched attempt may be automatically scheduled."""
+        job_id = record["job_id"]
+        cancelled = record["state"] == "cancelling" or (self.runtime_dir / f"{job_id}.cancel").exists()
+        attempt = record.get("attempt")
+        # _run_one persists the attempt and start time *before* launching the worker.
+        # Older schedulers could also leave a previously started job queued on disk.
+        if (not cancelled and type(attempt) is int and attempt == 0
+                and record.get("started_at") is None and record.get("progress") == 0
+                and not any((self.runtime_dir / f"{job_id}.{part}.json").exists()
+                            for part in ("request", "progress", "result"))):
+            return False
+        if cancelled:
+            self._finish_failure(job_id, "cancelled", "CANCELLED",
+                                 "任务已取消，未自动重试。请核对已有输出。")
+        else:
+            self._finish_failure(job_id, "failed", "WORKER_LOST",
+                                 "后台任务中断，结果未确认，未自动重试。请先核对已有输出。")
+        return True
 
-    def _refresh_records(self) -> None:
-        """Observe records written by another MCP process sharing this queue."""
+    def _refresh_record(self, path: Path, *, batch_only: bool = False) -> dict[str, Any] | None:
+        """Use the durable verdict, never a stale in-memory entry, before dispatch or cancellation."""
+        job_id = path.stem
+
+        def read() -> dict[str, Any]:
+            item = _read_json(path)
+            if (not _valid_record_shape(item) or item["job_id"] != job_id
+                    or (batch_only and item["spec"].get("job_kind") != "transient_batch")):
+                raise ValueError("Invalid job record")
+            return item
+
+        try:
+            record = read()
+            recovered = record["state"] == "queued" and record.get("stage") == "recovered"
+            if recovered or record["state"] in {"running", "cancelling"}:
+                if not _live_lease(self.runtime_dir / f"{job_id}.lease"):
+                    # Completion may have been published between read and lease check.
+                    latest = read()
+                    if latest != record:
+                        record = latest
+                    else:
+                        self._records[job_id] = record
+                        if not recovered:
+                            record["recovery_count"] = int(record.get("recovery_count", 0)) + 1
+                        if not self._prevent_replay(record) and not recovered:
+                            record.update(state="queued", stage="recovered", progress=0,
+                                          message="Recovered before worker dispatch", updated_at=_utc_now())
+                            self._persist(record)
+            self._records[job_id] = record
+            return record
+        except (OSError, ValueError, TypeError):
+            # An unreadable record must neither authorize work nor block unrelated jobs.
+            return None
+
+    def _refresh_records(self, *, restore_resources: bool = False) -> None:
         for path in sorted(self.records_dir.glob("job-*.json")):
-            try:
-                record = _read_json(path)
-                job_id = str(record.get("job_id", ""))
-                state = str(record.get("state", ""))
-                if not _valid_record_shape(record):
-                    continue
-                lease = self.runtime_dir / f"{job_id}.lease"
-                if state in {"running", "cancelling"} and not _live_lease(lease):
-                    record.update(
-                        state="queued",
-                        stage="recovered",
-                        progress=0,
-                        message="Recovered after an experiment worker stopped",
-                        updated_at=_utc_now(),
-                        recovery_count=int(record.get("recovery_count", 0)) + 1,
-                    )
-                    self._persist(record)
-                self._records[job_id] = record
-            except (OSError, ValueError, TypeError, json.JSONDecodeError):
-                continue
+            record = self._refresh_record(path)
+            if restore_resources and record and record["state"] == "succeeded":
+                try:
+                    if isinstance(record.get("result"), dict) and Path(record["output_dir"]).is_dir():
+                        _restore_result_resources(record["spec"], record["result"])
+                except (KeyError, OSError, ValueError):
+                    pass
 
     def _persist(self, record: dict[str, Any]) -> None:
         _atomic_json(self._record_path(str(record["job_id"])), record)
@@ -413,14 +424,13 @@ class ExperimentJobManager:
         }
 
     def get(self, job_id: str) -> dict[str, Any]:
-        if not JOB_ID_PATTERN.fullmatch(job_id):
-            raise ValueError("Invalid experiment job handle")
-        with self._lock:
-            self._refresh_records()
-            record = self._records.get(job_id)
-            if record is None:
-                raise KeyError("Unknown experiment job handle")
-            return self._public(record)
+        return self._inspect(job_id, cancel=False)
+
+    def get_transient_batch(self, job_id: str, *, cancel: bool = False) -> dict[str, Any]:
+        """Allow restricted clients to inspect or cancel only transient batches."""
+        if type(cancel) is not bool:
+            raise ValueError("cancel must be a boolean")
+        return self._inspect(job_id, cancel=cancel, batch_only=True)
 
     def list(self, state: str = "", limit: int = 50) -> dict[str, Any]:
         if state and state not in VALID_STATES:
@@ -442,16 +452,21 @@ class ExperimentJobManager:
             }
 
     def cancel(self, job_id: str) -> dict[str, Any]:
-        if not JOB_ID_PATTERN.fullmatch(job_id):
+        return self._inspect(job_id, cancel=True)
+
+    def _inspect(self, job_id: str, *, cancel: bool, batch_only: bool = False) -> dict[str, Any]:
+        if not isinstance(job_id, str) or not JOB_ID_PATTERN.fullmatch(job_id):
             raise ValueError("Invalid experiment job handle")
         with self._lock:
-            self._refresh_records()
-            record = self._records.get(job_id)
+            record = self._refresh_record(self._record_path(job_id), batch_only=batch_only)
             if record is None:
-                raise KeyError("Unknown experiment job handle")
+                raise KeyError("Unknown transient batch handle" if batch_only else "Unknown experiment job handle")
             state = str(record["state"])
-            if state in TERMINAL_STATES:
+            if not cancel or state in TERMINAL_STATES:
                 return self._public(record)
+            # Signal before publishing to cover another manager starting this job.
+            cancel_path = self.runtime_dir / f"{job_id}.cancel"
+            cancel_path.touch()
             if state == "queued":
                 record.update(
                     state="cancelled",
@@ -467,8 +482,9 @@ class ExperimentJobManager:
                     message="Cancellation requested; stopping the isolated worker",
                     updated_at=_utc_now(),
                 )
-                (self.runtime_dir / f"{job_id}.cancel").touch()
             self._persist(record)
+            if state == "queued" and not _live_lease(self.runtime_dir / f"{job_id}.lease"):
+                cancel_path.unlink(missing_ok=True)
             self._wake.set()
             return self._public(record)
 
@@ -477,14 +493,16 @@ class ExperimentJobManager:
         if not JOB_ID_PATTERN.fullmatch(job_id):
             raise ValueError("Invalid experiment job handle")
         with self._lock:
-            self._refresh_records()
-            record = self._records.get(job_id)
+            record = self._refresh_record(self._record_path(job_id))
             if record is None:
                 raise KeyError("Unknown experiment job handle")
             if record["state"] not in {"failed", "cancelled", "timed_out"}:
                 raise RuntimeError("Only failed, cancelled, or timed-out jobs can be retried")
             spec = deepcopy(record["spec"])
         submitted = self.submit(spec)
+        if submitted["job_id"] == job_id:
+            # A consumed approval remains bound to its original job.
+            return submitted
         with self._lock:
             retry_record = self._records[submitted["job_id"]]
             retry_record["retry_of"] = job_id
@@ -608,12 +626,12 @@ class ExperimentJobManager:
         progress_path = self.runtime_dir / f"{job_id}.progress.json"
         result_path = self.runtime_dir / f"{job_id}.result.json"
         cancel_path = self.runtime_dir / f"{job_id}.cancel"
-        for path in (progress_path, result_path, cancel_path):
-            path.unlink(missing_ok=True)
         with self._lock:
-            self._refresh_records()
-            record = self._records[job_id]
-            if record["state"] != "queued":
+            record = self._refresh_record(self._record_path(job_id))
+            if record is None:
+                self._records.pop(job_id, None)
+                return
+            if record["state"] != "queued" or self._prevent_replay(record):
                 return
             now = _utc_now()
             record.update(
@@ -642,6 +660,9 @@ class ExperimentJobManager:
                 "parent_pid": os.getpid(),
             },
         )
+        if cancel_path.exists():
+            self._finish_failure(job_id, "cancelled", "CANCELLED", "Cancelled before worker launch")
+            return
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
         try:
             process = subprocess.Popen(
@@ -750,7 +771,9 @@ class ExperimentJobManager:
                             stage="complete",
                             progress=100,
                             message=(
-                                "Sweep completed"
+                                "Transient batch completed"
+                                if spec.get("job_kind") == "transient_batch"
+                                else "Sweep completed"
                                 if spec.get("job_kind") == "sweep"
                                 else "Global optimization completed"
                                 if spec.get("job_kind") == "global_optimization"

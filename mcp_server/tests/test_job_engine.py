@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -203,7 +204,7 @@ class DurableJobStateTest(unittest.TestCase):
             finally:
                 manager.shutdown()
 
-    def test_interrupted_running_job_is_requeued_on_restart(self) -> None:
+    def test_interrupted_before_first_dispatch_is_requeued_on_restart(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp) / "state"
             first = ExperimentJobManager(state, start=False)
@@ -224,6 +225,151 @@ class DurableJobStateTest(unittest.TestCase):
             finally:
                 second.shutdown()
 
+    def test_lost_worker_does_not_replay_on_restart_or_on_live_refresh(self) -> None:
+        for startup in (True, False):
+            with self.subTest(startup=startup), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                manager = ExperimentJobManager(root, start=False)
+                job = manager.submit(_spec(str(root / "out"), job_kind="transient_batch"))["job_id"]
+                path = manager._record_path(job)
+                record = job_engine._read_json(path)
+                record.update(state="running", stage="simulation", progress=41, attempt=1)
+                job_engine._atomic_json(path, record)
+                lease = manager.runtime_dir / f"{job}.lease"
+                job_engine._atomic_json(lease, {"pid": os.getpid()})
+                self.assertEqual(manager.get(job)["state"], "running")
+                lease.unlink()
+                if startup:
+                    manager.shutdown()
+                    manager = ExperimentJobManager(root, start=False)
+                recovered = manager.get_transient_batch(job)
+                self.assertEqual(recovered["state"], "failed")
+                self.assertEqual(recovered["failure"]["code"], "WORKER_LOST")
+                self.assertEqual(recovered["failure"]["last_checkpoint"], "simulation")
+                self.assertEqual(recovered["progress"], 41)
+                self.assertEqual(recovered["attempt"], 1)
+                self.assertEqual(recovered["recovery_count"], 1)
+                self.assertIsNotNone(recovered["finished_at"])
+                self.assertEqual(manager.get(job), recovered)
+                self.assertIsNone(manager._next_job())
+                retry = manager.retry(job)
+                self.assertNotEqual(job, retry["job_id"])
+                self.assertEqual(manager.get_transient_batch(retry["job_id"])["retry_of"], job)
+                self.assertEqual(manager.get(job), recovered)
+                manager.shutdown()
+
+    def test_lost_cancel_or_uncertain_dispatch_keeps_evidence(self) -> None:
+        for state, attempt, marker, expected in (
+            ("cancelling", 0, None, "cancelled"),
+            ("running", 1, "cancel", "cancelled"),
+            ("running", None, None, "failed"),
+            ("running", 0, "request.json", "failed"),
+            ("queued", 1, None, "failed"),
+            ("queued", 0, "result.json", "failed"),
+            ("queued", 0, "cancel", "cancelled"),
+        ):
+            with (self.subTest(state=state, attempt=attempt, marker=marker),
+                  tempfile.TemporaryDirectory() as tmp, patch.object(subprocess, "Popen") as start):
+                manager = ExperimentJobManager(Path(tmp), start=False)
+                job = manager.submit(_spec(str(Path(tmp) / "out"), job_kind="sweep"))["job_id"]
+                path = manager._record_path(job)
+                record = job_engine._read_json(path)
+                record.update(state=state, stage="recovered" if state == "queued" else "sweep_run")
+                if attempt is None:
+                    record.pop("attempt")
+                else:
+                    record["attempt"] = attempt
+                job_engine._atomic_json(path, record)
+                artifact = manager.runtime_dir / f"{job}.{marker}"
+                if marker:
+                    artifact.write_bytes(b"previous attempt")
+                self.assertEqual(manager.get(job)["state"], expected)
+                manager._run_one(job)
+                start.assert_not_called()
+                self.assertEqual(manager.get(job)["state"], expected)
+                if marker:
+                    self.assertEqual(artifact.read_bytes(), b"previous attempt")
+                manager.shutdown()
+
+    def test_refresh_does_not_overwrite_concurrent_completion(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            manager = ExperimentJobManager(Path(tmp), start=False)
+            job = manager.submit(_spec(str(Path(tmp) / "out")))["job_id"]
+            path = manager._record_path(job)
+            record = job_engine._read_json(path)
+            record.update(state="running", attempt=1)
+            job_engine._atomic_json(path, record)
+
+            def finish(_lease):
+                record.update(state="succeeded", stage="complete", progress=100)
+                job_engine._atomic_json(path, record)
+                return False
+
+            with patch.object(job_engine, "_live_lease", side_effect=finish):
+                self.assertEqual(manager.get(job)["state"], "succeeded")
+            self.assertEqual(job_engine._read_json(path), record)
+            manager.shutdown()
+
+    def test_restricted_batch_handle_never_reads_or_cancels_another_job_kind(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manager = ExperimentJobManager(root, start=False)
+            other = manager.submit(_spec(str(root / "other"), job_kind="sweep"))["job_id"]
+            batch = manager.submit(_spec(str(root / "batch"), job_kind="transient_batch"))["job_id"]
+            for handle in (other, "job-" + 32 * "0"):
+                for cancel in (True, False):
+                    with self.assertRaisesRegex(KeyError, "Unknown transient batch handle"):
+                        manager.get_transient_batch(handle, cancel=cancel)
+            self.assertEqual(manager.get(other)["state"], "queued")
+            self.assertFalse((manager.runtime_dir / f"{other}.cancel").exists())
+            with self.assertRaises(ValueError):
+                manager.get_transient_batch(batch, cancel="false")
+            self.assertEqual(manager.get_transient_batch(batch), manager.get(batch))
+            self.assertNotIn("spec", manager.get_transient_batch(batch))
+            self.assertEqual(manager.get_transient_batch(batch, cancel=True)["state"], "cancelled")
+            manager.shutdown()
+
+    def test_explicit_retry_does_not_self_link_a_consumed_approval(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            manager = ExperimentJobManager(Path(tmp), start=False)
+            submitted = manager.submit(_spec(str(Path(tmp) / "out"), approval_id="one-use"))
+            job = submitted["job_id"]
+            cancelled = manager.cancel(job)
+            self.assertEqual(manager.retry(job)["job_id"], job)
+            self.assertEqual(manager.get(job), cancelled)
+            manager.shutdown()
+
+    def test_unreadable_record_does_not_authorize_cached_batch_or_dispatch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(subprocess, "Popen") as start:
+            manager = ExperimentJobManager(Path(tmp), start=False)
+            job = manager.submit(_spec(str(Path(tmp) / "out"), job_kind="transient_batch"))["job_id"]
+            path = manager._record_path(job)
+            path.write_bytes(b"{")
+            with self.assertRaises(KeyError):
+                manager.get_transient_batch(job, cancel=True)
+            manager._run_one(job)
+            start.assert_not_called()
+            self.assertEqual(path.read_bytes(), b"{")
+            self.assertIsNone(manager._next_job())
+            manager.shutdown()
+
+    def test_cancel_after_staging_never_starts_worker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(subprocess, "Popen") as start:
+            manager = ExperimentJobManager(Path(tmp), start=False)
+            job = manager.submit(_spec(str(Path(tmp) / "out"), job_kind="transient_batch"))["job_id"]
+            save = job_engine._atomic_json
+
+            def cancel_after_write(path, value):
+                save(path, value)
+                if path.name.endswith(".request.json"):
+                    Path(value["cancel_path"]).touch()
+
+            with patch.object(job_engine, "_atomic_json", side_effect=cancel_after_write):
+                manager._run_one(job)
+            start.assert_not_called()
+            self.assertEqual(manager.get_transient_batch(job)["state"], "cancelled")
+            manager.shutdown()
+
     def test_output_lease_is_exclusive_and_released(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             output = str(Path(tmp) / "same-name")
@@ -240,6 +386,7 @@ class WorkerRecoveryTest(unittest.TestCase):
         self,
     ) -> None:
         cases = {
+            "transient_batch": "Transient batch completed",
             "optimization": "Optimization completed",
             "global_optimization": "Global optimization completed",
             "autonomous_correction": "Autonomous correction completed",
