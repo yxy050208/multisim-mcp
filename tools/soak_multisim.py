@@ -97,7 +97,25 @@ def _check_contention():
         other.close()
 
 
-def exercise(folder, rounds, callers, report, stop, checkpoint):
+def _run_limits(rounds, minutes, callers):
+    if not 1 <= callers <= 16 or (rounds is not None and minutes is not None):
+        raise ValueError("Choose either rounds or minutes and 1..16 callers")
+    if minutes is not None:
+        if not 1 <= minutes <= 120:
+            raise ValueError("Choose 1..120 minutes")
+        return None, minutes * 60
+    if rounds is not None and not 1 <= rounds <= 2000:
+        raise ValueError("Choose 1..2000 rounds")
+    return rounds or 10, None
+
+
+def _latency(samples):
+    return dict(median_s=round(statistics.median(samples), 4),
+                p95_s=round(sorted(samples)[math.ceil(.95 * len(samples)) - 1], 4),
+                max_s=round(max(samples), 4))
+
+
+def exercise(folder, rounds, callers, report, stop, checkpoint, *, seconds=None):
     paths = [folder / f"R{k}" / "circuit.ms14" for k in (1, 2, 3)]
     original = _identity(paths)
     worker = MultisimWorkerProcess()
@@ -118,10 +136,15 @@ def exercise(folder, rounds, callers, report, stop, checkpoint):
             result = client.run_transient("V(OutProbe)", 1e6, 5000, .005, False, 20., 20000)
             return _measure(result, k), time.monotonic() - t
 
+        cycle = 0
+        window_start = start_runs
+        window_index = 0
+        report["windows"] = []
         with ThreadPoolExecutor(max_workers=callers) as pool:
-            for cycle in range(rounds):
+            while rounds is None or cycle < rounds:
                 for k, path in enumerate(paths, start=1):
                     _check(not stop.is_set(), "Isolation check failed")
+                    batch_start = time.monotonic()
                     _binding(client.open_circuit(str(path)), path)
                     report["opens"] += 1
                     # A project change is a barrier, never concurrent with a running analysis.
@@ -133,14 +156,24 @@ def exercise(folder, rounds, callers, report, stop, checkpoint):
                         report["max_relative_error"] = max(report["max_relative_error"], error)
                         latencies.append(elapsed)
                     _binding(client.circuit_info(), path)
-                if cycle % 10 == 0 or cycle + 1 == rounds:
-                    _check(worker.diagnostics()["worker_pid"] == initial["worker_pid"], "Worker changed")
-                    report["run_seconds"] = round(time.monotonic() - start_runs, 3)
+                    if seconds is not None:
+                        _check(time.monotonic() - batch_start < 60, "Interrupted native workload")
+                cycle += 1
+                now = time.monotonic()
+                done = now - start_runs >= seconds if seconds is not None else cycle == rounds
+                if cycle == 1 or now - window_start >= 60 or done:
+                    current = worker.diagnostics()
+                    _check(current["worker_pid"] == initial["worker_pid"] and current.get("private_desktop"),
+                           "Worker changed")
+                    report.update(run_seconds=round(now - start_runs, 3), rounds=cycle)
+                    segment = latencies[window_index:]
+                    report["windows"].append(dict(end_s=report["run_seconds"], count=len(segment),
+                                                  **_latency(segment)))
+                    window_start, window_index = now, len(latencies)
                     checkpoint()
-        report.update(sources_unchanged=_identity(paths) == original,
-                      median_s=round(statistics.median(latencies), 4),
-                      p95_s=round(sorted(latencies)[math.ceil(.95 * len(latencies)) - 1], 4),
-                      max_s=round(max(latencies), 4))
+                if done:
+                    break
+        report.update(sources_unchanged=_identity(paths) == original, **_latency(latencies))
         _check(report["sources_unchanged"], "Source file changed")
     finally:
         worker.close()
@@ -150,11 +183,17 @@ def exercise(folder, rounds, callers, report, stop, checkpoint):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path, help="new local directory")
-    parser.add_argument("--rounds", type=int, default=10, help="three projects per round")
+    limit = parser.add_mutually_exclusive_group()
+    limit.add_argument("--rounds", type=int, help="three projects per round (default: 10)")
+    limit.add_argument("--minutes", type=int, help="minimum continuous workload, finish the last round")
     parser.add_argument("--callers", type=int, default=4, help="concurrent requests per project")
     args = parser.parse_args()
-    if os.name != "nt" or not (1 <= args.rounds <= 2000 and 1 <= args.callers <= 16):
-        parser.error("Requires Windows, 1..2000 rounds and 1..16 callers")
+    if os.name != "nt":
+        parser.error("Requires Windows")
+    try:
+        rounds, seconds = _run_limits(args.rounds, args.minutes, args.callers)
+    except ValueError as exc:
+        parser.error(str(exc))
     import win32gui  # noqa: F401 - preflight the monitor before any native work
     import win32process  # noqa: F401
 
@@ -163,15 +202,18 @@ def main():
     focus = dict(samples=0, unreadable=0, multisim_foreground=0)
     stop = threading.Event()
     watch = threading.Thread(target=_watch, args=(stop, focus), daemon=True)
-    report = dict(passed=False, rounds=args.rounds, callers=args.callers, focus=focus)
+    report = dict(passed=False, rounds=0, callers=args.callers, focus=focus,
+                  requested_rounds=rounds, minimum_seconds=seconds)
 
     def checkpoint():
-        (folder / "summary.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf8")
+        pending = folder / "summary.tmp"
+        pending.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf8")
+        pending.replace(folder / "summary.json")
 
     watch.start()
     try:
         _generate(folder)
-        exercise(folder, args.rounds, args.callers, report, stop, checkpoint)
+        exercise(folder, rounds, args.callers, report, stop, checkpoint, seconds=seconds)
         _check(focus["samples"] and watch.is_alive() and not stop.is_set(), "Isolation unconfirmed")
         report["passed"] = True
     finally:
@@ -180,7 +222,7 @@ def main():
         if focus["multisim_foreground"]:
             report["passed"] = False
         checkpoint()
-    print(json.dumps(report))
+    print(json.dumps({k: v for k, v in report.items() if k != "windows"}))
     return 0 if report["passed"] else 1
 
 
