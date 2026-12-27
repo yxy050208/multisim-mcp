@@ -92,6 +92,18 @@ class LocalUpgradeTests(unittest.TestCase):
             with patch.object(upgrade, "_run", return_value=json.dumps(reply)), self.assertRaises(ValueError):
                 upgrade._doctor(Path(sys.executable), {}, None)
 
+    def test_incomplete_upgrade_reports_only_bounded_recovery_details(self):
+        upgrade._require_recovered({"status": "pass"})
+        for missing, count, maintenance, expected in (
+                (["TIMER8"], 1, {"state": "repaired", "reason": "timer_source_unavailable"},
+                 r"TIMER8.*timer_source_unavailable.*MULTISIM_MCP_LICENSED_PACK"),
+                (None, 51, {}, "missing=51"),
+                ([], 0, {"state": "fallback", "reason": "invalid_pack"}, "invalid_pack")):
+            with self.subTest(expected=expected), self.assertRaisesRegex(ValueError, expected) as error:
+                upgrade._require_recovered({"status": "fail", "missing": missing, "missing_count": count,
+                                            "maintenance": dict(maintenance, source="private-file")})
+            self.assertNotIn("private-file", str(error.exception))
+
     def test_config_and_rollback_drift_fail_the_replay(self):
         for change in ("config", "rollback"):
             with self.subTest(change=change), tempfile.TemporaryDirectory() as tmp:

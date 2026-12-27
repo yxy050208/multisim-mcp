@@ -8,6 +8,8 @@ Run with an existing MCP Python (pip >= 22.3) and optional matching 32-bit runti
 Only the application wheel is changed. Third-party dependencies come from the
 supplied interpreters. No client files are read. No Multisim activation or
 network installation is requested. The isolated environments are disposable.
+For older packs without TIMER8, set MULTISIM_MCP_LICENSED_PACK to a local
+generated pack with a verified LM555CN source before starting the test.
 """
 from __future__ import annotations
 
@@ -131,6 +133,19 @@ def _doctor(python: Path, env: dict[str, str], pack: Path | None) -> dict:
             "maintenance": check["local_pack"].get("maintenance", {})}
 
 
+def _require_recovered(doctor: dict) -> None:
+    if doctor["status"] == "pass":
+        return
+    missing = ",".join(doctor["missing"] or []) or str(doctor["missing_count"])
+    reason = doctor["maintenance"].get("reason")
+    message = f"Candidate could not complete licensed template recovery (missing={missing})"
+    if reason:
+        message += f" {reason}"
+    if reason == "timer_source_unavailable":
+        message += ". Set MULTISIM_MCP_LICENSED_PACK to a local pack with verified LM555CN."
+    raise ValueError(message)
+
+
 async def _handshake(python: Path, env: dict[str, str], version: str, mode: str) -> dict:
     from mcp import Client
     from mcp.client.stdio import StdioServerParameters, stdio_client
@@ -195,7 +210,7 @@ def verify(root: Path, plan: list[tuple[str, Path]], template: Path | None, work
 
         doctor = _doctor(frontend.python, env, pack)
         if step == "candidate" and pack:
-            _require(doctor["status"] == "pass", "Candidate could not complete licensed template recovery")
+            _require_recovered(doctor)
         clients = [asyncio.run(asyncio.wait_for(_handshake(frontend.python, env, version, mode), 90))
                    for mode in ("2026-07-28", "legacy")]
         # PIDs and per-run diagnostic details may change encoded length.
