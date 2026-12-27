@@ -1,19 +1,19 @@
 # 用一套 EDA 完成第一次验证
 
-选择与本机软件对应的实例。脚本需要 Python 3.10 或更高版本，每次使用一个新的输出目录，以便保存本次原件和计时。从仓库根目录执行下列命令，Python 包使用公开稳定版 1.3.3。
+选择与本机软件对应的实例。脚本需要 Python 3.10 或更高版本，每次使用一个新的输出目录，以便保存本次原件和计时。从仓库根目录执行下列命令，Python 包使用公开稳定版 1.3.4。
 
 ## Multisim 14.3 的 1 kHz RC 低通
 
 用 1 V 峰值、1 kHz 正弦信号驱动 1.6 kΩ 串联电阻，输出端接 100 nF 对地电容。检查点为输入、输出与地。此例需要 Windows 上已授权的 Multisim 14.3、32 位 Python COM worker、本机生成的元件模板包（含 AC_VOLTAGE 和电压探针），以及可用的 ewd/ewe 编解码器。[本地模板生成器](../../tools/bootstrap_local_component_pack.py) · [输入网表](rc-1khz.cir)
 
-已有本地模板包时，把下例的路径换成该目录。如果是第一次使用，先保存打开的工程。在建好下例的 Python 环境并安装核心后，执行 `npm install --global electronics-workbench-decoder@0.2.0`，再运行 `& $py -I .\tools\bootstrap_local_component_pack.py --output .\multisim-local-pack`。把 `MULTISIM_MCP_TEMPLATE_DIR` 指向生成的目录即可。生成器从已授权安装的示例提取器件和探针，并创建与本机版本一致的空白电路骨架。
+已有本机模板包时，保留 `MULTISIM_MCP_TEMPLATE_DIR`。首次使用且未指定目录时，先确认已安装 `electronics-workbench-decoder@0.2.0`，缺少时可用 `npm install --global electronics-workbench-decoder@0.2.0` 安装。此例先离线生成原理图，因此运行示例前先用 `doctor --connect` 从本机授权样例初始化模板。该命令会连接 Multisim，普通自检和 MCP 握手不会启动它。
 
 ```powershell
 py -3.12-32 -m venv .venv-multisim
 $py = (Resolve-Path .venv-multisim\Scripts\python.exe).Path
-& $py -m pip install "multisim-mcp==1.3.3"
+& $py -m pip install "multisim-mcp==1.3.4"
 $env:MULTISIM_MCP_WORKER_PYTHON = $py
-$env:MULTISIM_MCP_TEMPLATE_DIR = "D:\path\to\your\licensed-component-pack"
+if (-not $env:MULTISIM_MCP_TEMPLATE_DIR) { & $py -m multisim_mcp doctor --connect }
 & $py -I examples\first-use\multisim_rc.py .\results\rc-first
 ```
 
@@ -23,12 +23,12 @@ $env:MULTISIM_MCP_TEMPLATE_DIR = "D:\path\to\your\licensed-component-pack"
 
 ## 嘉立创 EDA 专业版 4.1.105 的真实焊盘改版
 
-选用 Mars 公开的 Facemo Luna Rev. A、Rev. B。两份 .epro2 都有多个设计对象，目标 PCB 文档 UUID 为 `da3e49e068f8c8da`。本例复核两版原生工程文件，使用嘉立创专用 MCP 连接。Python 核心即可读取这些文件。使用其他项目的制板铜层功能时，可安装 64 位的 `multisim-mcp[pcb-geometry]==1.3.3`。[作者的固定提交与许可](https://github.com/maoawa/facemo-tracker/tree/5b2642744c6ba6d946692fe04550c43c32934b5e)
+选用 Mars 公开的 Facemo Luna Rev. A、Rev. B。两份 .epro2 都有多个设计对象，目标 PCB 文档 UUID 为 `da3e49e068f8c8da`。本例复核两版原生工程文件，使用嘉立创专用 MCP 连接。Python 核心即可读取这些文件。使用其他项目的制板铜层功能时，可安装 64 位的 `multisim-mcp[pcb-geometry]==1.3.4`。[作者的固定提交与许可](https://github.com/maoawa/facemo-tracker/tree/5b2642744c6ba6d946692fe04550c43c32934b5e)
 
 ```powershell
 py -3.13 -m venv .venv-lceda
 $py = (Resolve-Path .venv-lceda\Scripts\python.exe).Path
-& $py -m pip install "multisim-mcp==1.3.3"
+& $py -m pip install "multisim-mcp==1.3.4"
 $source = "https://api.github.com/repos/maoawa/facemo-tracker/contents/luna"
 $commit = "5b2642744c6ba6d946692fe04550c43c32934b5e"
 $headers = @{Accept="application/vnd.github.raw+json"}
